@@ -1,3 +1,11 @@
+## 2026-11-25 - V-03.03 - MiniMax indica que faltan datos para responder
+
+- **Sintoma reportado:** al consultar la IA con MiniMax, el chat indica que no encuentra los datos de la solicitud.
+- **Hallazgos:** la llamada externa separaba pregunta y contexto financiero en dos turnos consecutivos de usuario. Ademas, MiniMax M3 recibia `thinking.type = enabled` al activar el pensamiento, aunque el contrato documenta `adaptive`.
+- **Correccion:** se unen los dos bloques en el mismo turno de MiniMax y se usa `adaptive` para activar el pensamiento en M3.
+- **Verificacion:** ocho casos reproducidos antes del cambio con un proveedor simulado y 122 pruebas de IA correctas tras la correccion.
+- **Pendiente:** confirmar la causa del mensaje original y repetir la consulta en una instalacion actualizada con MiniMax real. No se encontro un codigo coincidente en los logs consultados.
+
 ## 2026-11-25 - V-03.03 - Revision sin carga y avisos de maker-checker bloqueados por RLS
 
 ### Revision no carga para Gerente o Empleado (timeout de 15 s)

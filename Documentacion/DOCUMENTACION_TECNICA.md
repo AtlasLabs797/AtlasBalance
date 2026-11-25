@@ -11,6 +11,12 @@ La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el val
 
 # Documentacion tecnica
 
+## 2026-11-25 - V-03.03 - Solicitud de chat a MiniMax
+
+La ruta de respuesta externa de MiniMax envia un mensaje de sistema y un unico mensaje de usuario con la pregunta JSON y el contexto financiero. Ambos bloques conservan sus marcadores y pasan por la seudonimizacion y los limites existentes antes del envio. Esto vincula la pregunta y sus datos en el mismo turno.
+
+Para MiniMax M3, la opcion de pensamiento activado envia `thinking.type = adaptive`, que es el valor aceptado por el [contrato de Chat Completions de MiniMax](https://platform.minimax.io/docs/api-reference/text-chat-openai).
+
 ## 2026-11-25 - V-03.03 - RLS de REVISION_EXTRACTO_ESTADOS y avisos de NOTIFICACIONES_ADMIN
 
 ### Que

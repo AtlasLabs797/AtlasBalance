@@ -22,7 +22,7 @@ namespace AtlasBalance.API.Tests;
 //
 // El contrato:
 //  - OpenAI: reasoning_effort in {low, medium, high}
-//  - MiniMax: thinking.type in {enabled, disabled}
+//  - MiniMax M3: thinking.type in {adaptive, disabled}
 //  - OpenRouter: reasoning.effort in {low, medium, high} (solo en
 //    modelos concretos; "openrouter/auto" lo ignora silenciosamente)
 //  - Valores no admitidos por el provider se ignoran y se degradan a "auto"
@@ -91,7 +91,7 @@ public class AtlasAiServiceThinkingModeTests
     }
 
     [Fact]
-    public async Task AskAsync_MiniMax_On_Should_Send_Thinking_Type_Enabled()
+    public async Task AskAsync_MiniMax_On_Should_Send_Thinking_Type_Adaptive()
     {
         await using var db = BuildDbContext();
         var userId = await SeedAiUserAndConfigAsync(db, "MINIMAX", AiConfiguration.MiniMaxM3Model);
@@ -109,7 +109,7 @@ public class AtlasAiServiceThinkingModeTests
 
         response.ThinkingModeAplicado.Should().Be("on");
         httpFactory.LastPayload.Should().Contain("\"thinking\"");
-        httpFactory.LastPayload.Should().Contain("\"type\":\"enabled\"");
+        httpFactory.LastPayload.Should().Contain("\"type\":\"adaptive\"");
         httpFactory.LastPayload.Should().Contain("\"reasoning_split\":true");
     }
 

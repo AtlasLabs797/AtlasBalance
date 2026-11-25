@@ -1560,6 +1560,13 @@ public class AtlasAiServiceTests
         httpFactory.LastPayload.Should().Contain($"\"model\":\"{model}\"");
         httpFactory.LastPayload.Should().Contain("\"reasoning_split\":true");
         httpFactory.LastPayload.Should().NotContain("\"thinking\"");
+        using var request = JsonDocument.Parse(httpFactory.LastPayload);
+        var messages = request.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+        messages.Select(message => message.GetProperty("role").GetString())
+            .Should().Equal("system", "user");
+        messages[1].GetProperty("content").GetString()
+            .Should().StartWith("PREGUNTA_USUARIO_NO_CONFIABLE\n\"Resumen de gastos\"")
+            .And.Contain("\n\nCONTEXTO_FINANCIERO_NO_CONFIABLE\n");
         if (effort is not null)
         {
             httpFactory.LastPayload.Should().Contain($"\"reasoning_effort\":\"{effort}\"");

@@ -1,3 +1,10 @@
+# 2026-11-25 - V-03.03 - Contexto y razonamiento en el chat de MiniMax
+
+- Trabajo: el chat de MiniMax envia la pregunta y el contexto financiero juntos en un solo turno. MiniMax M3 usa `adaptive` al activar el pensamiento.
+- Archivos: `AtlasAiService.cs`, `AtlasAiServiceTests.cs`, `AtlasAiServiceThinkingModeTests.cs`, documentacion tecnica y de usuario, log de incidencias, registro de bugs y `Versiones/v-03.03.md`.
+- Verificacion: los ocho casos de regresion fallaron antes del cambio. Tras corregirlo, la compilacion y las 122 pruebas dirigidas de IA pasaron. Alineacion de version correcta.
+- Pendiente: actualizar la instalacion activa y repetir la consulta original con MiniMax real.
+
 # 2026-11-25 - V-03.03 - Revision sin carga para Gerente/Empleado y avisos de maker-checker bloqueados por RLS
 
 - Trabajo: dos correcciones de RLS en PostgreSQL.

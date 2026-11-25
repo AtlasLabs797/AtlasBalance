@@ -389,12 +389,10 @@ public sealed class AtlasAiService : IAtlasAiService
 
         try
         {
-            var messages = new object[]
-            {
-                new { role = "system", content = systemMessage },
-                new { role = "user", content = userMessage },
-                new { role = "user", content = contextMessage }
-            };
+            var system = new { role = "system", content = systemMessage };
+            object[] messages = state.Provider == "MINIMAX"
+                ? [system, new { role = "user", content = $"{userMessage}\n\n{contextMessage}" }]
+                : [system, new { role = "user", content = userMessage }, new { role = "user", content = contextMessage }];
 
             var providerCall = await SendProviderRequestAsync(state, apiKey, messages, cancellationToken, normalizedThinkingMode);
             using var response = providerCall.Response;
@@ -793,7 +791,7 @@ public sealed class AtlasAiService : IAtlasAiService
             {
                 var thinkingType = normalizedThinkingMode switch
                 {
-                    AiConfiguration.ThinkingModeOn => "enabled",
+                    AiConfiguration.ThinkingModeOn => "adaptive",
                     AiConfiguration.ThinkingModeOff => "disabled",
                     _ => null
                 };

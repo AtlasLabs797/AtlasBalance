@@ -2,6 +2,11 @@
 
 ## Abiertos
 
+### 2026-11-25 - V-03.03 - MiniMax indica que faltan datos para responder
+
+- **Estado:** correccion aplicada en el backend. Pendiente repetir la consulta original con el proveedor real tras actualizar la instalacion.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md`, entrada del 2026-11-25.
+
 ### 2026-11-25 - V-03.03 - Abierto - Soft delete de REVISION_EXTRACTO_ESTADOS bajo RLS da 42501
 
 - **Contexto:** hallazgo asociado a la migracion `20261125090000_OptimizeRevisionRlsPermissionChecks`. Afecta a la escritura de REVISION_EXTRACTO_ESTADOS, no a la lectura.

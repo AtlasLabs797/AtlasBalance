@@ -9,6 +9,7 @@ version anterior instalada.
 ## Novedades de uso (V-03.03)
 
 - Los gerentes ya pueden abrir Revision e importar movimientos. Revision volvia a fallar por tiempo de espera y ya carga con normalidad.
+- El chat de MiniMax envia juntos la pregunta y los datos disponibles para responderla. Tambien se ha corregido la opcion «Pensamiento activado» de MiniMax M3.
 
 ## Novedades de uso (Impeccable, V-03.02)
 
