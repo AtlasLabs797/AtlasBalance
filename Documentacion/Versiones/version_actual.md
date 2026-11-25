@@ -1,27 +1,22 @@
 # Version actual
 
-Version actual del proyecto: `V-03.02`
+Version actual del proyecto: `V-03.03`
 
-Fecha de registro: 2026-10-04
+Fecha de registro: 2026-11-25
 
 ## Fuentes de version
 
-- Runtime backend: `Atlas Balance/Directory.Build.props` (`3.2.0` / `V-03.02`)
-- Runtime frontend: `Atlas Balance/frontend/package.json` (`3.2.0` / `V-03.02`)
-- Trazabilidad de paquete: `Atlas Balance/VERSION` (`V-03.02`)
-- Documentacion de version: `Documentacion/Versiones/v-03.02.md`
+- Runtime backend: `Atlas Balance/Directory.Build.props` (`3.3.0` / `V-03.03`)
+- Runtime frontend: `Atlas Balance/frontend/package.json` (`3.3.0` / `V-03.03`)
+- Trazabilidad de paquete: `Atlas Balance/VERSION` (`V-03.03`)
+- Documentacion de version: `Documentacion/Versiones/v-03.03.md`
 
-Los tres archivos runtime estan alineados en `V-03.02` / `3.2.0`.
-
-El script `Atlas Balance/scripts/Check-VersionAlignment.ps1` verifica
-ademas `frontend/package-lock.json`, `backend/.../Data/SeedData.cs`,
-`.github/workflows/release.yml`, `scripts/Build-Release.ps1`,
-`scripts/Instalar-AtlasBalance.ps1` y `scripts/install.ps1`.
+El script `Atlas Balance/scripts/Check-VersionAlignment.ps1` verifica las fuentes de version y configuracion de release.
 
 ## Base anterior
 
-- Version anterior: `V-03.01`
-- Documentacion historica: `Documentacion/Versiones/v-03.01.md`
+- Version anterior: `V-03.02`
+- Documentacion historica: `Documentacion/Versiones/v-03.02.md`
 
 ## Reglas
 
@@ -32,8 +27,4 @@ ademas `frontend/package-lock.json`, `backend/.../Data/SeedData.cs`,
 
 ## Origen de la version
 
-La rama `V-03.02` se crea desde `main` actualizado el 2026-10-04, en el
-commit `fa8abef` (`Merge pull request #39 from AtlasLabs797/claude/eager-turing-01qoda`).
-El cambio inicial de esta version alinea las fuentes runtime y la configuracion
-de release en `V-03.02` / `3.2.0`; el trabajo funcional se documentara en
-`v-03.02.md`.
+La rama `V-03.03` parte de `main` en el commit `c57e53c` el 2026-11-25.

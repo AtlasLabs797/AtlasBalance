@@ -32,7 +32,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$AppVersion = "V-03.02"
+$AppVersion = "V-03.03"
 $ApiServiceName = "AtlasBalance.API"
 $WatchdogServiceName = "AtlasBalance.Watchdog"
 $ApiServiceAccountPrincipal = ""

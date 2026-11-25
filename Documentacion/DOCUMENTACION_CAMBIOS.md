@@ -1,3 +1,9 @@
+# 2026-11-25 - V-03.03 - Inicio de version
+
+- Trabajo: inicio de V-03.03 desde main y alineacion de versiones y configuracion de release.
+- Archivos: VERSION, Directory.Build.props, package.json y package-lock.json, SeedData.cs, release.yml, Build-Release.ps1, Instalar-AtlasBalance.ps1, README_RELEASE.md, version_actual.md, v-03.03.md, DOCUMENTACION_TECNICA.md y esta bitacora.
+- Verificacion: alineacion de versiones correcta; API compilada con una advertencia. Pendientes: dependencias y pruebas frontend por permisos, restauracion completa de tests backend y PostgreSQL por Docker no disponible.
+
 Las entradas anteriores a V-03.02 estan en `DOCUMENTACION_CAMBIOS_ARCHIVO.md` (historico de V-03.01 y anteriores).
 
 # 2026-11-23 - V-03.02 - Correccion de checks de CI
