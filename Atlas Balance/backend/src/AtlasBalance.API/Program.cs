@@ -753,7 +753,9 @@ if (app.Environment.IsDevelopment())
     app.MapHangfireDashboard("/hangfire");
 }
 
-app.MapGet("/api/health", () => Results.Ok(HealthProbeResponses.Liveness())).AllowAnonymous();
+app.MapGet("/api/health", () => Results.Ok(HealthProbeResponses.Liveness()))
+    .AllowAnonymous()
+    .DisableRateLimiting();
 
 // V-02.08: dos niveles adicionales de health check para distinguir el
 // "el proceso responde" del "el sistema esta sano" y del "el RLS funciona".

@@ -173,7 +173,7 @@ public class UsuariosControllerTests
         persisted.PasswordChangedAt.Should().NotBeNull();
         BCrypt.Net.BCrypt.Verify("Cambio-Seguro-9471!", persisted.PasswordHash).Should().BeTrue();
         (await db.RefreshTokens.SingleAsync(x => x.UsuarioId == user.Id)).RevocadoEn.Should().NotBeNull();
-        (await db.Auditorias.AnyAsync(x => x.EntidadId == user.Id && x.TipoAccion == AuditActions.PasswordReset)).Should().BeTrue();
+        (await db.Auditorias.AnyAsync(x => x.EntidadId == user.Id && x.TipoAccion == AuditActions.LoginAccessReset)).Should().BeTrue();
     }
 
     [Fact]

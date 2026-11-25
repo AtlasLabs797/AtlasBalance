@@ -768,7 +768,7 @@ public sealed class UsuariosController : ControllerBase
         {
             await _auditService.LogAsync(
                 GetCurrentUserId(),
-                AuditActions.PasswordReset,
+                AuditActions.LoginAccessReset,
                 "USUARIOS",
                 usuario.Id,
                 HttpContext,

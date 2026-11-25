@@ -26,7 +26,13 @@ public sealed class LogScrubberTests
 
         output.Should().NotContain("\r");
         output.Should().NotContain("\n");
-        output.Should().Be("Mozilla/5.0  2026-01-01 FAKE LOG ENTRY  ");
+        output.Should().Be("Mozilla/5.0 2026-01-01 FAKE LOG ENTRY ");
+    }
+
+    [Fact]
+    public void Scrub_Should_Keep_Unicode_Line_Separators_Out_Of_Logs()
+    {
+        LogScrubber.Scrub("uno\u0085dos\u2028tres\u2029cuatro").Should().Be("uno dos tres cuatro");
     }
 
     [Fact]

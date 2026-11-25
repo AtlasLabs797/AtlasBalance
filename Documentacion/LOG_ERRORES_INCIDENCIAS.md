@@ -1,3 +1,11 @@
+## 2026-11-25 - V-03.03 - Dependabot y CodeQL
+
+- Dependabot #41. `typescript-estree` resolvia `minimatch` 10.2.6, vulnerable a amplificacion de patrones durante el procesamiento de globs. Tras actualizar `typescript-eslint`, la instalacion limpia resuelve 11.0.8 y `npm audit` devuelve cero vulnerabilidades.
+- CodeQL #17, #23–#25, #36–#37 y #42–#43. La traza de datos de entrada pasaba por `LogScrubber.Scrub`. La rama antigua para cadena vacia devolvia directamente el argumento, y el YAML anterior no estaba en un pack detectable y declaraba propagacion de taint. El nuevo pack modela el saneamiento y la funcion solo devuelve texto procesado o nulo.
+- CodeQL #22 y #41. La traza alcanzaba el espejo mediante un identificador de entidad `Guid?`. Ese valor tipado no podia producir saltos de linea. Ahora se formatea y sanea antes de registrar. La revision tambien detecto que Windows Event Log copiaba la cabecera de navegador en bruto. Se ha retirado esa cabecera de ambos espejos.
+- CodeQL #40. La regla identifico las constantes `PasswordChanged` y `PasswordReset` por nombre. Sus valores eran codigos de evento, sin credenciales. Se actualizan sus nombres C# y permanecen los valores de auditoria y sus consumidores.
+- CodeQL #44. El analizador detecto una condicion sobre la ruta HTTP que habilitaba la exencion de limitacion para la sonda de vida. El endpoint solo devuelve un estado estatico. Su exencion se mueve a los metadatos del endpoint para asociarla con el manejador registrado.
+
 ## 2026-11-22 - V-03.02 - Cierre de M-9 (deriva modelo/snapshot/esquema)
 
 ### Deriva entre modelo EF, snapshot y esquema real (CORREGIDO)

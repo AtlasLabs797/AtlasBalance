@@ -1,0 +1,7 @@
+extensions:
+  - addsTo:
+      pack: codeql/csharp-all
+      extensible: barrierModel
+    data:
+      # Scrub neutralizes line separators and tabs before truncating its output.
+      - ["AtlasBalance.API.Logging", "LogScrubber", false, "Scrub", "(System.String)", "", "ReturnValue", "log-injection", "manual"]

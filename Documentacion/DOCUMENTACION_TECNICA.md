@@ -2,6 +2,13 @@
 
 La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el valor inicial de app_version y los valores de empaquetado y release; el workflow de release exige la rama V-03.03. La comprobacion Check-VersionAlignment valida estas fuentes.
 
+### Dependencias y alertas de GitHub
+
+- `typescript-eslint` 8.74.0 resuelve `minimatch` 11.0.8 en el arbol de desarrollo. La version anterior 10.2.6 estaba afectada por CVE-2026-118764.
+- `.github/codeql/extensions/atlasbalance-csharp` registra `LogScrubber.Scrub` como barrera de `log-injection` en CodeQL. El saneamiento elimina separadores de linea, incluidos los de Unicode, y sustituye tabuladores antes de truncar a 256 caracteres.
+- Los espejos de seguridad de Serilog y Windows Event Log omiten el `User-Agent`. El detalle completo sigue en `AUDITORIAS`, con su firma. El nombre de las constantes C# de cambio y restablecimiento se distingue de las credenciales y conserva los codigos de evento en la base de datos.
+- El endpoint liveness declara `DisableRateLimiting` en su registro. Las dos sondas con acceso a la base de datos siguen compartiendo el presupuesto por IP.
+
 # Documentacion tecnica
 
 ## Vigencia documental: V-03.02
@@ -743,8 +750,8 @@ mantener `WatchdogSettings:LogDirectory`/`StateFilePath` absolutos.
   en el log del servidor.
 - Readiness y functional comparten el cubo `health:<ip>` del limitador global,
   configurable como `AtlasBalance:RateLimiting:HealthPerMinutePerIp` (30/min
-  por defecto). Solo la ruta exacta de liveness queda exenta; una variante no
-  registrada cae en el límite anónimo normal.
+  por defecto). El endpoint de liveness declara su exención en los metadatos
+  de enrutamiento. Una variante sin endpoint registrado cae en el límite anónimo.
 - `GET /api/sistema/salud` sigue siendo la superficie de detalle y permanece
   restringido a `ADMIN` mediante `SistemaController`.
 
@@ -6813,8 +6820,8 @@ Cuarto punto del encargo, con resultado: **limpio**. Grep de todos los
 `Log*(...)` con `password|token|secret|apikey|cookie|hash|credential|bearer`: 4
 coincidencias, todas falsos positivos (cuentan filas o registran fallos de HMAC
 sin volcar el valor). No hay logging de cuerpos de peticion completos.
-`LogScrubber` sigue cubriendo anti-inyeccion de logs y redaccion de email/IBAN, y
-se aplica tambien al User-Agent del espejo de seguridad. Los logs viven en
+`LogScrubber` sigue cubriendo anti-inyeccion de logs y redaccion de email/IBAN.
+Desde V-03.03, el espejo de seguridad omite el User-Agent. Los logs viven en
 `%ProgramData%\AtlasBalance\logs`, fuera del arbol estatico, luego no son
 accesibles por HTTP.
 

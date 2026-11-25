@@ -39,7 +39,6 @@ internal static class RateLimitingSetup
 
     private const string IntegrationPathPrefix = "/api/integration/openclaw";
     private const string ApiPathPrefix = "/api";
-    private const string HealthPath = "/api/health";
     private const string ReadinessHealthPath = "/api/health/ready";
     private const string FunctionalHealthPath = "/api/health/functional";
 
@@ -139,8 +138,7 @@ internal static class RateLimitingSetup
 
         var path = context.Request.Path;
 
-        // El liveness es stateless y minimo, por lo que queda exento. Las
-        // sondas de readiness/functional hacen trabajo de BD (la funcional
+        // Las sondas de readiness/functional hacen trabajo de BD (la funcional
         // abre una transaccion y hace rollback) y comparten un cubo por IP:
         // asi alternar entre ambas rutas no duplica el presupuesto.
         if (path.Equals(ReadinessHealthPath, StringComparison.OrdinalIgnoreCase)
@@ -149,12 +147,7 @@ internal static class RateLimitingSetup
             return Window($"health:{ResolveIpKey(context)}", options.HealthPerMinutePerIp, options.Window);
         }
 
-        if (!path.StartsWithSegments(ApiPathPrefix)
-            // V-02.09 (CodeQL #33): exencion intencional por diseno. Los
-            // estaticos y el liveness son publicos y sin estado; limitarlos no
-            // aporta valor de seguridad. La decision usa PathString ya parseado.
-            // codeql[cs/user-controlled-bypass]
-            || path.Equals(HealthPath))
+        if (!path.StartsWithSegments(ApiPathPrefix))
         {
             return RateLimitPartition.GetNoLimiter("exento");
         }
@@ -271,11 +264,8 @@ internal static class RateLimitingSetup
             .GetRequiredService<ILoggerFactory>()
             .CreateLogger("AtlasBalance.API.RateLimiting");
 
-        // Scrub obligatorio: Path y Method son tainted para CodeQL (cs/log-forging,
-        // CWE-117). Mismo patron que CsrfMiddleware tras el alert #16.
         logger.LogWarning(
             "Rate limit alcanzado: metodo={MethodSafe} path={PathSafe} ip={IpSafe} usuario={UsuarioSafe} retryAfter={RetryAfter}s",
-            // codeql[cs/log-forging] OK: valores saneados con LogScrubber (sin CR/LF/TAB, max 256).
             LogScrubber.Scrub(httpContext.Request.Method),
             LogScrubber.Scrub(httpContext.Request.Path.Value),
             LogScrubber.Scrub(ResolveIpKey(httpContext)),

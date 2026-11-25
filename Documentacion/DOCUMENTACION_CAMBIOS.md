@@ -1,3 +1,9 @@
+# 2026-11-25 - V-03.03 - Alertas de GitHub
+
+- Trabajo realizado. Actualizacion de `typescript-eslint` para resolver `minimatch` 11.0.8. Saneamiento de logs y modelado de la barrera de CodeQL, minimizacion de datos del espejo de seguridad y exencion de liveness vinculada al endpoint. El log de incidencias detalla las 13 alertas y sus causas.
+- Archivos. Manifiesto y lockfile frontend, pack CodeQL en `.github/codeql/extensions/`, registro del endpoint, limitador, auditoria y destinos de log del API, pruebas de saneamiento, espejo y limitacion, documentacion tecnica, version e incidencias.
+- Verificacion. Instalacion npm limpia, lint, build, 316 pruebas frontend y `npm audit` con cero vulnerabilidades. Compilacion Release, 1.292 pruebas de API sin PostgreSQL, 15 de cache y alineacion de version correctas. CodeQL 2.27.5 ejecuto las tres reglas afectadas con y sin compilacion y no reprodujo las 12 alertas objetivo. Los tres resultados restantes ya constaban en el SARIF de main. Pendiente confirmar el cierre del panel tras publicar y analizar main.
+
 # 2026-11-25 - V-03.03 - Inicio de version
 
 - Trabajo: inicio de V-03.03 desde main y alineacion de versiones y configuracion de release.

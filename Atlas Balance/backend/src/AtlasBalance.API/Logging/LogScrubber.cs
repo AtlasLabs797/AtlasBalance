@@ -10,14 +10,13 @@ internal static class LogScrubber
 
     public static string? Scrub(string? value)
     {
-        if (string.IsNullOrEmpty(value))
+        if (value is null)
         {
-            return value;
+            return null;
         }
 
         var sanitized = value
-            .Replace("\r", " ")
-            .Replace("\n", " ")
+            .ReplaceLineEndings(" ")
             .Replace("\t", " ");
 
         return sanitized.Length > MaxLength ? sanitized[..MaxLength] : sanitized;

@@ -1022,7 +1022,7 @@ _secretProtector = secretProtector;
         await _dbContext.SaveChangesAsync(cancellationToken);
         await _auditService.LogAsync(
             userId,
-            AuditActions.PasswordChanged,
+            AuditActions.LoginAccessChanged,
             "USUARIOS",
             userId,
             ipAddress: ipAddress,

@@ -107,18 +107,20 @@ public sealed class RateLimitingSetupTests
     }
 
     [Fact]
-    public void GlobalLimiter_Should_Not_Limit_Health_Path()
+    public void GlobalLimiter_Should_Not_Exempt_Liveness_Based_On_Path_Alone()
     {
-        using var provider = BuildProvider();
+        using var provider = BuildProvider(new Dictionary<string, string?>
+        {
+            [$"{RateLimitingOptions.SectionName}:AnonymousPerMinutePerIp"] = "1"
+        });
         var limiter = ResolveGlobalLimiter(provider);
 
         var context = BuildContext(provider, "/api/health", "GET", ip: "10.0.0.1");
 
-        for (var i = 0; i < 50; i++)
-        {
-            using var lease = limiter.AttemptAcquire(context);
-            lease.IsAcquired.Should().BeTrue();
-        }
+        using var firstLease = limiter.AttemptAcquire(context);
+        firstLease.IsAcquired.Should().BeTrue();
+        using var secondLease = limiter.AttemptAcquire(context);
+        secondLease.IsAcquired.Should().BeFalse();
     }
 
     [Fact]
