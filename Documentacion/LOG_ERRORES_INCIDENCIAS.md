@@ -1,3 +1,27 @@
+## 2026-11-25 - V-03.03 - Revision sin carga y avisos de maker-checker bloqueados por RLS
+
+### Revision no carga para Gerente o Empleado (timeout de 15 s)
+
+- **Error:** Revision (comisiones y seguros) no cargaba para usuarios Gerente o Empleado. El frontend mostraba "No se puede conectar con el servidor" tras 15 s. Con admin funcionaba.
+- **Causa:** la politica `revision_extracto_estados_write` era FOR ALL, asi que PostgreSQL la aplicaba tambien en SELECT. Revision hace LEFT JOIN a REVISION_EXTRACTO_ESTADOS, y en scope 'revision' cada fila evaluaba `can_review_extracto` (4 joins y HMAC del contexto). Con 20.000 movimientos, el count(*) superaba los 15 s. Sin `ANALYZE`, ademas, el planificador elegia un nested loop de 138 s.
+- **Solucion:** migracion `20261125090000_OptimizeRevisionRlsPermissionChecks`. La lectura usa un conjunto de cuentas legibles MATERIALIZED (patron de `20260921090000`); la escritura se separa en INSERT, UPDATE y DELETE; se hace `ANALYZE` de las cinco tablas implicadas. Es idempotente.
+- **Verificacion:** PostgreSQL 16 con Testcontainers y 20.000 movimientos. Antes: timeout de 8 s, y mas de 400 s si se dejaba terminar. Despues: Gerente 761 ms, Empleado 852 ms. Test nuevo `RowLevelSecurityRevisionTests.cs`.
+- **Produccion:** el 23/11 se aplico a mano una variante con ID `20261123090000`, que no existe en el repo. La migracion nueva tiene otro ID, asi que la proxima actualizacion converge. `Migrate()` ignora la fila manual del historial.
+- **Pendiente:** tras desplegar, comparar `pg_policies` de produccion y confirmar con una sesion real de Gerente.
+
+### Gerentes no pueden importar movimientos (error al confirmar el lote)
+
+- **Error:** un Gerente no podia confirmar un lote de importacion. La API respondia con "No se pudo confirmar la importacion" y se revertia todo el lote.
+- **Causa:** `ImportacionService.ConfirmarLoteAsync` inserta un aviso `maker_checker_importacion` en NOTIFICACIONES_ADMIN dentro de la transaccion del lote, cuando el creador y el confirmador son el mismo usuario. La unica politica de esa tabla, `notificaciones_admin_admin` (FOR ALL, solo admin o system), rechazaba el INSERT con 42501.
+- **Evidencia:** log de PostgreSQL de produccion del 23/11 a las 17:24:35 y 17:24:49: "el nuevo registro viola la politica de seguridad de registros para la tabla NOTIFICACIONES_ADMIN".
+- **Afectados por el mismo fallo:**
+  - Conciliacion (`maker_checker_conciliacion`): el confirmar fallaba.
+  - Exportacion manual de un Gerente (`EXPORTACION`).
+  - Avisos de integracion `integration_new_origin`: daba 500 en la primera peticion desde una IP nueva y perdia la auditoria.
+  - `integration_rate_limit`: se perdia en silencio.
+- **Solucion:** migracion `20261125091000_AllowUserAdminNotificationInserts`, con la politica `notificaciones_admin_insert_user`. Es solo INSERT, exige `leida = false` y limita los tipos: usuario autenticado a los tres tipos de negocio; token de integracion a los dos avisos de integracion. No da SELECT, UPDATE ni DELETE a no admins. `notificaciones_admin_admin` queda intacta.
+- **Verificacion:** test nuevo `RowLevelSecurityAdminNotificationTests.cs`. Cubre CrearLote y ConfirmarLote como Gerente de extremo a extremo (falla sin la politica, pasa con ella), Conciliacion y la denegacion de tipos no permitidos, `leida = true`, contexto sin firmar y lecturas.
+
 ## 2026-11-25 - V-03.03 - Dependabot y CodeQL
 
 - Dependabot #41. `typescript-estree` resolvia `minimatch` 10.2.6, vulnerable a amplificacion de patrones durante el procesamiento de globs. Tras actualizar `typescript-eslint`, la instalacion limpia resuelve 11.0.8 y `npm audit` devuelve cero vulnerabilidades.

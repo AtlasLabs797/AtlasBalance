@@ -11,6 +11,42 @@ La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el val
 
 # Documentacion tecnica
 
+## 2026-11-25 - V-03.03 - RLS de REVISION_EXTRACTO_ESTADOS y avisos de NOTIFICACIONES_ADMIN
+
+### Que
+
+- `20261125090000_OptimizeRevisionRlsPermissionChecks` (REVISION_EXTRACTO_ESTADOS): corrige la lectura lenta de Revision para Gerente y Empleado.
+- `20261125091000_AllowUserAdminNotificationInserts` (NOTIFICACIONES_ADMIN): permite a usuarios no admin insertar los avisos que el sistema genera en su nombre.
+
+### Por que
+
+- La politica `revision_extracto_estados_write` era FOR ALL. PostgreSQL aplica las politicas FOR ALL tambien a SELECT, asi que cada fila leida de REVISION_EXTRACTO_ESTADOS evaluaba `atlas_security.can_review_extracto` (4 joins y HMAC del contexto). Revision (GET `/api/revision/comisiones` y `/api/revision/seguros`) hace LEFT JOIN a esa tabla, y el count(*) pasaba de 15 s. El admin no lo notaba porque `is_admin_or_system()` cortocircuita.
+- NOTIFICACIONES_ADMIN tenia una unica politica `notificaciones_admin_admin` (FOR ALL, solo admin o system). `ConfirmarLoteAsync`, conciliacion, la exportacion manual de un Gerente y los avisos de integracion insertan filas ahi con el contexto del usuario o del token, y el INSERT fallaba con 42501.
+
+### Como
+
+Revision (`20261125090000`):
+
+- La politica de SELECT usa un conjunto de cuentas legibles en un CTE `MATERIALIZED`, con el mismo patron que `20260921090000`. El planificador evalua el conjunto una vez.
+- La escritura se separa en `revision_extracto_estados_insert`, `_update` y `_delete`, que siguen llamando a `can_review_extracto`. Al no ser FOR ALL, ya no se evalua en SELECT.
+- `ANALYZE` de CUENTAS, TITULARES, PERMISOS_USUARIO, EXTRACTOS y REVISION_EXTRACTO_ESTADOS. Sin estadisticas, el planificador elegia un nested loop de 138 s con 20.000 movimientos.
+- Idempotente: `DROP POLICY IF EXISTS` antes de cada `CREATE`. El `Down` restaura `revision_extracto_estados_write`.
+
+Notificaciones (`20261125091000`):
+
+| Politica | Operacion | Alcance |
+|----------|-----------|---------|
+| `notificaciones_admin_admin` | FOR ALL | Sin cambios. Solo admin o system. |
+| `notificaciones_admin_insert_user` | INSERT | Exige `leida = false`. Usuario autenticado: solo `maker_checker_importacion`, `maker_checker_conciliacion` y `EXPORTACION`. Token de integracion: solo `integration_new_origin` e `integration_rate_limit`. |
+
+- No hay politica de SELECT, UPDATE ni DELETE para no admins. Un Gerente no puede leer ni modificar avisos ajenos.
+- Ni el modelo EF ni el snapshot cambian, asi que `SnapshotModelDriftTests` no se ve afectado. `SPEC.md` no documenta estas politicas.
+
+### Limites conocidos
+
+- Un soft delete por UPDATE de REVISION_EXTRACTO_ESTADOS bajo RLS sigue dando 42501: la fila resultante no pasa la politica SELECT, que filtra `deleted_at IS NULL`. Hoy Revision no hace soft delete de estados, asi que es latente. Ver `REGISTRO_BUGS.md`.
+- Las politicas `cuentas_write`, `titulares_write`, `paises_write` y `extractos_desgloses_write` siguen siendo FOR ALL sin `(SELECT ...)`. Mismo coste por fila para no admins. Ver `REGISTRO_BUGS.md`.
+
 ## V-03.03 - Contrato de actualizacion del Watchdog, readiness y preflight
 
 Este bloque describe el estado vigente desde V-03.03. Corrige la causa de la actualizacion bloqueada descrita en `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25).

@@ -2,6 +2,37 @@
 
 ## Abiertos
 
+### 2026-11-25 - V-03.03 - Abierto - Soft delete de REVISION_EXTRACTO_ESTADOS bajo RLS da 42501
+
+- **Contexto:** hallazgo asociado a la migracion `20261125090000_OptimizeRevisionRlsPermissionChecks`. Afecta a la escritura de REVISION_EXTRACTO_ESTADOS, no a la lectura.
+- **Sintoma:** un soft delete por UPDATE de `deleted_at` sobre esa tabla, ejecutado por un no admin, devuelve 42501. Ocurria igual antes y despues de la migracion.
+- **Causa:** la fila resultante del UPDATE debe pasar la politica SELECT, que filtra `deleted_at IS NULL`. Al marcarla como borrada, deja de cumplirla.
+- **Estado:** latente. Revision hoy no hace soft delete de estados.
+- **Nota:** el comentario de `20260731091000` sobre "WITH CHECK sin deleted_at para permitir soft delete" es enganoso. No describe lo que ocurre.
+- **Reproduccion propuesta (no ejecutada):** sesion RLS de un Gerente o Empleado, `UPDATE "REVISION_EXTRACTO_ESTADOS" SET deleted_at = now() WHERE id = ...` sobre una fila legible.
+
+### 2026-11-25 - V-03.03 - Abierto - Violaciones RLS en AUDITORIAS sin causa identificada
+
+- **Contexto:** visto en el log de PostgreSQL de produccion.
+- **Sintoma:** 2 violaciones de politica RLS (42501) sobre AUDITORIAS, el 23/11 a las 04:01:05 y a las 18:45:56.
+- **Causa:** no identificada. No hay relacion comprobada con las migraciones de V-03.03.
+- **Pendiente:** cruzar la hora del log con la auditoria de la API (IP, usuario, endpoint) para identificar la operacion que lo provoco.
+
+### 2026-11-25 - V-03.03 - Abierto - Politicas FOR ALL sin `(SELECT ...)` en otras tablas
+
+- **Contexto:** mismo patron de coste por fila que tenia REVISION_EXTRACTO_ESTADOS, en otras tablas.
+- **Tablas afectadas:** `cuentas_write`, `titulares_write`, `paises_write` y `extractos_desgloses_write`.
+- **Sintoma:** las politicas FOR ALL se evaluan tambien en SELECT para usuarios no admin, con el mismo coste por fila.
+- **Impacto:** bajo, salvo `extractos_desgloses`, que se consulta en el detalle de extractos.
+- **Solucion propuesta:** separar la escritura en INSERT, UPDATE y DELETE, y envolver las funciones de contexto en `(SELECT ...)`, como en la migracion de REVISION_EXTRACTO_ESTADOS.
+
+### 2026-11-25 - V-03.03 - Abierto - `ConfirmarLoteAsync` oculta la causa raiz tras un 409 generico
+
+- **Contexto:** la causa real del fallo de confirmacion de lote era un 42501 sobre NOTIFICACIONES_ADMIN, y la API no lo mostraba.
+- **Sintoma:** el error llega como 409 generico. El frontend muestra "Revisa las filas seleccionadas", lo que despista al usuario.
+- **Causa:** `ConfirmarLoteAsync` responde 409 sin distinguir un fallo de base de datos de un conflicto de filas.
+- **Pendiente:** devolver un error propio para fallos de base de datos y ajustar el mensaje del frontend para que no sugiera revisar las filas.
+
 ### 2026-11-23 - V-03.03 - Cerrado en codigo - Actualizacion desde la UI rechazada con 502 por clave de firma vacia en el Watchdog
 
 - **Sintoma:** en produccion, la actualizacion a V-03.02 desde la UI termina en 502 "Watchdog rechazo la actualizacion".

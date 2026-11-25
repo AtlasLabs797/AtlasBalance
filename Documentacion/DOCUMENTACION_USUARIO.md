@@ -6,6 +6,10 @@ Documento vigente para `V-03.02`. Las menciones `Desde V-XX.YY` conservan la
 version en la que se introdujo cada comportamiento; no son una referencia a una
 version anterior instalada.
 
+## Novedades de uso (V-03.03)
+
+- Los gerentes ya pueden abrir Revision e importar movimientos. Revision volvia a fallar por tiempo de espera y ya carga con normalidad.
+
 ## Novedades de uso (Impeccable, V-03.02)
 
 - **Densidad de la tabla de Extractos:** arriba de la tabla hay un selector "Comodo / Compacto". Compacto muestra mas filas a la vez. Se recuerda por usuario. En pantallas tactiles las filas mantienen un tamano comodo.
