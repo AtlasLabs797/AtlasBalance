@@ -62,10 +62,11 @@ public sealed class SistemaController : ControllerBase
             });
         }
 
-        var accepted = await _actualizacionService.IniciarActualizacionAsync(
+        var result = await _actualizacionService.IniciarActualizacionDetalleAsync(
             request?.SourcePath,
             request?.TargetPath,
             cancellationToken);
+        var accepted = result.Accepted;
 
         // V-02.07: es la accion de admin con mas alcance de toda la app (sustituye
         // los binarios en produccion) y hasta ahora no dejaba rastro en AUDITORIAS.
@@ -79,6 +80,7 @@ public sealed class SistemaController : ControllerBase
             JsonSerializer.Serialize(new
             {
                 aceptada_por_watchdog = accepted,
+                codigo_rechazo = result.Code,
                 version_actual = available.VersionActual,
                 version_disponible = available.VersionDisponible,
                 // Las rutas las elige un admin autenticado y ActualizacionService
@@ -90,6 +92,17 @@ public sealed class SistemaController : ControllerBase
 
         if (!accepted)
         {
+            if (!string.IsNullOrWhiteSpace(result.Code) && !string.IsNullOrWhiteSpace(result.Message))
+            {
+                // El Watchdog informo la causa: 409 si esta ocupado, 422 si el
+                // paquete o su configuracion impiden instalar.
+                var status = result.Code == "operation_in_progress"
+                    ? StatusCodes.Status409Conflict
+                    : StatusCodes.Status422UnprocessableEntity;
+                return StatusCode(status, new { error = result.Message, code = result.Code });
+            }
+
+            // Watchdog antiguo o fallo previo al envio: sin causa concreta.
             return StatusCode(StatusCodes.Status502BadGateway, new { error = "Watchdog rechazó la actualización." });
         }
 

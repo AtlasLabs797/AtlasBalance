@@ -10,7 +10,7 @@ param(
     # cumple las reglas actuales) y hay que migrarla. Mismos valores por
     # defecto que usa Instalar-AtlasBalance.ps1 en una instalacion nueva.
     [string]$ApiServiceAccount = "AtlasBalanceApiSvc",
-    [string]$WatchdogServiceAccount = "AtlasBalanceWatchdogSvc"
+    [string]$WatchdogServiceAccount = "AtlasBalanceWdogSvc"
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,6 +21,19 @@ if (-not (Test-Path -LiteralPath $serviceSecurityPath)) {
 . $serviceSecurityPath
 $ApiServiceName = "AtlasBalance.API"
 $WatchdogServiceName = "AtlasBalance.Watchdog"
+
+# StartName del servicio instalado, o $null si no se puede leer.
+function Get-AtlasInstalledStartName {
+    param([string]$Name)
+
+    try {
+        $service = Get-AtlasWindowsService -Name $Name
+        if ($null -eq $service) { return $null }
+        return [string]$service.StartName
+    } catch {
+        return $null
+    }
+}
 
 function Test-IsAdmin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -626,17 +639,24 @@ function Update-JsonHealthUrlToFunctional {
 function Get-PackagedReleasePublicKey {
     param([string]$ApiSource)
 
+    # El paquete NO incluye appsettings.Production.json.template (los csproj lo
+    # excluyen de publish a proposito), asi que normalmente se cae a la clave
+    # embebida. No se copia la clave de la config instalada de la API: el
+    # Watchdog verifica las firmas con su propia clave y no debe heredarla de
+    # un fichero que la API lee. Set-JsonDefault -ReplaceBlank respeta una
+    # clave ya configurada, asi que una clave personalizada no se pisa.
     $templatePath = Join-Path $ApiSource "appsettings.Production.json.template"
-    if (-not (Test-Path -LiteralPath $templatePath)) {
-        return ""
+    if (Test-Path -LiteralPath $templatePath) {
+        try {
+            $template = Read-JsonFile -Path $templatePath
+            $packagedKey = [string]$template.UpdateSecurity.ReleaseSigningPublicKeyPem
+            if (-not [string]::IsNullOrWhiteSpace($packagedKey)) { return $packagedKey }
+        } catch {
+            # Plantilla ilegible: se usa la clave embebida.
+        }
     }
 
-    try {
-        $template = Read-JsonFile -Path $templatePath
-        return [string]$template.UpdateSecurity.ReleaseSigningPublicKeyPem
-    } catch {
-        return ""
-    }
+    return Get-AtlasDefaultReleaseSigningPublicKeyPem
 }
 
 function Update-ProductionConfigDefaults {
@@ -910,12 +930,29 @@ try {
     # con servicios parados o borrados.
     Write-Warning "Identidades de servicio no conformes ($($_.Exception.Message)). Migrando instalacion heredada a cuentas dedicadas."
     try {
+        # Install-AtlasUpdateTask exige el runner en $InstallPath\scripts, pero
+        # una instalacion heredada aun no lo tiene: los scripts del paquete se
+        # copian al final de la actualizacion, despues de esta migracion.
+        $installScriptsDir = Join-Path $InstallPath "scripts"
+        New-Item -ItemType Directory -Path $installScriptsDir -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $packageRoot "scripts\Run-AtlasElevatedUpdate.ps1") -Destination (Join-Path $installScriptsDir "Run-AtlasElevatedUpdate.ps1") -Force
+
+        # Sin -ApiServiceAccount/-WatchdogServiceAccount explicitos se reutiliza la
+        # cuenta bajo la que ya corre cada servicio (si es una cuenta local
+        # valida) en vez de imponer el nombre por defecto.
+        $apiAccountName = Resolve-AtlasServiceAccountName -DefaultName $ApiServiceAccount `
+            -InstalledStartName ([string](Get-AtlasInstalledStartName -Name $ApiServiceName)) `
+            -Explicit:$PSBoundParameters.ContainsKey('ApiServiceAccount')
+        $watchdogAccountName = Resolve-AtlasServiceAccountName -DefaultName $WatchdogServiceAccount `
+            -InstalledStartName ([string](Get-AtlasInstalledStartName -Name $WatchdogServiceName)) `
+            -Explicit:$PSBoundParameters.ContainsKey('WatchdogServiceAccount')
+
         Repair-AtlasServiceIdentities `
             -ApiServiceName $ApiServiceName `
             -WatchdogServiceName $WatchdogServiceName `
             -InstallPath $InstallPath `
-            -ApiServiceAccountName $ApiServiceAccount `
-            -WatchdogServiceAccountName $WatchdogServiceAccount | Out-Null
+            -ApiServiceAccountName $apiAccountName `
+            -WatchdogServiceAccountName $watchdogAccountName | Out-Null
     } catch {
         Start-ServiceIfExists -Name $ApiServiceName
         Start-ServiceIfExists -Name $WatchdogServiceName
@@ -932,11 +969,13 @@ $apiServiceUserName = ([string]$serviceIdentities.Api.StartName -split '\\')[-1]
 $watchdogServiceUserName = ([string]$serviceIdentities.Watchdog.StartName -split '\\')[-1]
 $apiServiceUser = Get-LocalUser -Name $apiServiceUserName -ErrorAction Stop
 $watchdogServiceUser = Get-LocalUser -Name $watchdogServiceUserName -ErrorAction Stop
-$apiServiceAccount = [pscustomobject]@{
+# No reutilizar el nombre de los parametros: PowerShell no distingue mayusculas y
+# $apiServiceAccount (tipado [string]) convertiria este objeto en texto.
+$apiServicePrincipal = [pscustomobject]@{
     ComputerPrincipal = "$env:COMPUTERNAME\$apiServiceUserName"
     Sid = $apiServiceUser.SID.Value
 }
-$watchdogServiceAccount = [pscustomobject]@{
+$watchdogServicePrincipal = [pscustomobject]@{
     ComputerPrincipal = "$env:COMPUTERNAME\$watchdogServiceUserName"
     Sid = $watchdogServiceUser.SID.Value
 }
@@ -946,6 +985,11 @@ $watchdogServiceAccount = [pscustomobject]@{
 if (-not $ElevatedUpdate) {
     Protect-RestrictedDirectory -Path (Join-Path $InstallPath "backups")
     Protect-RestrictedDirectory -Path (Join-Path $InstallPath "exports")
+    # Protect-RestrictedDirectory reemplaza la DACL entera: sin esto la API
+    # y el Watchdog pierden el Modify que les da Protect-AtlasInstallTree y
+    # fallan backups, exportaciones y el backup previo a actualizar.
+    Invoke-AtlasIcacls -Arguments @((Join-Path $InstallPath "backups"), "/grant:r", "$($apiServicePrincipal.ComputerPrincipal):(OI)(CI)M", "$($watchdogServicePrincipal.ComputerPrincipal):(OI)(CI)M")
+    Invoke-AtlasIcacls -Arguments @((Join-Path $InstallPath "exports"), "/grant:r", "$($apiServicePrincipal.ComputerPrincipal):(OI)(CI)M", "$($watchdogServicePrincipal.ComputerPrincipal):(OI)(CI)RX")
 }
 
 $newVersion = Read-PackageVersion -PackageRoot $packageRoot

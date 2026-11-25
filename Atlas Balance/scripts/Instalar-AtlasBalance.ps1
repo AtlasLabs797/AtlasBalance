@@ -25,7 +25,7 @@ param(
     [string]$AdminEmail = "admin@atlasbalance.local",
     [string]$AdminPassword = "",
     [string]$ApiServiceAccount = "AtlasBalanceApiSvc",
-    [string]$WatchdogServiceAccount = "AtlasBalanceWatchdogSvc",
+    [string]$WatchdogServiceAccount = "AtlasBalanceWdogSvc",
     [switch]$SkipDatabaseSetup,
     [switch]$InstallDependencies,
     [switch]$AllowInternet
@@ -57,22 +57,8 @@ if (-not (Test-Path -LiteralPath $serviceSecurityModule)) {
 }
 . $serviceSecurityModule
 
-$DefaultReleaseSigningPublicKeyPem = @"
------BEGIN PUBLIC KEY-----
-MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAxhpPLjgCCcX1jyi/BGyE
-SMVCmgibdtH6VRap66R24sABZUzS0uF4sSGfii/9gH76MbyJBx82RVy9E5Ffg9IP
-hTLlXhCICf2Jgq7x1X1hrxvSX1xHIF0L7FKO1sOTYVDjWCTywZ4Inb4QZaScIh2d
-HvOZpJ7UqFrYwyMRlj6haoTqOrVeXWLWeInfacq+ujBJsylk0T+3J6L0J3sST8nh
-ofI8PU1hN5Dsj6CpRP1KROAYlAmRmpnIAkIhLtNTMBrlabm82/+rTCOJJksr81tU
-IRdrZuyOvfrDwsm+oQPz8d4PcvAQFKvTscHI8MFE7pvza9+vG2UNlcMxSaR4SgL1
-lySo8DDCPU9UKU4RqGZRyuB6RF0Ne0EP4oUd0zi2wIUj4FNfntrrw8o57t7vWRGA
-3f3CpQB0kOyeImDmniEkrdSB4LAPYTup+vkp2Dlzsh0vn+wLirHfCV1zRDtANfOU
-+F5bfSXIFdLGtCtDVFhsNYE/tEdXSB+JXtztxkpqKTouTo4drnG0OZmiLxBq1pP6
-12hXvWWiQstA29R2oHidxZAdw7r75Xqu0jwQKtpORTjXvsDERmaE7HRDKxUXD0CC
-8SZKYqXRVrPhG6BPkonf3f7BMUNx14LG6GXWE6uTNCvLqsNinFa7iQfrMeN3qTV/
-UWsagyNIy7PBlmnPJBzNv68CAwEAAQ==
------END PUBLIC KEY-----
-"@
+# La clave publica de firma de releases vive en ServiceSecurity.ps1 (una sola copia).
+$DefaultReleaseSigningPublicKeyPem = Get-AtlasDefaultReleaseSigningPublicKeyPem
 $ReleaseSigningPublicKeyPem = if ([string]::IsNullOrWhiteSpace($env:ATLAS_RELEASE_SIGNING_PUBLIC_KEY_PEM)) { $DefaultReleaseSigningPublicKeyPem } else { $env:ATLAS_RELEASE_SIGNING_PUBLIC_KEY_PEM -replace "\\n", "`n" }
 
 function Test-IsAdmin {
@@ -973,15 +959,8 @@ function Initialize-AtlasServiceAccount {
 function Get-ServiceLogonRightSids {
     param([string]$PolicyPath)
 
-    $content = Get-Content -LiteralPath $PolicyPath -Raw -ErrorAction Stop
-    $match = [regex]::Match($content, '(?im)^\s*SeServiceLogonRight\s*=\s*(?<values>[^\r\n]*)')
-    if (-not $match.Success) {
-        return @()
-    }
-
-    return @($match.Groups['values'].Value -split ',' | ForEach-Object {
-        $_.Trim().TrimStart('*')
-    } | Where-Object { $_ -match '^S-1-' })
+    # Resuelve entradas por nombre y por *SID (ver ServiceSecurity.ps1).
+    return @(Get-AtlasServiceLogonRightSids -PolicyPath $PolicyPath)
 }
 
 function Grant-LogOnAsService {
@@ -999,25 +978,10 @@ function Grant-LogOnAsService {
         if ($LASTEXITCODE -ne 0) { throw "secedit /export devolvio $LASTEXITCODE." }
 
         $content = Get-Content -LiteralPath $policyPath -Raw -ErrorAction Stop
-        $currentSids = @(Get-ServiceLogonRightSids -PolicyPath $policyPath)
-        $deniedMatch = [regex]::Match($content, '(?im)^\s*SeDenyServiceLogonRight\s*=\s*(?<values>[^\r\n]*)')
-        $deniedSids = if ($deniedMatch.Success) {
-            @($deniedMatch.Groups['values'].Value -split ',' | ForEach-Object { $_.Trim().TrimStart('*') } | Where-Object { $_ -match '^S-' })
-        } else { @() }
+        $deniedSids = @(Get-AtlasPolicyRightSids -Content $content -Right "SeDenyServiceLogonRight")
         $blockedSids = @($Sids | Where-Object { $deniedSids -contains $_.ToUpperInvariant() })
         if ($blockedSids.Count -gt 0) { throw "La politica SeDenyServiceLogonRight bloquea la cuenta de servicio: $($blockedSids -join ', ')." }
-        $desiredSids = @($currentSids + $Sids | ForEach-Object { $_.ToUpperInvariant() } | Sort-Object -Unique)
-        $line = "SeServiceLogonRight = " + (($desiredSids | ForEach-Object { "*$_" }) -join ",")
-        $match = [regex]::Match($content, '(?im)^\s*SeServiceLogonRight\s*=\s*[^\r\n]*')
-        if ($match.Success) {
-            $content = $content.Remove($match.Index, $match.Length).Insert($match.Index, $line)
-        }
-        else {
-            if ($content -notmatch '(?im)^\[Privilege Rights\]') {
-                $content += "`r`n[Privilege Rights]`r`n"
-            }
-            $content += "$line`r`n"
-        }
+        $content = Add-AtlasPolicyRightSids -Content $content -Right "SeServiceLogonRight" -Sids $Sids
         Set-Content -LiteralPath $policyPath -Value $content -Encoding Unicode
 
         & secedit.exe /configure /db $databasePath /cfg $policyPath /areas USER_RIGHTS /quiet | Out-Null
@@ -1054,38 +1018,46 @@ function Protect-AtlasInstallTree {
     )
 
     $normalSids = @("*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545", "*S-1-5-4")
-    Invoke-Icacls -Arguments ((@($InstallPath, "/inheritance:r", "/remove:g") + $normalSids + @("/remove:d") + $normalSids))
-    Invoke-Icacls -Arguments @($InstallPath, "/setowner", "*S-1-5-32-544")
+    # Igual que ServiceSecurity.ps1: grant antes de cortar la herencia para no
+    # dejar la raiz sin ACE si algo falla.
     Invoke-Icacls -Arguments @(
         $InstallPath, "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F",
-        "${ApiAccount.ComputerPrincipal}:(OI)(CI)RX", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)RX")
+        "$($ApiAccount.ComputerPrincipal):(OI)(CI)RX", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)RX")
+    Invoke-Icacls -Arguments ((@($InstallPath, "/inheritance:r", "/remove:g") + $normalSids + @("/remove:d") + $normalSids))
+    Invoke-Icacls -Arguments @($InstallPath, "/setowner", "*S-1-5-32-544")
+
+    # PostgreSQL gestionado (NetworkService) lee sus binarios bajo la raiz.
+    $postgresPath = Join-Path $InstallPath "postgresql"
+    if (Test-Path -LiteralPath $postgresPath) {
+        Invoke-Icacls -Arguments @($postgresPath, "/grant", "*S-1-5-20:(OI)(CI)RX")
+    }
 
     foreach ($relative in @("api", "watchdog", "scripts", "backups", "exports", "updates", "logs", "api\logs", "watchdog\logs")) {
         $path = Join-Path $InstallPath $relative
         if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path -Force | Out-Null }
         $grant = if ($relative -in @("api", "watchdog")) {
-            "${ApiAccount.ComputerPrincipal}:(OI)(CI)RX", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)RX"
+            "$($ApiAccount.ComputerPrincipal):(OI)(CI)RX", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)RX"
         } elseif ($relative -eq "scripts") {
-            "${ApiAccount.ComputerPrincipal}:(OI)(CI)RX", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)RX"
+            "$($ApiAccount.ComputerPrincipal):(OI)(CI)RX", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)RX"
         } elseif ($relative -eq "updates") {
             # SECURITY (P1a): igual que ServiceSecurity.ps1 Protect-AtlasInstallTree.
             # La API necesita Modify (descarga/verifica/extrae el paquete aqui);
             # el runner elevado (SYSTEM) nunca confia en updates\, re-verifica la
             # firma sobre su propia copia en config\update-runner. Watchdog solo
             # necesita Modify sobre updates\requests (mas abajo).
-            "${ApiAccount.ComputerPrincipal}:(OI)(CI)M", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)RX"
+            "$($ApiAccount.ComputerPrincipal):(OI)(CI)M", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)RX"
         } elseif ($relative -eq "backups") {
             # La API crea/borra sus propios dumps (BackupService, GoogleDriveBackupService)
             # y Watchdog escribe backup previo + rollback de binarios al actualizar.
-            "${ApiAccount.ComputerPrincipal}:(OI)(CI)M", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)M"
+            "$($ApiAccount.ComputerPrincipal):(OI)(CI)M", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)M"
         } elseif ($relative -eq "exports") {
-            "${ApiAccount.ComputerPrincipal}:(OI)(CI)M", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)RX"
+            "$($ApiAccount.ComputerPrincipal):(OI)(CI)M", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)RX"
         } elseif ($relative -eq "api\logs") {
-            "${ApiAccount.ComputerPrincipal}:(OI)(CI)M"
+            "$($ApiAccount.ComputerPrincipal):(OI)(CI)M"
         } elseif ($relative -eq "watchdog\logs") {
-            "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)M"
+            "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)M"
         } elseif ($relative -in @("backups", "exports", "logs")) {
-            "${ApiAccount.ComputerPrincipal}:(OI)(CI)M", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)M"
+            "$($ApiAccount.ComputerPrincipal):(OI)(CI)M", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)M"
         }
         if ($grant) {
             Invoke-Icacls -Arguments @($path, "/T", "/C", "/remove:g", $ApiAccount.ComputerPrincipal, $WatchdogAccount.ComputerPrincipal, "/remove:d", $ApiAccount.ComputerPrincipal, $WatchdogAccount.ComputerPrincipal)
@@ -1095,7 +1067,7 @@ function Protect-AtlasInstallTree {
 
     $requestPath = Join-Path $InstallPath "updates\requests"
     New-Item -ItemType Directory -Path $requestPath -Force | Out-Null
-    Invoke-Icacls -Arguments @($requestPath, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)M")
+    Invoke-Icacls -Arguments @($requestPath, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)M")
 
     # Logs y estado del Watchdog: igual que ServiceSecurity.ps1
     # Protect-AtlasInstallTree. DACL protegida (SYSTEM, Administrators y la
@@ -1104,7 +1076,7 @@ function Protect-AtlasInstallTree {
     foreach ($relative in @("watchdog\logs", "state")) {
         $path = Join-Path $InstallPath $relative
         New-Item -ItemType Directory -Path $path -Force | Out-Null
-        Invoke-Icacls -Arguments @($path, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "${WatchdogAccount.ComputerPrincipal}:(OI)(CI)M")
+        Invoke-Icacls -Arguments @($path, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "$($WatchdogAccount.ComputerPrincipal):(OI)(CI)M")
         Invoke-Icacls -Arguments @($path, "/setowner", $WatchdogAccount.ComputerPrincipal, "/T", "/C")
     }
 
@@ -1125,31 +1097,35 @@ function Protect-AtlasInstallTree {
     # necesita.
     $apiConfigPath = Join-Path $InstallPath "api\appsettings.Production.json"
     if (Test-Path -LiteralPath $apiConfigPath) {
-        Invoke-Icacls -Arguments @($apiConfigPath, "/inheritance:r", "/grant:r", "*S-1-5-32-544:F", "*S-1-5-18:F", "${ApiAccount.ComputerPrincipal}:R")
+        Invoke-Icacls -Arguments @($apiConfigPath, "/inheritance:r", "/grant:r", "*S-1-5-32-544:F", "*S-1-5-18:F", "$($ApiAccount.ComputerPrincipal):R")
     }
     $watchdogConfigPath = Join-Path $InstallPath "watchdog\appsettings.Production.json"
     if (Test-Path -LiteralPath $watchdogConfigPath) {
-        Invoke-Icacls -Arguments @($watchdogConfigPath, "/inheritance:r", "/grant:r", "*S-1-5-32-544:F", "*S-1-5-18:F", "${WatchdogAccount.ComputerPrincipal}:R")
+        Invoke-Icacls -Arguments @($watchdogConfigPath, "/inheritance:r", "/grant:r", "*S-1-5-32-544:F", "*S-1-5-18:F", "$($WatchdogAccount.ComputerPrincipal):R")
     }
     $certsPath = Join-Path $InstallPath "certs"
     if (Test-Path -LiteralPath $certsPath) {
-        Invoke-Icacls -Arguments @($certsPath, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "${ApiAccount.ComputerPrincipal}:(OI)(CI)RX")
+        Invoke-Icacls -Arguments @($certsPath, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "$($ApiAccount.ComputerPrincipal):(OI)(CI)RX")
     }
 
     foreach ($file in @("VERSION", "atlas-balance.runtime.json", "watchdog-state.json")) {
         $path = Join-Path $InstallPath $file
         if (Test-Path -LiteralPath $path) {
-            Invoke-Icacls -Arguments @($path, "/grant:r", "${WatchdogAccount.ComputerPrincipal}:M")
+            Invoke-Icacls -Arguments @($path, "/grant:r", "$($WatchdogAccount.ComputerPrincipal):M")
         }
     }
 
     $keysPath = Join-Path $env:ProgramData "AtlasBalance\keys"
     if (Test-Path -LiteralPath $keysPath) {
-        Invoke-Icacls -Arguments @($keysPath, "/grant:r", "${ApiAccount.ComputerPrincipal}:(OI)(CI)M")
+        Invoke-Icacls -Arguments @($keysPath, "/grant:r", "$($ApiAccount.ComputerPrincipal):(OI)(CI)M")
+    }
+    $apiLogPath = Join-Path $env:ProgramData "AtlasBalance\logs"
+    if (Test-Path -LiteralPath $apiLogPath) {
+        Invoke-Icacls -Arguments @($apiLogPath, "/grant:r", "$($ApiAccount.ComputerPrincipal):(OI)(CI)M")
     }
     $securityLogPath = Join-Path $env:ProgramData "AtlasBalance\logs\security"
     if (Test-Path -LiteralPath $securityLogPath) {
-        Invoke-Icacls -Arguments @($securityLogPath, "/grant:r", "${ApiAccount.ComputerPrincipal}:(OI)(CI)M")
+        Invoke-Icacls -Arguments @($securityLogPath, "/grant:r", "$($ApiAccount.ComputerPrincipal):(OI)(CI)M")
     }
 }
 
@@ -1158,7 +1134,7 @@ function Grant-ServiceControl {
 
     $descriptor = (& sc.exe sdshow $ServiceName | Where-Object { $_ -match '^D:' } | Select-Object -First 1)
     if ([string]::IsNullOrWhiteSpace($descriptor)) { throw "No se pudo leer el descriptor de seguridad de $ServiceName." }
-    $ace = "(A;;CCLCSWLOCRCRPWP;;;${AccountSid})"
+    $ace = "(A;;CCLCSWRPWPLOCRRC;;;${AccountSid})"
     $descriptor = [regex]::Replace($descriptor, '\(A;;[^;]*;;;' + [regex]::Escape($AccountSid) + '\)', '')
     $descriptor = if ($descriptor -match 'S:') { $descriptor -replace 'S:', "$ace`$&" } else { $descriptor + $ace }
     & sc.exe sdset $ServiceName $descriptor | Out-Null

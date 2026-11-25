@@ -16,6 +16,12 @@ public interface IActualizacionService
     Task<VersionActualResponse> GetVersionActualAsync(CancellationToken cancellationToken);
     Task<VersionDisponibleResponse> CheckVersionDisponibleAsync(CancellationToken cancellationToken);
     Task<bool> IniciarActualizacionAsync(string? sourcePath, string? targetPath, CancellationToken cancellationToken);
+    /// <summary>Como <see cref="IniciarActualizacionAsync"/> pero con el motivo del rechazo del Watchdog (si lo informa).</summary>
+    async Task<WatchdogUpdateResult> IniciarActualizacionDetalleAsync(string? sourcePath, string? targetPath, CancellationToken cancellationToken)
+    {
+        var accepted = await IniciarActualizacionAsync(sourcePath, targetPath, cancellationToken);
+        return accepted ? WatchdogUpdateResult.Ok : WatchdogUpdateResult.Rejected(null, null);
+    }
 }
 
 public sealed class ActualizacionService : IActualizacionService
@@ -118,19 +124,23 @@ public sealed class ActualizacionService : IActualizacionService
         }
     }
 
-    public async Task<bool> IniciarActualizacionAsync(string? sourcePath, string? targetPath, CancellationToken cancellationToken)
+    public async Task<bool> IniciarActualizacionAsync(string? sourcePath, string? targetPath, CancellationToken cancellationToken) =>
+        (await IniciarActualizacionDetalleAsync(sourcePath, targetPath, cancellationToken)).Accepted;
+
+    public async Task<WatchdogUpdateResult> IniciarActualizacionDetalleAsync(string? sourcePath, string? targetPath, CancellationToken cancellationToken)
     {
+        var notStarted = WatchdogUpdateResult.Rejected(null, null);
         if (!string.IsNullOrWhiteSpace(sourcePath))
         {
             _logger.LogWarning("No se puede iniciar actualizacion: sourcePath manual rechazado; la app solo instala assets descargados y firmados.");
-            return false;
+            return notStarted;
         }
 
         var available = await CheckVersionDisponibleAsync(cancellationToken);
         if (!available.ActualizacionDisponible || !available.Instalable)
         {
             _logger.LogWarning("No se puede iniciar actualizacion: preflight no instalable. Bloqueos: {BloqueosSafe}", LogScrubber.Scrub(string.Join(" | ", available.Bloqueos)));
-            return false;
+            return notStarted;
         }
 
         string? finalSourcePath = null;
@@ -166,18 +176,26 @@ public sealed class ActualizacionService : IActualizacionService
         if (string.IsNullOrWhiteSpace(finalTargetPath))
         {
             _logger.LogWarning("No se puede iniciar actualizacion: ruta de instalacion no configurada");
-            return false;
+            return notStarted;
         }
 
         if (!IsAllowedSourcePath(finalSourcePath, _configuration["WatchdogSettings:UpdateSourceRoot"]))
         {
             _logger.LogWarning("No se puede iniciar actualizacion: source path fuera de UpdateSourceRoot");
-            return false;
+            return notStarted;
         }
 
         try
         {
-            return await _watchdogClientService.SolicitarActualizacionAsync(finalSourcePath, finalTargetPath, finalZipPath, cancellationToken);
+            var result = await _watchdogClientService.SolicitarActualizacionDetalleAsync(finalSourcePath, finalTargetPath, finalZipPath, cancellationToken);
+            if (!result.Accepted)
+            {
+                _logger.LogWarning(
+                    "Watchdog rechazo la actualizacion. Codigo: {CodeSafe}",
+                    LogScrubber.Scrub(result.Code ?? "(sin codigo)"));
+            }
+
+            return result;
         }
         finally
         {
@@ -235,6 +253,15 @@ public sealed class ActualizacionService : IActualizacionService
         if (!watchdogDisponible)
         {
             bloqueos.Add("Watchdog local no disponible o sin secreto configurado.");
+        }
+        else
+        {
+            // El Watchdog vuelve a verificar la firma con SU clave. Si esa clave
+            // falta o difiere de la de la API, la instalacion fallaria despues de
+            // descargar el paquete. Un Watchdog antiguo (sin el bloque) devuelve null:
+            // desconocido, no se bloquea.
+            var readiness = await _watchdogClientService.GetUpdateReadinessAsync(cancellationToken);
+            AddWatchdogReadinessBlockers(readiness, bloqueos);
         }
 
         return new UpdatePreflight(
@@ -775,6 +802,55 @@ public sealed class ActualizacionService : IActualizacionService
         return string.IsNullOrWhiteSpace(pem)
             ? null
             : pem.Replace("\\n", "\n", StringComparison.Ordinal);
+    }
+
+    private void AddWatchdogReadinessBlockers(WatchdogUpdateReadiness? readiness, List<string> bloqueos)
+    {
+        if (readiness is null)
+        {
+            return;
+        }
+
+        if (readiness.SigningKeyConfigured == false)
+        {
+            bloqueos.Add("El Watchdog no tiene configurada la clave publica de firma (UpdateSecurity:ReleaseSigningPublicKeyPem en su appsettings); no podria verificar el paquete. Configurala y reinicia el servicio del Watchdog.");
+        }
+        else if (readiness.SigningKeyConfigured == true && readiness.SigningKeyValid == false)
+        {
+            bloqueos.Add("La clave publica de firma del Watchdog (UpdateSecurity:ReleaseSigningPublicKeyPem) no es una clave RSA valida.");
+        }
+        else if (!string.IsNullOrWhiteSpace(readiness.SigningKeyFingerprint) &&
+                 TryComputeSigningKeyFingerprint(ResolveReleaseSigningPublicKeyPem(), out var apiFingerprint) &&
+                 !string.Equals(apiFingerprint, readiness.SigningKeyFingerprint, StringComparison.OrdinalIgnoreCase))
+        {
+            bloqueos.Add("La clave publica de firma del Watchdog no coincide con la de la API; el Watchdog rechazaria el paquete.");
+        }
+
+        if (readiness.Problems?.Contains("updater_mode_incompatible", StringComparer.Ordinal) == true)
+        {
+            bloqueos.Add("El Watchdog tiene WatchdogSettings:UseExternalPackageUpdater=false, incompatible con una instalacion con cuentas de servicio dedicadas.");
+        }
+    }
+
+    private static bool TryComputeSigningKeyFingerprint(string? publicKeyPem, out string fingerprint)
+    {
+        fingerprint = string.Empty;
+        if (string.IsNullOrWhiteSpace(publicKeyPem))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(publicKeyPem);
+            fingerprint = Convert.ToHexString(SHA256.HashData(rsa.ExportSubjectPublicKeyInfo())).ToLowerInvariant();
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        {
+            return false;
+        }
     }
 
     private static byte[] NormalizeSignatureBytes(byte[] rawSignature)

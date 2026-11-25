@@ -6,6 +6,27 @@
 - CodeQL #40. La regla identifico las constantes `PasswordChanged` y `PasswordReset` por nombre. Sus valores eran codigos de evento, sin credenciales. Se actualizan sus nombres C# y permanecen los valores de auditoria y sus consumidores.
 - CodeQL #44. El analizador detecto una condicion sobre la ruta HTTP que habilitaba la exencion de limitacion para la sonda de vida. El endpoint solo devuelve un estado estatico. Su exencion se mueve a los metadatos del endpoint para asociarla con el manejador registrado.
 
+## 2026-11-25 - V-03.03 - Actualizacion a V-03.02 desde la UI rechazada por el Watchdog (CORREGIDO EN CODIGO)
+
+### 502 "Watchdog rechazo la actualizacion" al actualizar produccion desde la UI
+
+- **Error:** el 2026-11-23, la actualizacion de produccion a V-03.02 desde la UI termino en 502 con el mensaje "Watchdog rechazo la actualizacion". La actualizacion manual con `update.ps1` tambien fallo.
+- **Causa:** `UpdateSecurity:ReleaseSigningPublicKeyPem` estaba vacia en la configuracion del Watchdog de produccion. El actualizador buscaba la clave en `api\appsettings.Production.json.template`, que `dotnet publish` no publica (`CopyToPublishDirectory="Never"`, intencionado). El rechazo llegaba sin codigo, asi que la API solo podia mostrar el error generico.
+- **Causas secundarias en los scripts:**
+  - `update.ps1` pasaba `-InstallPath` como valor posicional al hacer splatting de un array.
+  - La cuenta por defecto del Watchdog, `AtlasBalanceWatchdogSvc`, tiene 23 caracteres y Windows admite 20.
+  - `"${ApiAccount.ComputerPrincipal}"` dentro de las ACL producia un principal vacio.
+  - La lectura de `secedit /export` comparaba nombres de cuenta con SIDs y la reescritura de `SeServiceLogonRight` perdia entradas.
+  - Los ajustes manuales hechos en produccion el 2026-09-26 nunca llegaron a Git. El propio ajuste asignaba un objeto a `$apiServiceAccount`, que colisiona sin distinguir mayusculas con el parametro `[string]$ApiServiceAccount` y dejaba el principal vacio.
+- **Solucion:**
+  - Watchdog: los rechazos de `POST /watchdog/actualizar-app` devuelven `{ code, error }` (409 para `operation_in_progress`, 422 para los codigos de clave, integridad, rutas, modo y preparacion, 400 para `invalid_request`) y se registran sin rutas ni material de clave. `GET /watchdog/estado` incluye `update_readiness`.
+  - API: traduce los codigos a mensajes en espanol. El preflight bloquea si la clave del Watchdog falta, no es valida o su huella no coincide con la de la API. Si el Watchdog es anterior y no envia los campos, no bloquea y se muestra el error generico de siempre.
+  - Scripts: hashtable `Get-UpdaterArguments` con splatting por nombre; cuenta por defecto `AtlasBalanceWdogSvc`; `Resolve-AtlasServiceAccountName` prefiere la cuenta con la que ya corren los servicios; resolucion de nombres a SIDs en `secedit`; `$(...)` en lugar de `"${...}"`; variables renombradas a `$apiServicePrincipal` y `$watchdogServicePrincipal`, con test AST.
+  - `Repair-AtlasServiceIdentities`: todas las validaciones se hacen antes de cambiar contrasenas. Si un paso posterior falla, los servicios que corrian con esa cuenta se vuelven a registrar con la nueva credencial y el error se relanza.
+  - Clave de firma: `Get-PackagedReleasePublicKey` usa la plantilla empaquetada y, si no existe, la clave oficial embebida (`Get-AtlasDefaultReleaseSigningPublicKeyPem` en `ServiceSecurity.ps1`), la misma que usa Instalar. No se usa la configuracion instalada, para que la comprobacion del Watchdog sea independiente.
+- **Verificacion:** pruebas de regresion nuevas en `ServiceSecurity.Tests.ps1`, incluidas en CI, y pruebas nuevas de API y Watchdog para codigos y preflight. Sin verificar: actualizacion end-to-end desde la UI, ACL, `secedit` y cuentas reales en Windows.
+- **Detalle:** `DOCUMENTACION_TECNICA.md`, seccion "V-03.03 - Contrato de actualizacion del Watchdog".
+
 ## 2026-11-22 - V-03.02 - Cierre de M-9 (deriva modelo/snapshot/esquema)
 
 ### Deriva entre modelo EF, snapshot y esquema real (CORREGIDO)

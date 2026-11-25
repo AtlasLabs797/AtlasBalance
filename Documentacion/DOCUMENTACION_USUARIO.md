@@ -453,6 +453,8 @@ Tambien puedes actualizar desde la propia app:
 4. Pulsa `Verificar actualizacion`.
 5. Si hay version nueva y el preflight dice `Instalable`, pulsa `Actualizar ahora`.
 
+Si la actualizacion no se puede instalar, la pantalla de Sistema explica el motivo del bloqueo con un mensaje concreto. Por ejemplo, puede indicar que falta o no es valida la clave de firma de la instalacion, o que el servicio de actualizacion no esta listo. Antes solo aparecia un error generico. Si ves un motivo, corrigelo o avisa a quien mantiene la instalacion antes de reintentar.
+
 Tambien puedes activar `Actualizar automaticamente desde GitHub`. La app revisa una vez al dia dentro de una ventana de madrugada en hora del servidor (01:00-05:00 por defecto) y, si hay version superior, descarga y aplica el release firmado sin pulsar `Actualizar ahora`. Si el servidor estaba apagado durante esa ventana, la actualizacion se aplaza al dia siguiente: la app no se reinicia nunca en horario laboral. Dejamos esto desactivado por defecto porque una actualizacion silenciosa tambien reinicia servicios; usarlo fuera de una ventana razonable es pegarse un tiro en el pie con interfaz bonita.
 
 La app descarga el ZIP oficial `win-x64`, verifica digest y firma `.zip.sig`, limita tamano/contenido del paquete, crea backup PostgreSQL previo, rollback de binarios y comprueba `/api/health`. Si falta ZIP, firma, digest, clave publica o Watchdog disponible, el boton queda bloqueado con el motivo. En `V-02-03`, `Actualizacion disponible` no significa `Instalable`; esa diferencia evita actualizaciones a medias.

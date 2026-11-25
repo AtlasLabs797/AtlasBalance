@@ -11,6 +11,62 @@ La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el val
 
 # Documentacion tecnica
 
+## V-03.03 - Contrato de actualizacion del Watchdog, readiness y preflight
+
+Este bloque describe el estado vigente desde V-03.03. Corrige la causa de la actualizacion bloqueada descrita en `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25).
+
+### Rechazos de POST /watchdog/actualizar-app
+
+La respuesta de rechazo es `{ "code": "...", "error": "..." }`. Codigos (`WatchdogUpdateCodes`):
+
+| Codigo | HTTP |
+|--------|------|
+| `operation_in_progress` | 409 |
+| `invalid_request` | 400 |
+| `signing_key_missing` | 422 |
+| `signing_key_invalid` | 422 |
+| `integrity_failed` | 422 |
+| `invalid_paths` | 422 |
+| `updater_mode_incompatible` | 422 |
+| `update_prepare_failed` | 422 |
+
+Cada rechazo se registra en el log del Watchdog. Los mensajes no incluyen rutas ni material de clave.
+
+### Bloque update_readiness de GET /watchdog/estado
+
+Campo aditivo. Si falta, la API lo trata como desconocido y no bloquea (compatibilidad con Watchdogs anteriores).
+
+- `ready`: resumen de la preparacion. `problems` lista lo que la impide.
+- `signing_key_configured`, `signing_key_valid`: estado de la clave publica de firma del Watchdog.
+- `signing_key_fingerprint`: SHA-256 del SPKI de la clave. Permite comparar con la API sin exponer la clave.
+- `update_source_root_exists`, `update_install_path_exists`: existencia de las rutas de origen y destino.
+- `use_external_package_updater`: modo del actualizador.
+- `problems`: codigos de los problemas detectados.
+
+### Preflight y API
+
+- `ActualizacionService` bloquea la actualizacion cuando la clave del Watchdog falta o no es valida, cuando su huella difiere de la clave de la API, o cuando el modo del actualizador es incompatible.
+- `WatchdogClientService` traduce los codigos a mensajes en espanol. Sin codigo conocido, cae al 502 generico anterior.
+- `POST /api/sistema/actualizar` devuelve 409 si hay una operacion en curso y 422 en el resto de rechazos, con `{ error, code }`. La auditoria incluye `codigo_rechazo`. `AutoUpdateJob` registra el motivo.
+- El frontend no cambia: ya muestra los bloqueos del preflight.
+
+### Scripts de actualizacion e instalacion
+
+- `update.ps1`: argumentos del actualizador en hashtable (`Get-UpdaterArguments`), con splatting por nombre.
+- Cuenta por defecto del Watchdog: `AtlasBalanceWdogSvc` (19 caracteres). El nombre anterior, `AtlasBalanceWatchdogSvc`, excedia el limite de 20 de Windows. `Actualizar-AtlasBalance.ps1` reutiliza la cuenta con la que ya corren los servicios (`Resolve-AtlasServiceAccountName`) salvo que se pase el parametro explicito.
+- `Get-PackagedReleasePublicKey`: plantilla empaquetada si existe; si no, la clave oficial embebida `Get-AtlasDefaultReleaseSigningPublicKeyPem` (definida una sola vez en `ServiceSecurity.ps1` y usada tambien por Instalar). No se toma la configuracion instalada, para que la comprobacion del Watchdog sea independiente.
+- `Repair-AtlasServiceIdentities`: validaciones previas a cualquier cambio de contrasena. Si falla un paso posterior, se re-registran los servicios con la nueva credencial y se relanza el error.
+- `ServiceSecurity.ps1`: `secedit` resuelve nombres a SIDs (`ConvertTo-AtlasPolicySid`, `Get-AtlasPolicyRightSids`); `Set-AtlasPolicyRightLine` y `Add-AtlasPolicyRightSids` conservan las entradas existentes y dejan la linea bajo `[Privilege Rights]`.
+- ACL: `$($ApiAccount.ComputerPrincipal)` en lugar de `"${...}"`; prueba estatica que lo prohibe.
+- `Actualizar-AtlasBalance.ps1` copia `Run-AtlasElevatedUpdate.ps1` antes de la migracion de identidades y, despues de `Protect-RestrictedDirectory`, vuelve a conceder Modify a API y Watchdog sobre `backups` (y Modify a API y RX al Watchdog sobre `exports`). Es la causa probable de los backups nocturnos con "Acceso denegado".
+- Ajustes de PostgreSQL y servicios portados desde produccion: lectura para NetworkService en `postgresql`, concesion antes de la herencia, `ProgramData\AtlasBalance\logs`, SDDL de servicios y sin `<LogonType>` en la tarea programada.
+
+### Limitaciones
+
+- Con clave personalizada via `ATLAS_RELEASE_SIGNING_PUBLIC_KEY_PEM` y clave vacia en el Watchdog, el Watchdog usa la clave oficial.
+- El Watchdog no normaliza `\n` literal en el PEM (la API si). Un PEM escapado en una sola linea aparece como `signing_key_invalid`.
+- Sin verificar: actualizacion end-to-end desde la UI (requiere una release posterior) y comportamiento real de ACL, `secedit` y cuentas en Windows.
+
 ## Vigencia documental: V-03.02
 
 ### 2026-11-23 - Pruebas de CI multiplataforma

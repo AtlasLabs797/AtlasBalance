@@ -2,6 +2,50 @@
 
 ## Abiertos
 
+### 2026-11-23 - V-03.03 - Cerrado en codigo - Actualizacion desde la UI rechazada con 502 por clave de firma vacia en el Watchdog
+
+- **Sintoma:** en produccion, la actualizacion a V-03.02 desde la UI termina en 502 "Watchdog rechazo la actualizacion".
+- **Causa comprobada:** `UpdateSecurity:ReleaseSigningPublicKeyPem` vacia en el Watchdog. El actualizador buscaba la clave en una plantilla que `dotnet publish` no publica. El rechazo llegaba sin codigo.
+- **Solucion:** codigos de rechazo y `update_readiness` en el Watchdog; preflight y mensajes en la API; clave oficial embebida como respaldo en los scripts.
+- **Pendiente:** verificacion end-to-end desde la UI con la siguiente release.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - `update.ps1` pasaba `-InstallPath` como valor posicional
+
+- **Sintoma:** el actualizador manual fallaba al recibir la ruta de instalacion.
+- **Causa comprobada:** splatting de array; `-InstallPath` llegaba como valor posicional.
+- **Solucion:** `Get-UpdaterArguments` construye una hashtable y se hace splatting por nombre.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - Cuenta de servicio del Watchdog por defecto de 23 caracteres
+
+- **Sintoma:** la migracion de cuentas no podia crear `AtlasBalanceWatchdogSvc`.
+- **Causa comprobada:** Windows admite nombres de cuenta de hasta 20 caracteres.
+- **Solucion:** nombre por defecto `AtlasBalanceWdogSvc` (19 caracteres) en Actualizar, Instalar, ServiceSecurity, install-services y pruebas. `Actualizar` reutiliza la cuenta con la que ya corren los servicios salvo que se pase el parametro.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - ACL con principal vacio por `"${ApiAccount.ComputerPrincipal}"`
+
+- **Sintoma:** permisos de servicio sin principal al aplicar las ACL.
+- **Causa comprobada:** `"${ApiAccount.ComputerPrincipal}"` no expande la propiedad y produce un principal vacio.
+- **Solucion:** `$($ApiAccount.ComputerPrincipal)` en todo el codigo y prueba estatica que prohibe el patron.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - `secedit` perdia entradas de `SeServiceLogonRight`
+
+- **Sintoma:** al reescribir el derecho de inicio de sesion como servicio, se perdian cuentas ya concedidas.
+- **Causa comprobada:** `secedit /export` lista cuentas por nombre y el parser las trataba como SIDs.
+- **Solucion:** resolucion de nombres a SIDs; las entradas existentes se conservan literalmente (tambien las no resolubles) y la linea se inserta bajo `[Privilege Rights]`.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - Colision de variable con el parametro `ApiServiceAccount` en el ajuste manual de produccion
+
+- **Sintoma:** el principal de la API quedaba vacio tras el ajuste manual del 2026-09-26.
+- **Causa comprobada:** se asignaba un objeto a `$apiServiceAccount`, que colisiona sin distinguir mayusculas con `[string]$ApiServiceAccount`.
+- **Solucion:** variables renombradas a `$apiServicePrincipal` y `$watchdogServicePrincipal`, con test AST que lo verifica.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+
 ### 2026-10-05 - V-03.02 - Cerrado - `PlazoFijoVencimientoJob` falla al consultar notificaciones JSONB
 
 - **Sintoma:** durante el arranque del backend de desarrollo, Hangfire reintenta

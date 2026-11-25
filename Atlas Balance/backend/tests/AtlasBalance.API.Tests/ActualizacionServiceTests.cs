@@ -726,6 +726,166 @@ public sealed class ActualizacionServiceTests
         Directory.Delete(root, recursive: true);
     }
 
+    [Fact]
+    public async Task CheckVersionDisponible_Should_Block_When_Watchdog_Has_No_Signing_Key()
+    {
+        var result = await RunPreflightAsync(new WatchdogUpdateReadiness
+        {
+            SigningKeyConfigured = false,
+            SigningKeyValid = false
+        });
+
+        result.Instalable.Should().BeFalse();
+        result.Bloqueos.Should().ContainSingle(x => x.Contains("Watchdog no tiene configurada la clave publica", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CheckVersionDisponible_Should_Block_When_Watchdog_Signing_Key_Is_Invalid()
+    {
+        var result = await RunPreflightAsync(new WatchdogUpdateReadiness
+        {
+            SigningKeyConfigured = true,
+            SigningKeyValid = false
+        });
+
+        result.Instalable.Should().BeFalse();
+        result.Bloqueos.Should().ContainSingle(x => x.Contains("no es una clave RSA valida", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CheckVersionDisponible_Should_Block_When_Watchdog_Key_Differs_From_Api_Key()
+    {
+        using var otherKey = RSA.Create(2048);
+        var fingerprint = Convert.ToHexString(SHA256.HashData(otherKey.ExportSubjectPublicKeyInfo())).ToLowerInvariant();
+
+        var result = await RunPreflightAsync(new WatchdogUpdateReadiness
+        {
+            SigningKeyConfigured = true,
+            SigningKeyValid = true,
+            SigningKeyFingerprint = fingerprint
+        });
+
+        result.Instalable.Should().BeFalse();
+        result.Bloqueos.Should().ContainSingle(x => x.Contains("no coincide", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CheckVersionDisponible_Should_Not_Block_When_Watchdog_Does_Not_Report_Readiness()
+    {
+        // Watchdog antiguo (sin update_readiness): desconocido no es fallo.
+        var result = await RunPreflightAsync(null);
+
+        result.Instalable.Should().BeTrue();
+        result.Bloqueos.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CheckVersionDisponible_Should_Not_Block_When_Readiness_Fields_Are_Absent()
+    {
+        var result = await RunPreflightAsync(new WatchdogUpdateReadiness());
+
+        result.Instalable.Should().BeTrue();
+        result.Bloqueos.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task IniciarActualizacionDetalle_Should_Surface_Watchdog_Rejection_Reason()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"atlas-balance-detail-{Guid.NewGuid():N}");
+        try
+        {
+            var updateRoot = Path.Combine(root, "updates");
+            Directory.CreateDirectory(updateRoot);
+            await using var db = BuildDbContext();
+            db.Configuraciones.Add(new Configuracion { Clave = "app_update_check_url", Valor = ConfigurationDefaults.UpdateCheckUrl });
+            await db.SaveChangesAsync();
+
+            var zipBytes = CreateReleaseZipBytes("V-99.00");
+            using var signingKey = RSA.Create(2048);
+            var handler = BuildSignedReleaseHandler(zipBytes, SignZipBytes(zipBytes, signingKey));
+            var service = BuildService(
+                db,
+                handler,
+                watchdog: new ReadinessWatchdogClientService(null, WatchdogUpdateResult.Rejected("signing_key_missing", "msg")),
+                updateSourceRoot: updateRoot,
+                updateTargetPath: Path.Combine(root, "app"),
+                releaseSigningPublicKeyPem: signingKey.ExportSubjectPublicKeyInfoPem());
+
+            var result = await service.IniciarActualizacionDetalleAsync(null, null, CancellationToken.None);
+
+            result.Accepted.Should().BeFalse();
+            result.Code.Should().Be("signing_key_missing");
+            result.Message.Should().Be("msg");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private static async Task<VersionDisponibleResponse> RunPreflightAsync(WatchdogUpdateReadiness? readiness)
+    {
+        await using var db = BuildDbContext();
+        db.Configuraciones.Add(new Configuracion { Clave = "app_update_check_url", Valor = ConfigurationDefaults.UpdateCheckUrl });
+        await db.SaveChangesAsync();
+
+        var root = Path.Combine(Path.GetTempPath(), $"atlas-balance-preflight-{Guid.NewGuid():N}");
+        var updateRoot = Path.Combine(root, "updates");
+        Directory.CreateDirectory(updateRoot);
+        try
+        {
+            var zipBytes = CreateReleaseZipBytes("V-99.00");
+            using var signingKey = RSA.Create(2048);
+            var handler = BuildSignedReleaseHandler(zipBytes, SignZipBytes(zipBytes, signingKey));
+            var service = BuildService(
+                db,
+                handler,
+                watchdog: new ReadinessWatchdogClientService(readiness, WatchdogUpdateResult.Ok),
+                updateSourceRoot: updateRoot,
+                updateTargetPath: Path.Combine(root, "app"),
+                releaseSigningPublicKeyPem: signingKey.ExportSubjectPublicKeyInfoPem());
+
+            return await service.CheckVersionDisponibleAsync(CancellationToken.None);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class ReadinessWatchdogClientService : IWatchdogClientService
+    {
+        private readonly WatchdogUpdateReadiness? _readiness;
+        private readonly WatchdogUpdateResult _updateResult;
+
+        public ReadinessWatchdogClientService(WatchdogUpdateReadiness? readiness, WatchdogUpdateResult updateResult)
+        {
+            _readiness = readiness;
+            _updateResult = updateResult;
+        }
+
+        public Task<bool> SolicitarRestauracionAsync(string backupPath, Guid? solicitadoPorId, CancellationToken cancellationToken)
+            => Task.FromResult(true);
+
+        public Task<bool> SolicitarActualizacionAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken)
+            => Task.FromResult(_updateResult.Accepted);
+
+        public Task<WatchdogUpdateResult> SolicitarActualizacionDetalleAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken)
+            => Task.FromResult(_updateResult);
+
+        public Task<WatchdogStateResponse> GetEstadoAsync(CancellationToken cancellationToken)
+            => Task.FromResult(new WatchdogStateResponse());
+
+        public Task<bool> EstaDisponibleAsync(CancellationToken cancellationToken)
+            => Task.FromResult(true);
+
+        public Task<WatchdogUpdateReadiness?> GetUpdateReadinessAsync(CancellationToken cancellationToken)
+            => Task.FromResult(_readiness);
+    }
+
     private static ActualizacionService BuildService(
         AppDbContext db,
         HttpMessageHandler handler,

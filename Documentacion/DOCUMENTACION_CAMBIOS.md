@@ -1,3 +1,20 @@
+# 2026-11-25 - V-03.03 - Incidencia de actualizacion a V-03.02 (Watchdog)
+
+- Trabajo: corregida la actualizacion bloqueada desde la UI en produccion (2026-11-23, 502 "Watchdog rechazo la actualizacion"). Causa: `UpdateSecurity:ReleaseSigningPublicKeyPem` vacia en la configuracion del Watchdog y un actualizador manual con errores de script. Cambios: el Watchdog devuelve codigos de rechazo y el bloque `update_readiness`; la API muestra el motivo y bloquea el preflight si la clave falta, no es valida o no coincide; los scripts de `scripts/` se corrigen y se portan a Git los ajustes manuales de produccion del 2026-09-26. La cuenta por defecto del Watchdog pasa a `AtlasBalanceWdogSvc`.
+- Archivos: `scripts/update.ps1`, `scripts/Actualizar-AtlasBalance.ps1`, `scripts/Instalar-AtlasBalance.ps1`, `scripts/ServiceSecurity.ps1`, `scripts/ServiceSecurity.Tests.ps1`, `scripts/install-services.ps1`; Watchdog `WatchdogController.cs`, `WatchdogContracts.cs`, `WatchdogOperationsService.cs`; API `SistemaController.cs`, `AutoUpdateJob.cs`, `ActualizacionService.cs`, `WatchdogClientService.cs`; pruebas `ActualizacionServiceTests.cs`, `WatchdogClientServiceTests.cs`, `WatchdogControllerTests.cs`, `WatchdogOperationsServiceTests.cs`; documentacion `DOCUMENTACION_CAMBIOS.md`, `DOCUMENTACION_TECNICA.md`, `DOCUMENTACION_USUARIO.md`, `LOG_ERRORES_INCIDENCIAS.md`, `REGISTRO_BUGS.md` y `Versiones/v-03.03.md`.
+- Verificacion:
+
+  - `ServiceSecurity.Tests.ps1` (incluye el nuevo bloque de regresiones V-03.03), `Mfa-Totp.Tests`, `Installer-SecretPreservation.Tests`, `Sync-AtlasDirectory.Tests`, `Smoke-Test-AtlasBalance.Tests`, `Test-AtlasSecrets.Tests` y `Check-VersionAlignment`: OK en Windows PowerShell 5.1. AST de los scripts modificados sin errores.
+  - `dotnet build` del proyecto de tests: 0 errores. Clases de actualizacion y Watchdog (`WatchdogControllerTests`, `WatchdogOperationsServiceTests`, `WatchdogClientServiceTests`, `ActualizacionServiceTests`, `AutoUpdateJobTests`) mas las pruebas de fuentes y configuracion: 100/100 OK.
+  - Suite completa de `AtlasBalance.API.Tests` con Docker: 1356 OK, 17 fallos. 14 eran de entorno (compilacion fuera del repo, `TestSourceLocator` no encuentra las fuentes) y pasan al compilar dentro del repo. Los 3 restantes son `RowLevelSecurityTests.Revision*` (timeout y `42501` en `REVISION_EXTRACTO_ESTADOS`), ligados a una migracion RLS que otra sesion tiene a medias en el arbol de trabajo. No dependen de este cambio y quedan sin cerrar.
+
+- Pendientes:
+  - Actualizacion desde la UI de extremo a extremo: requiere una release posterior a V-03.03.
+  - Comprobar en Windows real las ACL, `secedit` y las cuentas de servicio. Las pruebas actuales son stubs y pruebas estaticas.
+  - Ejecutar los tests de scripts en pwsh de Linux (CI). Solo se han pasado en Windows PowerShell 5.1.
+  - Limitacion: con clave personalizada via `ATLAS_RELEASE_SIGNING_PUBLIC_KEY_PEM` y clave vacia en el Watchdog, el Watchdog usa la clave oficial.
+  - Regla de proceso: ningun arreglo manual en produccion sin commit en la misma sesion.
+
 # 2026-11-25 - V-03.03 - Alertas de GitHub
 
 - Trabajo realizado. Actualizacion de `typescript-eslint` para resolver `minimatch` 11.0.8. Saneamiento de logs y modelado de la barrera de CodeQL, minimizacion de datos del espejo de seguridad y exencion de liveness vinculada al endpoint. El log de incidencias detalla las 13 alertas y sus causas.
