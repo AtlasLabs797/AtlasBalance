@@ -10,6 +10,7 @@ using AtlasBalance.API.Validation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AtlasBalance.API.Controllers;
 
@@ -918,10 +919,34 @@ public sealed class ExtractosController : ControllerBase
         ex.DeletedById = null;
         ex.UsuarioModificacionId = actor.Id;
         ex.FechaModificacion = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        // H3: al restaurar, la linea vuelve a entrar en los indices parciales
+        // (huella de importacion y fila_numero). Si el movimiento se reimporto
+        // mientras estaba en la papelera, el guardado choca con el indice
+        // unico: es un conflicto de negocio (409), no un fallo del servidor.
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException dup) when (EsViolacionUnica(dup))
+        {
+            // Se desvincula la entidad para que el DbContext no quede sucio con
+            // un guardado a medias. No se escribe auditoria: no hubo cambio.
+            _db.Entry(ex).State = EntityState.Detached;
+            return Conflict(new
+            {
+                error = "No se puede restaurar: ya existe un movimiento igual en la cuenta (se volvio a importar). Elimina el duplicado y vuelve a intentarlo."
+            });
+        }
         await SaveAudit(actor.Id, "extracto_restaurado", ex.Id, null, null, null, null, ct);
         return Ok(new { message = "Extracto restaurado" });
     }
+
+    // Violacion de indice unico en PostgreSQL (23505). Se mira solo el
+    // SqlState, no el ConstraintName: asi cubre tanto el indice de huella de
+    // importacion como el de fila_numero.
+    private static bool EsViolacionUnica(DbUpdateException exception)
+        => exception.InnerException is PostgresException pg
+           && pg.SqlState == PostgresErrorCodes.UniqueViolation;
 
     [HttpGet("{id:guid}/audit-celda")]
     public async Task<IActionResult> GetAuditCelda(Guid id, [FromQuery] string? columna = null, [FromQuery] int top = 50, CancellationToken ct = default)
