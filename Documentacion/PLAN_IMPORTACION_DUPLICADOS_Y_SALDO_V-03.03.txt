@@ -1,0 +1,512 @@
+PLAN - IMPORTACION: DUPLICADOS Y CONTINUIDAD DEL SALDO
+Version: V-03.03
+Fecha: 2026-12-03
+Estado: propuesta, sin implementar
+
+Rutas abreviadas usadas en este documento:
+  IS    = Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs
+  EC    = Atlas Balance/backend/src/AtlasBalance.API/Controllers/ExtractosController.cs
+  DTO   = Atlas Balance/backend/src/AtlasBalance.API/DTOs/ImportacionDtos.cs
+  PAGE  = Atlas Balance/frontend/src/pages/ImportacionPage.tsx
+  TESTS = Atlas Balance/backend/tests/AtlasBalance.API.Tests/
+Los numeros de linea son los de la rama V-03.03 en el commit c763853. Pueden
+moverse: localiza siempre por nombre de metodo.
+
+
+======================================================================
+0. RESUMEN DEL DIAGNOSTICO
+======================================================================
+
+Que funciona hoy:
+  - Reimportar el mismo fichero: no inserta nada.
+  - Fichero que se solapa con uno anterior: solo inserta las lineas nuevas.
+  - Dos movimientos identicos el mismo dia: se guardan los dos (el saldo
+    corrido y el contador de ocurrencia los distinguen).
+  - Lote revertido y reimportado: funciona.
+  Huella = SHA256("v2|cuenta|contenido|ocurrencia"), donde el contenido es
+  fecha + monto + saldo + concepto normalizados (IS BuildImportFingerprints,
+  BuildImportContentFingerprint). Hay un indice unico parcial
+  ix_extractos_cuenta_id_importacion_fingerprint.
+
+Huecos detectados (por gravedad):
+  H1  [ALTA]  No hay ninguna comprobacion de continuidad del saldo. Si falta
+              una linea en el fichero, o entre dos importaciones, nadie avisa.
+  H2  [ALTA]  Las lineas sin huella (creadas a mano o importadas antes de la
+              migracion 20260510120740) se duplican al reimportar. La consulta
+              de IS ConfirmarCoreAsync (~1041) exige ImportacionFingerprint
+              != null, y la migracion no relleno las antiguas.
+  H3  [MEDIA] EC Restaurar (~903-924) no captura la violacion del indice unico
+              de huella. Si la linea se reimporto mientras estaba en la
+              papelera, devuelve 500.
+  H4  [MEDIA] Los duplicados solo se ven despues de confirmar
+              (PAGE ~1315). El mensaje 409 de IS (~1176) dice "vuelve a
+              validar para ver los duplicados", pero validar no los muestra.
+  H5  [BAJA]  El concepto solo normaliza espacios (IS
+              NormalizeTextForFingerprint ~1733). Un cambio de mayusculas o
+              acentos en el banco ("Comision" frente a "COMISION") duplica.
+  H6  [BAJA]  El contador de ocurrencia se calcula sobre las filas
+              SELECCIONADAS en ConfirmarCoreAsync (~1025) y sobre las VALIDAS
+              en CrearLoteAsync (~275). Si se deselecciona la primera de dos
+              filas identicas, las huellas cambian.
+  H7  [BAJA]  ConfirmarLoteAsync abre su propia transaccion (~577). Por eso
+              ConfirmarCoreAsync ve ownsTransaction = false (~1002) y no toma
+              el advisory lock por cuenta (~1005-1011). Dos lotes solapados de
+              la misma cuenta no se duplican (lo impide el indice unico), pero
+              el segundo falla con un 409 confuso.
+
+Decisiones de producto que se fijan en este plan (cambialas antes de empezar
+si no estas de acuerdo):
+  D1  La continuidad del saldo es un AVISO, no un bloqueo. Motivo: el banco es
+      la fuente de verdad y hay casos legitimos que no cuadran (comisiones
+      partidas, orden distinto dentro del mismo dia, filas informativas).
+      Ademas, los avisos por fila deseleccionan la fila (PAGE ~540) y obligan
+      a aceptar advertencias. Por eso el aviso va a nivel de fichero
+      (ImportacionValidarResponse.Advertencias), que no bloquea.
+  D2  Una linea importada que el usuario edito despues conserva su huella
+      original. Si se reimporta el original, cuenta como duplicada. Es lo
+      esperable: la linea ya esta, solo se corrigio a mano.
+  D3  No se hace backfill de huellas en BD. Para las lineas sin huella se
+      compara por contenido (ver Fase 4). Es mas simple, no toca datos reales
+      y cubre tambien las lineas manuales.
+
+
+======================================================================
+1. FASE 0 - PREPARACION (15 min)
+======================================================================
+
+1.1 Leer Documentacion/Versiones/version_actual.md y v-03.03.md (AGENTS.md
+    seccion 4).
+1.2 Anadir H1-H7 en Documentacion/REGISTRO_BUGS.md como "Abierto - V-03.03",
+    cada uno con causa y archivo. Al cerrarlos, la solucion pasa a
+    LOG_ERRORES_INCIDENCIAS.md.
+1.3 Linea base de tests, con timeout (AGENTS.md seccion 8):
+      cd "Atlas Balance/backend"
+      dotnet test --filter "FullyQualifiedName~Importacion|FullyQualifiedName~Extractos"
+    Si Docker no esta disponible, los tests *Postgres* quedan pendientes; no
+    los cuentes como verdes.
+Verificacion: anota el numero de tests verdes antes de tocar nada.
+
+
+======================================================================
+2. FASE 1 - RESTAURAR DEVUELVE 409 EN VEZ DE 500 (H3) (30 min)
+======================================================================
+
+Archivo: EC, metodo Restaurar.
+
+2.1 Envolver el SaveChangesAsync en:
+      try { await _db.SaveChangesAsync(ct); }
+      catch (DbUpdateException ex) when (EsViolacionUnica(ex))
+      {
+          return Conflict(new { error = "No se puede restaurar: ya existe un "
+              + "movimiento igual en la cuenta (se volvio a importar). "
+              + "Elimina el duplicado y vuelve a intentarlo." });
+      }
+    EsViolacionUnica: PostgresException con SqlState UniqueViolation. Cubre la
+    huella y tambien fila_numero, por si algun dia colisiona.
+    No dupliques la logica de IS IsImportFingerprintUniqueViolation: o la
+    haces internal static en un helper comun, o compruebas solo el SqlState.
+2.2 Despues del catch, desvincula la entidad (o recargala) para que el
+    DbContext no quede sucio.
+
+Tests (TESTS/ExtractosControllerTests.cs, o ImportacionLote5PostgresTests.cs
+si necesita el indice real):
+  - Restaurar_Devuelve409_SiLaHuellaYaExisteEnUnaLineaViva.
+    El indice parcial solo existe en PostgreSQL. Con InMemory no salta; si no
+    hay Docker, deja el test escrito y marcado como pendiente de Postgres.
+
+Verificacion: el test pasa en Postgres; los demas tests de Extractos siguen
+verdes.
+
+
+======================================================================
+3. FASE 2 - CONTINUIDAD DEL SALDO (H1) (1-1,5 dias)
+======================================================================
+
+Objetivo: avisar en el paso de validacion si falta una linea, dentro del
+fichero o entre el fichero y lo que ya hay en la cuenta.
+
+3.1 Criterio de orden (ya asumido por el importador, IS ~2239-2255):
+    el fichero viene con la linea MAS RECIENTE ARRIBA (Indice menor).
+    Formula, para filas de movimiento consecutivas i (arriba) e i+1 (abajo):
+        saldo[i] == saldo[i+1] + monto[i]
+    monto ya llega firmado en Datos["monto"] en los tres tipos de mapeo
+    (una columna; ingreso/egreso con -|egreso|).
+
+3.2 Funcion pura nueva en IS, junto a DetectarOrdenDeFilas:
+
+    internal static IReadOnlyList<DescuadreSaldo> DetectarDescuadresInternos(
+        IEnumerable<(int Indice, bool Valida, IReadOnlyDictionary<string,string?> Datos,
+                     bool EsInformativa)> filas)
+
+    - Filtra: Valida && !EsInformativa && monto y saldo parseables
+      (TryParseDecimalSmart).
+    - Ordena por Indice ascendente y recorre pares consecutivos de ESA lista
+      filtrada. Las informativas o invalidas no rompen la cadena: se saltan.
+      Una fila invalida en medio si rompe la cadena: no compares el par que la
+      cruza, porque no sabes su monto.
+    - Compara con tolerancia: |saldo[i] - (saldo[i+1] + monto[i])| > 0.005,
+      tras Decimal.Round(…, 2). Es el mismo criterio que plazo fijo (IS ~1333).
+    - Devuelve record DescuadreSaldo(int IndiceSuperior, int IndiceInferior,
+      decimal SaldoEsperado, decimal SaldoFichero, decimal Diferencia).
+      Diferencia = SaldoFichero - SaldoEsperado = importe que falta.
+
+    Como saber si una fila es informativa (EsInformativa):
+    - Hoy ValidateRows decide allowIncompleteConceptRow (IS ~2123-2132) y
+      rellena el saldo hacia delante (~2208-2214), pero no deja marca en la
+      respuesta.
+    - Solucion minima: guardar la marca dentro de Datos, por ejemplo
+      data["_informativa"] = "1". Asi viaja tambien en el lote persistido.
+      Comprueba antes que Datos no se pinta entero en el frontend, porque
+      entonces se colaria una columna. Si se pinta, anade una propiedad
+      bool EsInformativa a FilaValidacionResponse en DTO.
+    - En lotes antiguos ya guardados sin la marca: trata como informativa la
+      fila cuyo monto sea 0 y cuya fecha este vacia en el raw. Si no se puede
+      saber, se salta el par: mejor no avisar que avisar en falso.
+
+3.3 Conversion a mensajes (otra funcion pura):
+    - 0 descuadres: nada.
+    - 1-10: un mensaje por descuadre:
+        "Posible linea omitida entre las filas {sup+1} y {inf+1}: el saldo
+         esperado era {esperado} y el fichero dice {fichero} (diferencia
+         {dif})."
+      (Usa el mismo numero de fila que ve el usuario en la tabla de PAGE.
+       Comprueba si la tabla muestra Indice o Indice+1.)
+    - Mas de 10: un unico mensaje:
+        "El saldo no cuadra en {n} puntos del fichero. Revisa el orden de las
+         filas, el signo de los importes o el mapeo de columnas."
+      Muchos descuadres casi siempre son un error de mapeo, no N lineas
+      perdidas.
+    - Opcional y barato: si TODOS los descuadres cumplen
+      Diferencia == -2 * monto[i], el mensaje es "Parece que los importes
+      tienen el signo invertido". Solo si sale facil; no es imprescindible.
+    - Si DetectarOrdenDeFilas ya emitio el aviso de orden invertido, NO emitas
+      descuadres internos: serian ruido derivado del mismo problema.
+
+3.4 Comprobacion contra la cuenta (necesita BD):
+
+    private async Task<string?> DetectarDescuadreConCuentaAsync(
+        Guid cuentaId, IReadOnlyList<FilaValidacionResponse> filas,
+        ISet<int> indicesDuplicados, CancellationToken ct)
+
+    - Ultimo extracto vivo de la cuenta:
+        _dbContext.Extractos.AsNoTracking()
+          .Where(e => e.CuentaId == cuentaId)
+          .OrderByDescending(e => e.FilaNumero)
+          .Select(e => new { e.Saldo, e.Fecha })
+          .FirstOrDefaultAsync(ct)
+      El filtro global de soft delete ya excluye los borrados; no anadas
+      WHERE deleted_at a mano (AGENTS.md seccion 12).
+      Si es null (cuenta vacia): no hay comprobacion. NO asumas saldo 0.
+    - Fila frontera del fichero: la fila de movimiento valida mas ANTIGUA
+      (Indice mayor) que NO este en indicesDuplicados.
+      Si no hay ninguna (todo duplicado): no hay comprobacion.
+    - Solo compara si fecha(frontera) >= ultimo.Fecha. Si el fichero trae
+      historico anterior a lo que ya hay, la frontera no aplica.
+    - Si el fichero se solapa (hay duplicados), la union ya la cubre la
+      comprobacion interna (fila duplicada -> primera nueva). La frontera
+      solo aporta cuando no hay solape. Aun asi, se puede ejecutar siempre:
+      con solape correcto tambien cuadra.
+    - Formula: saldo[frontera] == ultimo.Saldo + monto[frontera], con la
+      misma tolerancia.
+    - Mensaje:
+        "La primera linea nueva no encaja con el saldo actual de la cuenta:
+         saldo actual {ultimo}, mas el importe {monto}, deberia dar
+         {esperado} y el fichero dice {fichero}. Puede faltar un tramo de
+         movimientos entre la ultima importacion y este fichero."
+
+3.5 Donde se llaman:
+    - ValidarAsync (IS ~158-183): hoy Advertencias = DetectarOrdenDeFilas(...).
+      Cambia a una lista que concatene: orden + descuadres internos + frontera.
+      La frontera necesita indicesDuplicados (Fase 3). Si haces la Fase 2
+      antes que la 3, pasa un conjunto vacio y conectalo despues.
+    - BuildLoteDetalleAsync (IS ~1426): mismo cambio, con lote.CuentaId.
+      Hoy el metodo calcula Advertencias de forma sincrona dentro del
+      inicializador; saca el calculo a una variable antes de construir el
+      objeto.
+    - Para no duplicar codigo, crea un unico
+        private async Task<IReadOnlyList<string>> ConstruirAdvertenciasFicheroAsync(
+            Guid cuentaId, IReadOnlyList<FilaValidacionResponse> filas, CancellationToken ct)
+      y llamalo desde los dos sitios. Si los tipos de fila difieren
+      (FilaValidacionResponse frente a ImportacionLoteFilaResponse), mapea a la
+      tupla de 3.2, igual que ya hace DetectarOrdenDeFilas con sus dos
+      sobrecargas.
+    - NO se persiste en ResumenJson ni bloquea la confirmacion (patron B-17).
+
+3.6 Frontend: nada obligatorio. PAGE ~1172-1180 ya pinta
+    validacion.advertencias. Revisa solo que un mensaje largo no rompa el
+    layout y que se vea en modo oscuro y claro.
+    Mejora opcional (fase posterior): campo estructurado Descuadres en DTO,
+    para resaltar las filas afectadas en la tabla. No lo hagas ahora.
+
+Tests nuevos (TESTS/ImportacionLote5Tests.cs, junto a los de B-17, usando
+ValidarAsync y DefaultMapeo()):
+  T2.1 Fichero cuadrado (3-4 filas): Advertencias vacia.
+  T2.2 Falta la fila del medio: un aviso, con la diferencia igual al importe
+       omitido.
+  T2.3 Fichero con una fila informativa (concepto sin fecha ni importe) en
+       medio: sin aviso.
+  T2.4 Mas de 10 descuadres: un unico mensaje resumen.
+  T2.5 Fichero con orden invertido: sale el aviso de orden y NO los de
+       descuadre.
+  T2.6 Mapeo dos_columnas (ingreso/egreso): cuadra igual que una columna.
+  T2.7 Frontera: cuenta con ultimo saldo 1000, fichero cuya fila mas antigua
+       es +50 con saldo 1050: sin aviso. Con saldo 1100: aviso de frontera.
+  T2.8 Cuenta vacia: sin aviso de frontera.
+  T2.9 Fichero solapado (las 2 ultimas filas ya existen): la frontera usa la
+       primera NO duplicada y no da falso positivo (requiere Fase 3).
+  T2.10 Fichero con fechas anteriores al ultimo extracto: sin aviso de
+        frontera.
+  T2.11 Redondeo: saldos con 4 decimales que difieren en 0.001: sin aviso.
+  Tambien unitarios de DetectarDescuadresInternos (funcion pura, sin BD) en
+  ImportacionServiceTests.cs si es internal (InternalsVisibleTo) o via
+  ValidarAsync.
+
+Verificacion: tests nuevos verdes y los de B-17 sin cambios. Prueba manual con
+un extracto real anonimizado al que le quitas una linea: el aviso aparece con
+el importe correcto.
+
+
+======================================================================
+4. FASE 3 - DUPLICADOS VISIBLES AL VALIDAR (H4) (0,5 dia)
+======================================================================
+
+4.1 Extraer la consulta de huellas de ConfirmarCoreAsync (~1031-1053) a un
+    helper reutilizable:
+      private async Task<HashSet<int>> DetectarIndicesDuplicadosAsync(
+          Guid cuentaId, IReadOnlyList<FilaValidacionResponse> filasValidas,
+          CancellationToken ct)
+    - Calcula las huellas con BuildImportFingerprints sobre TODAS las filas
+      validas (ver Fase 5).
+    - Busca en BD las existentes, mas la comparacion por contenido de la
+      Fase 4.
+    - Devuelve los Indice duplicados (tambien los repetidos dentro del propio
+      fichero, igual que hace hoy batchFingerprintSet).
+    ConfirmarCoreAsync debe usar el MISMO helper, para que la vista previa y
+    la confirmacion no puedan discrepar.
+4.2 DTO: anadir a ImportacionValidarResponse
+      public IReadOnlyList<int> IndicesDuplicados { get; set; } = [];
+    (snake_case en JSON: indices_duplicados.) Y en types/index.ts del
+    frontend.
+4.3 ValidarAsync y BuildLoteDetalleAsync rellenan IndicesDuplicados y anaden
+    a Advertencias:
+      "{n} filas ya estan en la cuenta y se omitiran al importar."
+4.4 PAGE:
+    - En la tabla, las filas cuyo indice esta en indices_duplicados llevan
+      una etiqueta "Ya importada" (clase CSS con variables existentes; nada
+      de colores nuevos fuera del design system).
+    - Opcional: deseleccionarlas por defecto en ~540 y ~949. Es comodo, pero
+      no hace falta para la integridad (el backend las omite igual). Decide
+      con diseno.
+4.5 Cambiar el texto del 409 de IS (~1176) a algo que ahora si sea verdad:
+      "Otra importacion registro algunos de estos movimientos mientras
+       confirmabas. Vuelve a validar: las filas ya importadas apareceran
+       marcadas."
+
+Tests:
+  T3.1 ValidarAsync sobre una cuenta con 2 lineas ya importadas devuelve sus
+       dos indices en IndicesDuplicados.
+  T3.2 Mismo fichero dos veces seguidas: todos los indices duplicados.
+  T3.3 Frontend (frontend/tests): la fila marcada pinta la etiqueta.
+       Test unitario del helper que decide la clase, no un e2e.
+
+Verificacion: npm run lint, npm run test:unit, npm run build (fuera del
+sandbox si salta spawn EPERM; ver AGENTS.md seccion 8). Validacion visual
+con Playwright setContent o captura manual: lint no es validacion visual.
+
+
+======================================================================
+5. FASE 4 - LINEAS SIN HUELLA (H2) (0,5 dia)
+======================================================================
+
+Enfoque (D3): sin backfill. Al detectar duplicados se compara tambien por
+contenido contra las lineas vivas de la cuenta con huella nula.
+
+5.1 Dentro de DetectarIndicesDuplicadosAsync, para las filas que NO
+    coincidieron por huella:
+    - Agrupa por (fecha, monto, saldo) ya parseados (DateOnly y decimal).
+    - Consulta una vez:
+        _dbContext.Extractos.AsNoTracking()
+          .Where(e => e.CuentaId == cuentaId && e.ImportacionFingerprint == null
+                   && fechasCandidatas.Contains(e.Fecha))
+          .Select(e => new { e.Fecha, e.Monto, e.Saldo, e.Concepto })
+          .ToListAsync(ct)
+      Filtrar solo por fecha en SQL acota el volumen. Monto, saldo y concepto
+      se comparan en memoria.
+    - Concepto: compara con NormalizeTextForFingerprint (o la v3 de la
+      Fase 6).
+    - Respeta las ocurrencias: si en BD hay 1 linea sin huella con ese
+      contenido y en el fichero hay 2 iguales, solo la primera cuenta como
+      duplicada. Usa un contador por clave de contenido que se va
+      consumiendo.
+5.2 Saldo: las lineas manuales pueden tener un saldo distinto del del banco
+    (el usuario lo tecleo). Por eso la clave lleva saldo: si el saldo no
+    coincide, no es duplicado. Es la opcion conservadora (mejor importar de
+    mas y verlo en el aviso de continuidad que perder un movimiento).
+5.3 No se rellena la huella de la linea manual existente: la fila del
+    fichero simplemente no se inserta.
+
+Tests:
+  T4.1 Cuenta con una linea manual (huella nula) identica a una del fichero:
+       esa fila sale duplicada y no se inserta.
+  T4.2 Linea manual con el mismo importe pero distinto saldo: no es
+       duplicada.
+  T4.3 Una linea sin huella y dos identicas en el fichero: se inserta una.
+  T4.4 Linea sin huella soft-deleted: no cuenta (filtro global).
+
+Verificacion: tests verdes, y la idempotencia (ImportacionServiceTests
+...Reimporting_The_Same_File) sigue verde.
+
+
+======================================================================
+6. FASE 5 - OCURRENCIA SOBRE TODAS LAS FILAS VALIDAS (H6) (1 h)
+======================================================================
+
+6.1 En ConfirmarCoreAsync (~1025), calcular
+      BuildImportFingerprints(cuenta.Id, validationRows.Where(r => r.Valida))
+    y despues quedarse solo con las seleccionadas. Asi coincide con
+    CrearLoteAsync (~275) y con la vista previa de la Fase 3.
+6.2 Para BuildImportBatchHash (~1026) decide si el hash de lote debe cubrir
+    lo seleccionado o todo lo valido. Mantener "seleccionadas" conserva el
+    comportamiento actual. Usa el diccionario completo; solo cambia que la
+    ocurrencia ya no depende de la seleccion.
+6.3 Compatibilidad: con todas las filas seleccionadas (el caso normal), las
+    huellas no cambian. Solo cambian en imports parciales con filas
+    repetidas. Riesgo asumible; documentalo.
+
+Test:
+  T5.1 Fichero con dos filas identicas A y A'. Se confirma solo A'. Despues
+       se confirma el fichero completo: se inserta A y no A' (hoy fallaria).
+
+
+======================================================================
+7. FASE 6 - NORMALIZACION v3 DEL CONCEPTO (H5) (0,5 dia)
+======================================================================
+
+7.1 Nueva normalizacion para el concepto:
+    - Trim, colapsar espacios (como hoy).
+    - ToUpperInvariant.
+    - Quitar diacriticos: string.Normalize(NormalizationForm.FormD), descartar
+      UnicodeCategory.NonSpacingMark y volver a FormC.
+7.2 Versionar: BuildImportFingerprint pasa a "v3|...". Las huellas v2 ya
+    guardadas NO se recalculan.
+7.3 Doble comparacion durante la transicion. En DetectarIndicesDuplicadosAsync
+    se calculan v3 y v2 de cada fila; es duplicada si cualquiera de las dos
+    existe en BD. Se inserta con v3.
+    - El indice unico sigue siendo valido: v2 y v3 nunca colisionan porque el
+      prefijo es distinto.
+    - Coste: doble de hashes y la lista del Contains se duplica; asumible con
+      el volumen del producto.
+7.4 Alternativa descartada: backfill en SQL. Requeriria reproducir en
+    PostgreSQL el parseo de fechas y decimales de C#; es fragil y toca datos
+    reales.
+
+Tests:
+  T6.1 Linea importada como "Comision mantenimiento" y reimportada como
+       "COMISION  MANTENIMIENTO" (con acento en la primera): duplicada.
+  T6.2 Linea importada con v2 (inserta la huella v2 a mano en el test) y
+       reimportada: duplicada.
+  T6.3 Idempotencia y "solo columnas extra cambian" siguen verdes.
+
+
+======================================================================
+8. FASE 7 - LOCK DE CUENTA TAMBIEN EN LOTES (H7) (1 h)
+======================================================================
+
+8.1 En ConfirmarCoreAsync (~1002-1011), separar la transaccion del lock:
+      if (ownsTransaction) tx = await BeginTransactionAsync(...);
+      if (isRelational) await ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", lockKey);
+    pg_advisory_xact_lock vale dentro de la transaccion externa de
+    ConfirmarLoteAsync y se libera al hacer commit o rollback de esa.
+8.2 Orden de locks: siempre lote y despues cuenta (ConfirmarLoteAsync toma
+    primero el del lote). No hay otro camino que tome cuenta y luego lote, asi
+    que no hay riesgo de deadlock. Compruebalo con grep de
+    pg_advisory_xact_lock y TryAcquireAdvisoryXactLockAsync.
+8.3 Con el lock, el segundo lote espera al primero, lee las huellas ya
+    insertadas y omite los duplicados en vez de fallar con 409.
+
+Test (ImportacionLote5PostgresTests.cs, requiere Docker):
+  T7.1 Dos lotes solapados de la misma cuenta confirmados en paralelo
+       (Task.WhenAll con dos DbContext): ambos terminan OK, sin filas
+       duplicadas, y el segundo reporta las solapadas como duplicadas.
+  Si no hay Docker: test escrito, release bloqueado por tests Postgres
+  pendientes (AGENTS.md seccion 8).
+
+
+======================================================================
+9. ORDEN DE EJECUCION Y COMMITS
+======================================================================
+
+Orden recomendado (cada punto, un commit en la rama V-03.03):
+  1. Fase 0  Preparacion y registro de bugs.
+  2. Fase 1  Restaurar 409.                    -> fix(v-03.03): restaurar extracto ...
+  3. Fase 5  Ocurrencia sobre filas validas.   (pequeno, y prepara la Fase 3)
+  4. Fase 3  Helper de duplicados + vista previa.
+  5. Fase 4  Lineas sin huella (dentro del helper).
+  6. Fase 2  Continuidad del saldo (usa el helper para la frontera).
+  7. Fase 6  Normalizacion v3.
+  8. Fase 7  Lock de cuenta en lotes.
+  9. Fase 8  Documentacion y verificacion final.
+
+Por que este orden: la Fase 2 es la mas pedida, pero su comprobacion de
+frontera necesita saber que filas son duplicadas. Si el negocio la quiere
+antes, hazla justo despues de la Fase 1 con indicesDuplicados vacio
+(comprobacion interna completa, frontera sin solape) y conecta el helper
+despues.
+
+Sin cambios de esquema en ninguna fase: no hace falta migracion y
+SnapshotModelDriftTests no deberia moverse. Si algo te obliga a tocar el
+modelo, para y revisa AGENTS.md seccion 12.
+
+
+======================================================================
+10. FASE 8 - DOCUMENTACION Y CIERRE
+======================================================================
+
+Segun AGENTS.md seccion 6:
+  - DOCUMENTACION_CAMBIOS.md: entrada al principio, con fecha, V-03.03,
+    trabajo, archivos, verificacion con resultado y pendientes. Anade las
+    decisiones visuales de la etiqueta "Ya importada".
+  - DOCUMENTACION_TECNICA.md: huella v3 y doble comparacion, comparacion por
+    contenido para lineas sin huella, algoritmo de continuidad (formula,
+    orden, tolerancia, frontera) y lock de cuenta en lotes.
+  - DOCUMENTACION_USUARIO.md, en lenguaje simple:
+      * "Si al validar ves 'Posible linea omitida', compara con el extracto
+        del banco: falta un movimiento por el importe indicado."
+      * "Las filas marcadas 'Ya importada' no se vuelven a guardar."
+  - REGISTRO_BUGS.md: H1-H7 cerrados.
+  - LOG_ERRORES_INCIDENCIAS.md: causa y solucion de cada uno.
+  - Documentacion/Versiones/v-03.03.md: anadir los cambios.
+
+Verificacion final:
+  cd "Atlas Balance/backend"; dotnet test            (con timeout)
+  cd "Atlas Balance/frontend"; npm run lint; npm run test:unit; npm run build
+  Check-VersionAlignment.ps1 (no deberia cambiar nada).
+  Prueba manual en entorno dev (la lanza el usuario con Start-Dev.ps1):
+    a) importar un extracto, reimportarlo: todo "Ya importada";
+    b) quitar una linea del medio: aviso con el importe exacto;
+    c) importar un extracto posterior saltandose uno intermedio: aviso de
+       frontera;
+    d) crear una linea manual identica a una del banco e importar: duplicada;
+    e) borrar una linea, reimportar y restaurar: 409 con mensaje claro.
+  En el informe final separa verificado / bloqueado / pendiente.
+
+
+======================================================================
+11. RIESGOS Y COMO MITIGARLOS
+======================================================================
+
+  R1 Falsos avisos de continuidad (bancos que ordenan raro dentro del dia,
+     comisiones agrupadas). Mitigacion: solo aviso, mensaje resumen si hay
+     mas de 10, y se suprime si hay aviso de orden.
+  R2 Rendimiento con ficheros grandes. La continuidad es O(n) en memoria. La
+     consulta por contenido se acota por fechas. La doble huella duplica la
+     lista del Contains: si un fichero pasa de ~5.000 filas, trocea la
+     consulta en bloques de 1.000.
+  R3 La comparacion por contenido marca como duplicada una linea legitima.
+     Solo pasa si fecha, importe, saldo y concepto coinciden con una linea
+     sin huella; con el saldo en la clave es practicamente imposible.
+  R4 Huellas que cambian (Fase 5 y 6). La doble comparacion v2/v3 lo cubre.
+     Los imports parciales historicos con filas repetidas son el unico caso
+     residual.
+
+Estimacion total: 3-4 dias de trabajo, incluidos tests y documentacion.
