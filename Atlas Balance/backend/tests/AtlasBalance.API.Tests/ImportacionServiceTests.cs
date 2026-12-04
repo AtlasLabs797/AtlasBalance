@@ -1637,6 +1637,221 @@ public class ImportacionServiceTests
         extractos.Should().HaveCount(2);
     }
 
+    // -----------------------------------------------------------------------
+    // H5 (Fase 6 del plan de duplicados): normalizacion v3 del concepto.
+    // -----------------------------------------------------------------------
+
+    // T6.1: el banco escribe el mismo movimiento con otro formato (mayusculas
+    // y acentos). Con la v3 es la misma linea y no se duplica.
+    [Fact]
+    public async Task ConfirmarAsync_Should_Detect_As_Duplicate_A_Row_Whose_Concept_Changes_Case_And_Accents()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+
+        var firstRequest = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = "01/04/2026\tComisión mantenimiento\t-100\t900",
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+        var secondRequest = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = "01/04/2026\tCOMISION  MANTENIMIENTO\t-100\t900",
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+        var first = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), firstRequest, new DefaultHttpContext(), CancellationToken.None);
+        var second = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), secondRequest, new DefaultHttpContext(), CancellationToken.None);
+
+        first.FilasImportadas.Should().Be(1);
+        first.FilasDuplicadas.Should().Be(0);
+        second.FilasImportadas.Should().Be(0, "las mayusculas, los acentos y los espacios repetidos no son otro movimiento");
+        second.FilasDuplicadas.Should().Be(1);
+
+        var extractos = await db.Extractos.ToListAsync();
+        extractos.Should().HaveCount(1);
+    }
+
+    // T6.2: la linea ya estaba guardada con la huella v2 (la historica). Con la
+    // doble comparacion v2/v3 sigue reconociendose como duplicada. La huella
+    // v2 se calcula aqui a mano con el algoritmo antiguo.
+    [Fact]
+    public async Task ConfirmarAsync_Should_Detect_As_Duplicate_A_Row_Stored_With_The_Legacy_V2_Fingerprint()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+
+        db.Extractos.Add(new Extracto
+        {
+            Id = Guid.NewGuid(),
+            CuentaId = cuentaId,
+            Fecha = new DateOnly(2026, 4, 1),
+            Concepto = "Comisión mantenimiento",
+            Monto = -100m,
+            Saldo = 900m,
+            FilaNumero = 1,
+            ImportacionFingerprint = CalcularHuellaLegacyV2(cuentaId, "2026-04-01", "-100", "900", "Comisión mantenimiento")
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var request = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = "01/04/2026\tComisión mantenimiento\t-100\t900",
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+        var confirmacion = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, new DefaultHttpContext(), CancellationToken.None);
+
+        confirmacion.FilasImportadas.Should().Be(0, "la huella v2 guardada sigue valiendo durante la transicion");
+        confirmacion.FilasDuplicadas.Should().Be(1);
+
+        var extractos = await db.Extractos.ToListAsync();
+        extractos.Should().HaveCount(1);
+    }
+
+    // Las huellas nuevas se insertan con la v3 (prefijo "v3|") y no con la v2.
+    // El prefijo no se ve en el hash guardado, asi que se recalcula aqui con el
+    // algoritmo v3 para comparar.
+    [Fact]
+    public async Task ConfirmarAsync_Should_Store_The_New_Fingerprints_With_The_V3_Version()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var request = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = "01/04/2026\tVenta 1\t1200,50\t3000,25",
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+        var confirmacion = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, new DefaultHttpContext(), CancellationToken.None);
+
+        confirmacion.FilasImportadas.Should().Be(1);
+
+        var extracto = await db.Extractos.SingleAsync();
+        extracto.ImportacionFingerprint.Should().Be(
+            CalcularHuellaV3(cuentaId, "2026-04-01", "1200.5", "3000.25", "VENTA 1"));
+        extracto.ImportacionFingerprint.Should().NotBe(
+            CalcularHuellaLegacyV2(cuentaId, "2026-04-01", "1200.5", "3000.25", "Venta 1"));
+    }
+
+    // R2: con un fichero por encima del bloque de consulta (1.000) las listas
+    // que van a un Contains se trocean. El resultado tiene que ser el mismo
+    // que con una sola consulta: todas las filas repetidas se detectan.
+    [Fact]
+    public async Task ConfirmarAsync_Should_Detect_All_The_Duplicates_When_The_File_Exceeds_The_Query_Block_Size()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var rawData = BuildRawDataConFechasDistintas(1_200);
+
+        var first = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), RequestDeImportacion(cuentaId, rawData), new DefaultHttpContext(), CancellationToken.None);
+        var second = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), RequestDeImportacion(cuentaId, rawData), new DefaultHttpContext(), CancellationToken.None);
+
+        first.FilasImportadas.Should().Be(1_200);
+        second.FilasImportadas.Should().Be(0);
+        second.FilasDuplicadas.Should().Be(1_200);
+
+        (await db.Extractos.CountAsync()).Should().Be(1_200);
+    }
+
+    // R2: la comparacion por contenido tambien trocea la lista de fechas. Con
+    // mas de 1.000 fechas distintas, las lineas sin huella de la cuenta se
+    // siguen detectando en todos los bloques.
+    [Fact]
+    public async Task ConfirmarAsync_Should_Detect_The_Duplicates_By_Content_When_The_Dates_Exceed_The_Query_Block_Size()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var rawData = BuildRawDataConFechasDistintas(1_200);
+
+        // 1.200 lineas escritas a mano (sin huella) con las mismas fechas,
+        // importes y saldos que las del fichero.
+        var manuales = new List<Extracto>();
+        for (var i = 0; i < 1_200; i++)
+        {
+            manuales.Add(new Extracto
+            {
+                Id = Guid.NewGuid(),
+                CuentaId = cuentaId,
+                Fecha = FechaDeFila(i),
+                Concepto = $"Movimiento {i}",
+                Monto = 100m,
+                Saldo = 900m,
+                FilaNumero = i + 1
+            });
+        }
+
+        db.Extractos.AddRange(manuales);
+        await db.SaveChangesAsync();
+
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var confirmacion = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), RequestDeImportacion(cuentaId, rawData), new DefaultHttpContext(), CancellationToken.None);
+
+        confirmacion.FilasImportadas.Should().Be(0, "las lineas sin huella se comparan por contenido aunque el fichero sea enorme");
+        confirmacion.FilasDuplicadas.Should().Be(1_200);
+
+        (await db.Extractos.CountAsync()).Should().Be(1_200);
+    }
+
+    private static ImportacionConfirmarRequest RequestDeImportacion(Guid cuentaId, string rawData) =>
+        new()
+        {
+            CuentaId = cuentaId,
+            RawData = rawData,
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+    /// <summary>Fichero con una fecha distinta por fila, para forzar el troceado.</summary>
+    private static string BuildRawDataConFechasDistintas(int filas)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (var i = 0; i < filas; i++)
+        {
+            sb.Append(FechaDeFila(i).ToString("dd/MM/yyyy"))
+              .Append('\t')
+              .Append("Movimiento ")
+              .Append(i)
+              .Append("\t100\t900\n");
+        }
+
+        return sb.ToString();
+    }
+
+    private static DateOnly FechaDeFila(int indice) => new DateOnly(2026, 1, 1).AddDays(indice);
+
+    /// <summary>
+    /// Huella v3 tal y como la calcula el servicio: concepto en mayusculas y
+    /// sin diacriticos, prefijo "v3|" y contenido con prefijo "content-v1|".
+    /// </summary>
+    private static string CalcularHuellaV3(Guid cuentaId, string fecha, string monto, string saldo, string conceptoNormalizado)
+    {
+        var contenido = $"content-v1|{cuentaId:N}|{fecha}|{monto}|{saldo}|{conceptoNormalizado}";
+        return Sha256Hex($"v3|{cuentaId:N}|{Sha256Hex(contenido)}|1");
+    }
+
+    /// <summary>
+    /// Huella v2 (la historica) tal y como se calculaba antes de la Fase 6:
+    /// concepto solo con espacios colapsados, prefijo "v2|".
+    /// </summary>
+    private static string CalcularHuellaLegacyV2(Guid cuentaId, string fecha, string monto, string saldo, string concepto) =>
+        Sha256Hex($"v2|{cuentaId:N}|{Sha256Hex($"content-v1|{cuentaId:N}|{fecha}|{monto}|{saldo}|{concepto}")}|1");
+
+    private static string Sha256Hex(string value) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+
     [Fact]
     public async Task ConfirmarAsync_Should_Deduplicate_Reimport_When_Source_Row_Indices_Shift()
     {

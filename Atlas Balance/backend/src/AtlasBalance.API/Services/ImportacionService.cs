@@ -40,6 +40,12 @@ public sealed class ImportacionService : IImportacionService
     // gigante: memoria, tiempo de transaccion, locks y rollback todo proporcionales.
     private const int TamanoBloqueInsercion = 1_000;
 
+    // R2 (plan de duplicados): las listas que van a un Contains en SQL se
+    // trocean en bloques. PostgreSQL admite como maximo 65.535 parametros por
+    // consulta y la doble comparacion de huellas (v2 + v3) duplica la lista de
+    // candidatos: sin trocear, un fichero grande revienta la consulta.
+    private const int TamanoBloqueConsulta = 1_000;
+
     // Cotas de cordura para las fechas importadas. Ver AcceptIfWithinRange.
     private const int MinImportYear = 1990;
     private const int MaxImportYear = 2100;
@@ -1695,14 +1701,24 @@ public sealed class ImportacionService : IImportacionService
             return indicesDuplicados;
         }
 
-        var fingerprintsByIndex = BuildImportFingerprints(cuentaId, filasValidas);
+        var fingerprintsV3ByIndex = BuildImportFingerprints(cuentaId, filasValidas);
+        // H5 (Fase 6 del plan de duplicados): durante la transicion se
+        // comparan las DOS huellas de cada fila. La v3 es la que se inserta;
+        // la v2 (la historica) solo sirve para reconocer las filas que ya
+        // estaban guardadas antes de esta fase. Las huellas v2 ya guardadas
+        // NO se recalculan ni se reescriben.
+        var fingerprintsV2ByIndex = BuildLegacyImportFingerprintsV2(cuentaId, filasValidas);
+
         var candidates = filasValidas
             .OrderByDescending(row => row.Indice)
-            .Select(row => (row.Indice, Fingerprint: fingerprintsByIndex[row.Indice]))
+            .Select(row => (
+                row.Indice,
+                FingerprintV3: fingerprintsV3ByIndex[row.Indice],
+                FingerprintV2: fingerprintsV2ByIndex[row.Indice]))
             .ToList();
 
         var candidateFingerprints = candidates
-            .Select(x => x.Fingerprint)
+            .SelectMany(x => new[] { x.FingerprintV3, x.FingerprintV2 })
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
@@ -1711,22 +1727,39 @@ public sealed class ImportacionService : IImportacionService
         // filas revertidas, de modo que un lote revertido se puede reimportar.
         // El indice unico de huella tambien debe filtrar deleted_at (lo resuelve
         // la parte de base de datos de B-3, en AppDbContext + Migrations).
-        var existingFingerprints = await _dbContext.Extractos
-            .AsNoTracking()
-            .Where(e => e.CuentaId == cuentaId &&
-                        e.ImportacionFingerprint != null &&
-                        candidateFingerprints.Contains(e.ImportacionFingerprint))
-            .Select(e => e.ImportacionFingerprint!)
-            .ToListAsync(ct);
+        // R2: la consulta va troceada en bloques de 1.000 (la doble comparacion
+        // duplica la lista de candidatos). El conjunto de duplicados es el
+        // mismo que con una sola consulta.
+        var existingFingerprints = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var bloque in TrocearLista(candidateFingerprints, TamanoBloqueConsulta))
+        {
+            var encontrados = await _dbContext.Extractos
+                .AsNoTracking()
+                .Where(e => e.CuentaId == cuentaId &&
+                            e.ImportacionFingerprint != null &&
+                            bloque.Contains(e.ImportacionFingerprint))
+                .Select(e => e.ImportacionFingerprint!)
+                .ToListAsync(ct);
 
-        var existingFingerprintSet = existingFingerprints.ToHashSet(StringComparer.Ordinal);
+            existingFingerprints.UnionWith(encontrados);
+        }
+
         var batchFingerprintSet = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var candidate in candidates)
         {
             // Repetidas dentro del propio fichero: la primera gana y las demas
             // se omiten, igual que hacia el batchFingerprintSet de antes.
-            if (existingFingerprintSet.Contains(candidate.Fingerprint) || !batchFingerprintSet.Add(candidate.Fingerprint))
+            // El Add se hace siempre (sin cortocircuito): si la fila ya estaba
+            // en la BD por su huella v2, su gemela del fichero (misma huella v3)
+            // no debe colarse como nueva.
+            var repetidaEnFichero = !batchFingerprintSet.Add(candidate.FingerprintV3);
+
+            // H5: es duplicada si esta en la BD con la huella v3 O con la v2.
+            var duplicadaEnBd = existingFingerprints.Contains(candidate.FingerprintV3) ||
+                                existingFingerprints.Contains(candidate.FingerprintV2);
+
+            if (duplicadaEnBd || repetidaEnFichero)
             {
                 indicesDuplicados.Add(candidate.Indice);
             }
@@ -1781,7 +1814,9 @@ public sealed class ImportacionService : IImportacionService
                 fecha,
                 monto,
                 saldo,
-                NormalizeTextForFingerprint(row.Datos.GetValueOrDefault("concepto"))));
+                // H5 (Fase 6): el concepto se normaliza con la v3 (mayusculas
+                // y sin diacriticos) en LOS DOS lados: fichero y base de datos.
+                NormalizeConceptoForFingerprintV3(row.Datos.GetValueOrDefault("concepto"))));
         }
 
         if (candidatos.Count == 0)
@@ -1791,24 +1826,29 @@ public sealed class ImportacionService : IImportacionService
 
         var fechas = candidatos.Select(x => x.Fecha).Distinct().ToList();
 
-        // Una sola consulta: en SQL solo se acota por fecha; monto, saldo y
-        // concepto se comparan en memoria. El filtro global de soft delete ya
-        // deja fuera las lineas revertidas (AGENTS.md seccion 12).
-        var lineasSinHuella = await _dbContext.Extractos
-            .AsNoTracking()
-            .Where(e => e.CuentaId == cuentaId &&
-                        e.ImportacionFingerprint == null &&
-                        fechas.Contains(e.Fecha))
-            .Select(e => new { e.Fecha, e.Monto, e.Saldo, e.Concepto })
-            .ToListAsync(ct);
-
-        // Contador por clave de contenido: cada linea de la cuenta sin huella
-        // consume una fila del fichero, y solo una.
+        // Una consulta por bloque de fechas: en SQL solo se acota por fecha;
+        // monto, saldo y concepto se comparan en memoria. El filtro global de
+        // soft delete ya deja fuera las lineas revertidas (AGENTS.md seccion 12).
+        // R2: las fechas tambien van en un Contains, asi que se trocean; el
+        // conjunto de duplicados es el mismo que con una sola consulta.
         var disponibles = new Dictionary<(DateOnly, decimal, decimal, string), int>();
-        foreach (var linea in lineasSinHuella)
+        foreach (var bloque in TrocearLista(fechas, TamanoBloqueConsulta))
         {
-            var clave = (linea.Fecha, linea.Monto, linea.Saldo, NormalizeTextForFingerprint(linea.Concepto));
-            disponibles[clave] = disponibles.GetValueOrDefault(clave) + 1;
+            var lineasSinHuella = await _dbContext.Extractos
+                .AsNoTracking()
+                .Where(e => e.CuentaId == cuentaId &&
+                            e.ImportacionFingerprint == null &&
+                            bloque.Contains(e.Fecha))
+                .Select(e => new { e.Fecha, e.Monto, e.Saldo, e.Concepto })
+                .ToListAsync(ct);
+
+            // Contador por clave de contenido: cada linea de la cuenta sin huella
+            // consume una fila del fichero, y solo una.
+            foreach (var linea in lineasSinHuella)
+            {
+                var clave = (linea.Fecha, linea.Monto, linea.Saldo, NormalizeConceptoForFingerprintV3(linea.Concepto));
+                disponibles[clave] = disponibles.GetValueOrDefault(clave) + 1;
+            }
         }
 
         foreach (var candidato in candidatos)
@@ -1824,6 +1864,12 @@ public sealed class ImportacionService : IImportacionService
         }
     }
 
+    /// <summary>
+    /// H5 (Fase 6 del plan de duplicados): huellas v3. El concepto se
+    /// normaliza con mayusculas y sin diacriticos, de modo que "Comision" y
+    /// "COMISION" dan la misma huella. Esta es la huella que se inserta y la
+    /// que entra en el hash del lote.
+    /// </summary>
     private static Dictionary<int, string> BuildImportFingerprints(Guid cuentaId, IEnumerable<FilaValidacionResponse> rows)
     {
         var result = new Dictionary<int, string>();
@@ -1831,11 +1877,34 @@ public sealed class ImportacionService : IImportacionService
 
         foreach (var row in rows.OrderBy(row => row.Indice))
         {
-            var contentFingerprint = BuildImportContentFingerprint(cuentaId, row);
+            var contentFingerprint = BuildImportContentFingerprint(cuentaId, row, conceptoV3: true);
             occurrenceByContent.TryGetValue(contentFingerprint, out var occurrence);
             occurrence += 1;
             occurrenceByContent[contentFingerprint] = occurrence;
             result[row.Indice] = BuildImportFingerprint(cuentaId, contentFingerprint, occurrence);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// H5 (Fase 6): huellas v2, las historicas. Solo sirven para COMPARAR con
+    /// las filas que ya estaban guardadas antes de esta fase; nunca se
+    /// insertan. El contenido se calcula con la normalizacion antigua para
+    /// que la huella coincida exactamente con la que se guardo.
+    /// </summary>
+    private static Dictionary<int, string> BuildLegacyImportFingerprintsV2(Guid cuentaId, IEnumerable<FilaValidacionResponse> rows)
+    {
+        var result = new Dictionary<int, string>();
+        var occurrenceByContent = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var row in rows.OrderBy(row => row.Indice))
+        {
+            var contentFingerprint = BuildImportContentFingerprint(cuentaId, row, conceptoV3: false);
+            occurrenceByContent.TryGetValue(contentFingerprint, out var occurrence);
+            occurrence += 1;
+            occurrenceByContent[contentFingerprint] = occurrence;
+            result[row.Indice] = BuildLegacyImportFingerprintV2(cuentaId, contentFingerprint, occurrence);
         }
 
         return result;
@@ -1851,10 +1920,26 @@ public sealed class ImportacionService : IImportacionService
 
     private static string BuildImportFingerprint(Guid cuentaId, string contentFingerprint, int occurrence)
     {
+        return Sha256Hex($"v3|{cuentaId:N}|{contentFingerprint}|{occurrence.ToString(CultureInfo.InvariantCulture)}");
+    }
+
+    /// <summary>
+    /// H5 (Fase 6): huella v2, la historica. Solo para comparar con lo que ya
+    /// estaba guardado; no se inserta nunca.
+    /// </summary>
+    private static string BuildLegacyImportFingerprintV2(Guid cuentaId, string contentFingerprint, int occurrence)
+    {
         return Sha256Hex($"v2|{cuentaId:N}|{contentFingerprint}|{occurrence.ToString(CultureInfo.InvariantCulture)}");
     }
 
-    private static string BuildImportContentFingerprint(Guid cuentaId, FilaValidacionResponse row)
+    /// <summary>
+    /// Contenido de la huella. El prefijo "content-v1|" se mantiene a proposito:
+    /// el versionado va en la huella final ("v2|" / "v3|"), y cambiar el
+    /// prefijo del contenido invalidaria TODAS las huellas ya guardadas, no
+    /// solo las del concepto. Lo unico que cambia en la v3 es la normalizacion
+    /// del concepto.
+    /// </summary>
+    private static string BuildImportContentFingerprint(Guid cuentaId, FilaValidacionResponse row, bool conceptoV3)
     {
         var builder = new StringBuilder();
         builder.Append("content-v1|");
@@ -1866,7 +1951,9 @@ public sealed class ImportacionService : IImportacionService
         builder.Append('|');
         builder.Append(NormalizeDecimalForFingerprint(row.Datos.GetValueOrDefault("saldo")));
         builder.Append('|');
-        builder.Append(NormalizeTextForFingerprint(row.Datos.GetValueOrDefault("concepto")));
+        builder.Append(conceptoV3
+            ? NormalizeConceptoForFingerprintV3(row.Datos.GetValueOrDefault("concepto"))
+            : NormalizeTextForFingerprint(row.Datos.GetValueOrDefault("concepto")));
 
         return Sha256Hex(builder.ToString());
     }
@@ -1920,6 +2007,49 @@ public sealed class ImportacionService : IImportacionService
             .Replace("\u00A0", " ", StringComparison.Ordinal)
             .Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return string.Join(' ', parts);
+    }
+
+    /// <summary>
+    /// H5 (Fase 6 del plan de duplicados): normalizacion v3 del concepto.
+    /// Trim, colapsa espacios, mayusculas (invariant) y sin diacriticos, de
+    /// modo que "Comision mantenimiento" y "COMISION  MANTENIMIENTO" den la
+    /// misma huella. La normalizacion antigua (NormalizeTextForFingerprint)
+    /// se sigue usando para el fallback de fecha, monto y saldo no parseables.
+    /// </summary>
+    private static string NormalizeConceptoForFingerprintV3(string? raw)
+    {
+        var texto = NormalizeTextForFingerprint(raw).ToUpperInvariant();
+        if (texto.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var descompuesto = texto.Normalize(NormalizationForm.FormD);
+        var limpio = new StringBuilder(descompuesto.Length);
+        foreach (var caracter in descompuesto)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(caracter) == UnicodeCategory.NonSpacingMark)
+            {
+                continue;
+            }
+
+            limpio.Append(caracter);
+        }
+
+        return limpio.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    /// <summary>
+    /// R2: trocea una lista en bloques de tamano fijo. Se usa para las listas
+    /// que van a un Contains en SQL (huellas candidatas y fechas), porque
+    /// PostgreSQL admite como maximo 65.535 parametros por consulta.
+    /// </summary>
+    private static IEnumerable<List<T>> TrocearLista<T>(List<T> items, int tamano)
+    {
+        for (var inicio = 0; inicio < items.Count; inicio += tamano)
+        {
+            yield return items.GetRange(inicio, Math.Min(tamano, items.Count - inicio));
+        }
     }
 
     private static string Sha256Hex(string value)
