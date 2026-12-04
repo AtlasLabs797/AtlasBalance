@@ -136,6 +136,10 @@ public sealed class ImportacionValidarResponse
     // Avisos que afectan al fichero entero, no a una fila concreta (por
     // ejemplo, el orden de las filas pegadas). B-17 (LOTE 5).
     public IReadOnlyList<string> Advertencias { get; set; } = [];
+    // H4 (Fase 3 del plan de duplicados): indices de las filas que ya estan en
+    // la cuenta y se omitiran al importar. Permite marcar esas filas en la
+    // vista previa antes de confirmar.
+    public IReadOnlyList<int> IndicesDuplicados { get; set; } = [];
 }
 
 public sealed class ImportacionConfirmarResponse

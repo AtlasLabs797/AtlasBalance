@@ -164,12 +164,20 @@ public sealed class ImportacionService : IImportacionService
         var (rows, separator) = ParseRows(request.RawData, request.Separador);
         var validationRows = ValidateRows(rows, normalizedMap);
 
+        // H4 (Fase 3 del plan de duplicados): el usuario ve que filas ya estan
+        // en la cuenta antes de confirmar, no despues.
+        var indicesDuplicados = await DetectarIndicesDuplicadosAsync(
+            cuenta.Id,
+            validationRows.Where(r => r.Valida).ToList(),
+            cancellationToken);
+
         return new ImportacionValidarResponse
         {
             FilasOk = validationRows.Count(r => r.Valida),
             FilasError = validationRows.Count(r => !r.Valida),
             SeparadorDetectado = HumanSeparator(separator),
-            Advertencias = DetectarOrdenDeFilas(validationRows),
+            Advertencias = ConstruirAdvertenciasFichero(DetectarOrdenDeFilas(validationRows), indicesDuplicados.Count),
+            IndicesDuplicados = indicesDuplicados.OrderBy(x => x).ToList(),
             Filas = validationRows,
             Errores = validationRows
                 .Where(r => !r.Valida)
@@ -1032,36 +1040,18 @@ public sealed class ImportacionService : IImportacionService
         var allValidRows = validationRows.Where(r => r.Valida).ToList();
         var fingerprintsByIndex = BuildImportFingerprints(cuenta.Id, allValidRows);
         var loteHash = BuildImportBatchHash(selectedValidRows, fingerprintsByIndex);
-        var rowCandidates = selectedValidRowsForFilaNumbering
+
+        // H4 (Fase 3 del plan de duplicados): la vista previa y la confirmacion
+        // usan el MISMO helper, asi que no pueden discrepar sobre que filas
+        // estan repetidas.
+        var indicesDuplicados = await DetectarIndicesDuplicadosAsync(cuenta.Id, allValidRows, cancellationToken);
+
+        var rowsToImport = selectedValidRowsForFilaNumbering
+            .Where(row => !indicesDuplicados.Contains(row.Indice))
             .Select(row => new ImportRowCandidate(row, fingerprintsByIndex[row.Indice]))
             .ToList();
 
-        var candidateFingerprints = rowCandidates
-            .Select(x => x.Fingerprint)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        // B-3 (LOTE 5): los extractos con soft delete NO cuentan como duplicados.
-        // Sin IgnoreQueryFilters el filtro global de AppDbContext deja fuera las
-        // filas revertidas, de modo que un lote revertido se puede reimportar.
-        // El indice unico de huella tambien debe filtrar deleted_at (lo resuelve
-        // la parte de base de datos de B-3, en AppDbContext + Migrations).
-        var existingFingerprints = await _dbContext.Extractos
-            .AsNoTracking()
-            .Where(e => e.CuentaId == cuenta.Id &&
-                        e.ImportacionFingerprint != null &&
-                        candidateFingerprints.Contains(e.ImportacionFingerprint))
-            .Select(e => e.ImportacionFingerprint!)
-            .ToListAsync(cancellationToken);
-
-        var existingFingerprintSet = existingFingerprints.ToHashSet(StringComparer.Ordinal);
-        var batchFingerprintSet = new HashSet<string>(StringComparer.Ordinal);
-        var rowsToImport = rowCandidates
-            .Where(candidate => !existingFingerprintSet.Contains(candidate.Fingerprint) &&
-                                batchFingerprintSet.Add(candidate.Fingerprint))
-            .ToList();
-
-        var duplicateRows = rowCandidates.Count - rowsToImport.Count;
+        var duplicateRows = selectedValidRowsForFilaNumbering.Count - rowsToImport.Count;
 
         if (rowsToImport.Count == 0)
         {
@@ -1181,7 +1171,7 @@ public sealed class ImportacionService : IImportacionService
         catch (DbUpdateException ex) when (IsImportFingerprintUniqueViolation(ex))
         {
             throw new ImportacionException(
-                "La importacion contiene movimientos ya registrados por huella. Vuelve a validar para ver los duplicados omitidos.",
+                "Otra importacion registro algunos de estos movimientos mientras confirmabas. Vuelve a validar: las filas ya importadas apareceran marcadas.",
                 StatusCodes.Status409Conflict);
         }
 
@@ -1421,6 +1411,23 @@ public sealed class ImportacionService : IImportacionService
             .OrderBy(x => x.Indice)
             .ToListAsync(cancellationToken);
         var filaResponses = filas.Select(MapLoteFila).ToList();
+        var validationRows = filaResponses.Select(x => new FilaValidacionResponse
+        {
+            Indice = x.Indice,
+            Valida = x.Valida,
+            Datos = x.Datos,
+            Errores = x.Errores,
+            Advertencias = x.Advertencias
+        }).ToList();
+
+        // H4 (Fase 3 del plan de duplicados): mismas reglas que en ValidarAsync,
+        // con el mismo helper, para que la vista previa del lote no discrepe
+        // de la confirmacion.
+        var indicesDuplicados = await DetectarIndicesDuplicadosAsync(
+            lote.CuentaId,
+            validationRows.Where(x => x.Valida).ToList(),
+            cancellationToken);
+        var advertencias = ConstruirAdvertenciasFichero(DetectarOrdenDeFilas(filaResponses), indicesDuplicados.Count);
 
         return new ImportacionLoteDetalleResponse
         {
@@ -1431,15 +1438,9 @@ public sealed class ImportacionService : IImportacionService
                 FilasOk = filaResponses.Count(x => x.Valida),
                 FilasError = filaResponses.Count(x => !x.Valida),
                 SeparadorDetectado = lote.Separador,
-                Advertencias = DetectarOrdenDeFilas(filaResponses),
-                Filas = filaResponses.Select(x => new FilaValidacionResponse
-                {
-                    Indice = x.Indice,
-                    Valida = x.Valida,
-                    Datos = x.Datos,
-                    Errores = x.Errores,
-                    Advertencias = x.Advertencias
-                }).ToList(),
+                Advertencias = advertencias,
+                IndicesDuplicados = indicesDuplicados.OrderBy(x => x).ToList(),
+                Filas = validationRows,
                 Errores = filaResponses
                     .Where(x => !x.Valida)
                     .Select(x => new ErrorFilaResponse
@@ -1651,6 +1652,65 @@ public sealed class ImportacionService : IImportacionService
                    postgresException.ConstraintName,
                    "ix_importacion_lotes_usuario_creador_id_idempotency_key",
                    StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// H4 (Fase 3 del plan de duplicados): devuelve los indices de las filas
+    /// que ya estan en la cuenta y se omitiran al importar.
+    /// Las huellas se calculan sobre TODAS las filas validas (Fase 5), de modo
+    /// que la deteccion no depende de que el usuario Seleccione la fila.
+    /// La consulta de la base de datos va aqui dentro: la Fase 4 engancha en
+    /// este mismo metodo la comparacion por contenido de las lineas sin huella.
+    /// </summary>
+    private async Task<HashSet<int>> DetectarIndicesDuplicadosAsync(
+        Guid cuentaId,
+        IReadOnlyList<FilaValidacionResponse> filasValidas,
+        CancellationToken ct)
+    {
+        var indicesDuplicados = new HashSet<int>();
+        if (filasValidas.Count == 0)
+        {
+            return indicesDuplicados;
+        }
+
+        var fingerprintsByIndex = BuildImportFingerprints(cuentaId, filasValidas);
+        var candidates = filasValidas
+            .OrderByDescending(row => row.Indice)
+            .Select(row => (row.Indice, Fingerprint: fingerprintsByIndex[row.Indice]))
+            .ToList();
+
+        var candidateFingerprints = candidates
+            .Select(x => x.Fingerprint)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        // B-3 (LOTE 5): los extractos con soft delete NO cuentan como duplicados.
+        // Sin IgnoreQueryFilters el filtro global de AppDbContext deja fuera las
+        // filas revertidas, de modo que un lote revertido se puede reimportar.
+        // El indice unico de huella tambien debe filtrar deleted_at (lo resuelve
+        // la parte de base de datos de B-3, en AppDbContext + Migrations).
+        var existingFingerprints = await _dbContext.Extractos
+            .AsNoTracking()
+            .Where(e => e.CuentaId == cuentaId &&
+                        e.ImportacionFingerprint != null &&
+                        candidateFingerprints.Contains(e.ImportacionFingerprint))
+            .Select(e => e.ImportacionFingerprint!)
+            .ToListAsync(ct);
+
+        var existingFingerprintSet = existingFingerprints.ToHashSet(StringComparer.Ordinal);
+        var batchFingerprintSet = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var candidate in candidates)
+        {
+            // Repetidas dentro del propio fichero: la primera gana y las demas
+            // se omiten, igual que hacia el batchFingerprintSet de antes.
+            if (existingFingerprintSet.Contains(candidate.Fingerprint) || !batchFingerprintSet.Add(candidate.Fingerprint))
+            {
+                indicesDuplicados.Add(candidate.Indice);
+            }
+        }
+
+        return indicesDuplicados;
     }
 
     private static Dictionary<int, string> BuildImportFingerprints(Guid cuentaId, IEnumerable<FilaValidacionResponse> rows)
@@ -2266,6 +2326,22 @@ public sealed class ImportacionService : IImportacionService
 
     private static IReadOnlyList<string> DetectarOrdenDeFilas(IReadOnlyList<ImportacionLoteFilaResponse> loteFilas)
         => ConstruirAvisoDeOrden(loteFilas.Select(x => (x.Indice, x.Valida, x.Datos?["fecha"])));
+
+    /// <summary>
+    /// H4 (Fase 3 del plan de duplicados): anade a los avisos del fichero el
+    /// aviso de filas ya importadas. No bloquea: el backend las omite al
+    /// importar de todos modos.
+    /// </summary>
+    private static IReadOnlyList<string> ConstruirAdvertenciasFichero(IReadOnlyList<string> advertencias, int filasDuplicadas)
+    {
+        var resultado = advertencias.ToList();
+        if (filasDuplicadas > 0)
+        {
+            resultado.Add($"{filasDuplicadas} filas ya estan en la cuenta y se omitiran al importar.");
+        }
+
+        return resultado;
+    }
 
     private static IReadOnlyList<string> ConstruirAvisoDeOrden(IEnumerable<(int Indice, bool Valida, string? Fecha)> filas)
     {

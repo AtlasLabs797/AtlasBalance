@@ -775,6 +775,8 @@ export interface ImportValidationResult {
   separador_detectado: string;
   // Avisos del fichero entero (por ejemplo, el orden de las filas pegadas).
   advertencias: string[];
+  // Indices de las filas que ya estan en la cuenta y se omitiran al importar.
+  indices_duplicados: number[];
   filas: ImportRowResult[];
   errores: {
     fila_indice: number;

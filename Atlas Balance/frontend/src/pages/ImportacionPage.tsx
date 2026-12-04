@@ -46,6 +46,9 @@ const DEFAULT_RETURN_TO = '/dashboard';
 const PREVIEW_ROW_LIMIT = 3;
 const SEPARATOR_SAMPLE_LIMIT = 5;
 const VALIDATION_PAGE_SIZE = 200;
+// H4 (Fase 3 del plan de duplicados): etiqueta de la fila que ya esta en la
+// cuenta y no se volvera a guardar.
+const ETIQUETA_YA_IMPORTADA = 'Ya importada';
 
 type ImportStep = 1 | 2;
 type ImportTab = 'nueva' | 'historial' | 'lote';
@@ -66,9 +69,13 @@ function getApiErrorMessage(error: unknown, fallback: string): string {
   return extractErrorMessage(error, fallback);
 }
 
-function getValidationStatusLabel(row: ImportValidationRow): string {
+function getValidationStatusLabel(row: ImportValidationRow, indicesDuplicados: number[] = []): string {
   if (!row.valida) {
     return 'Error bloqueante';
+  }
+
+  if (indicesDuplicados.includes(row.indice)) {
+    return ETIQUETA_YA_IMPORTADA;
   }
 
   if (row.advertencias.length > 0) {
@@ -76,6 +83,24 @@ function getValidationStatusLabel(row: ImportValidationRow): string {
   }
 
   return 'Válida';
+}
+
+// H4 (Fase 3 del plan de duplicados): las filas que ya estan en la cuenta se
+// apagan con la clase "duplicada" (el backend las omite al importar).
+function getValidationRowClassName(row: ImportValidationRow, indicesDuplicados: number[] = []): string {
+  if (!row.valida) {
+    return 'invalid';
+  }
+
+  if (indicesDuplicados.includes(row.indice)) {
+    return 'duplicada';
+  }
+
+  if (row.advertencias.length > 0) {
+    return 'warning';
+  }
+
+  return '';
 }
 
 function detectSeparator(lines: string[]): 'tab' | 'comma' | 'semicolon' {
@@ -401,6 +426,9 @@ export default function ImportacionPage() {
   const canSubmitPlazoFijo = Boolean(isPlazoFijo && cuentaId && plazoFecha && plazoMontoNumber !== null && plazoMontoNumber > 0);
   const selectedValidRowsCount = selectedRows.length;
   const selectedRowsSet = useMemo(() => new Set(selectedRows), [selectedRows]);
+  // H4 (Fase 3 del plan de duplicados): indices de las filas que ya estan en la
+  // cuenta. El backend las omite al importar.
+  const indicesDuplicados = useMemo(() => validacion?.indices_duplicados ?? [], [validacion]);
   const validationWarningsCount = useMemo(
     () => validacion?.filas.reduce((total, row) => total + (row.advertencias.length > 0 ? 1 : 0), 0) ?? 0,
     [validacion],
@@ -1203,56 +1231,66 @@ export default function ImportacionPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {validationPageRows.map((row) => (
-                    <tr
-                      key={`valid-${row.indice}`}
-                      className={!row.valida ? 'invalid' : row.advertencias.length > 0 ? 'warning' : ''}
-                    >
-                      <td>
-                        {row.valida ? (
-                          <input
-                            type="checkbox"
-                            aria-label={`Importar fila ${row.indice}`}
-                            disabled={importAlreadyConfirmed}
-                            checked={selectedRowsSet.has(row.indice)}
-                            onChange={(e) => {
-                              setSelectedRows((prev) => {
-                                if (e.target.checked) {
-                                  const next = new Set(prev);
-                                  next.add(row.indice);
-                                  return [...next];
-                                }
+                  {validationPageRows.map((row) => {
+                    const estado = getValidationStatusLabel(row, indicesDuplicados);
 
-                                return prev.filter((value) => value !== row.indice);
-                              });
-                            }}
-                          />
-                        ) : EMPTY_MARKER}
-                      </td>
-                      <td>{row.indice}</td>
-                      <td>{getValidationStatusLabel(row)}</td>
-                      <td>{row.datos.fecha ?? ''}</td>
-                      <td>{row.datos.concepto ?? ''}</td>
-                      {(selectedMapeo?.tipo_monto === 'dos_columnas' || selectedMapeo?.tipo_monto === 'tres_columnas') && <td>{row.datos.ingreso ?? ''}</td>}
-                      {(selectedMapeo?.tipo_monto === 'dos_columnas' || selectedMapeo?.tipo_monto === 'tres_columnas') && <td>{row.datos.egreso ?? ''}</td>}
-                      {selectedMapeo?.tipo_monto === 'tres_columnas' && <td>{row.datos.monto_banco ?? ''}</td>}
-                      <td>
-                        {row.datos.monto !== null && row.datos.monto !== undefined && row.datos.monto !== '' ? (
-                          <SignedAmount value={row.datos.monto}>{String(row.datos.monto)}</SignedAmount>
-                        ) : (
-                          ''
-                        )}
-                      </td>
-                      <td>
-                        {row.datos.saldo !== null && row.datos.saldo !== undefined && row.datos.saldo !== '' ? (
-                          <SignedAmount value={row.datos.saldo}>{String(row.datos.saldo)}</SignedAmount>
-                        ) : (
-                          ''
-                        )}
-                      </td>
-                      <td>{[...row.errores, ...row.advertencias].join(' | ')}</td>
-                    </tr>
-                  ))}
+                    return (
+                      <tr
+                        key={`valid-${row.indice}`}
+                        className={getValidationRowClassName(row, indicesDuplicados)}
+                      >
+                        <td>
+                          {row.valida ? (
+                            <input
+                              type="checkbox"
+                              aria-label={`Importar fila ${row.indice}`}
+                              disabled={importAlreadyConfirmed}
+                              checked={selectedRowsSet.has(row.indice)}
+                              onChange={(e) => {
+                                setSelectedRows((prev) => {
+                                  if (e.target.checked) {
+                                    const next = new Set(prev);
+                                    next.add(row.indice);
+                                    return [...next];
+                                  }
+
+                                  return prev.filter((value) => value !== row.indice);
+                                });
+                              }}
+                            />
+                          ) : EMPTY_MARKER}
+                        </td>
+                        <td>{row.indice}</td>
+                        <td>
+                          {estado === ETIQUETA_YA_IMPORTADA ? (
+                            <span className="pill">{estado}</span>
+                          ) : (
+                            estado
+                          )}
+                        </td>
+                        <td>{row.datos.fecha ?? ''}</td>
+                        <td>{row.datos.concepto ?? ''}</td>
+                        {(selectedMapeo?.tipo_monto === 'dos_columnas' || selectedMapeo?.tipo_monto === 'tres_columnas') && <td>{row.datos.ingreso ?? ''}</td>}
+                        {(selectedMapeo?.tipo_monto === 'dos_columnas' || selectedMapeo?.tipo_monto === 'tres_columnas') && <td>{row.datos.egreso ?? ''}</td>}
+                        {selectedMapeo?.tipo_monto === 'tres_columnas' && <td>{row.datos.monto_banco ?? ''}</td>}
+                        <td>
+                          {row.datos.monto !== null && row.datos.monto !== undefined && row.datos.monto !== '' ? (
+                            <SignedAmount value={row.datos.monto}>{String(row.datos.monto)}</SignedAmount>
+                          ) : (
+                            ''
+                          )}
+                        </td>
+                        <td>
+                          {row.datos.saldo !== null && row.datos.saldo !== undefined && row.datos.saldo !== '' ? (
+                            <SignedAmount value={row.datos.saldo}>{String(row.datos.saldo)}</SignedAmount>
+                          ) : (
+                            ''
+                          )}
+                        </td>
+                        <td>{[...row.errores, ...row.advertencias].join(' | ')}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

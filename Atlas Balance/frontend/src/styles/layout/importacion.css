@@ -79,6 +79,14 @@
   color: var(--status-warning-text);
 }
 
+/* H4 (Fase 3 del plan de duplicados): fila ya importada. No es un error ni un
+   aviso: la fila no se va a insertar, asi que se apaga con superficies neutras
+   (mismas variables que el resto de la tabla, sin colores nuevos). */
+.import-validation-table tr.duplicada td {
+  background: color-mix(in srgb, var(--surface-muted) 78%, var(--surface-card) 22%);
+  color: var(--text-secondary);
+}
+
 .import-actions {
   display: flex;
   flex-wrap: wrap;

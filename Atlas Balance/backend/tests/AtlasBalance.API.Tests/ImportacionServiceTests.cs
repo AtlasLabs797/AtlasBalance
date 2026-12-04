@@ -1355,6 +1355,89 @@ public class ImportacionServiceTests
         extractos.Select(e => e.ImportacionFingerprint).Should().OnlyHaveUniqueItems();
     }
 
+    // H4 (Fase 3 del plan de duplicados): los duplicados se ven al validar.
+    [Fact]
+    public async Task ValidarAsync_Should_Return_The_Indices_Of_The_Rows_Already_Imported()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var request = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = string.Join('\n', [
+                "03/04/2026\tVenta 3\t300\t600",
+                "02/04/2026\tVenta 2\t200\t300",
+                "01/04/2026\tVenta 1\t100\t100"
+            ]),
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+        var confirmacion = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, new DefaultHttpContext(), CancellationToken.None);
+        confirmacion.FilasImportadas.Should().Be(3);
+
+        var validacion = await service.ValidarAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            new ImportacionValidarRequest
+            {
+                CuentaId = cuentaId,
+                RawData = request.RawData,
+                Separador = "tab",
+                Mapeo = DefaultMapeo()
+            },
+            CancellationToken.None);
+
+        // Las tres filas del fichero ya estan en la cuenta.
+        validacion.IndicesDuplicados.Should().BeEquivalentTo([1, 2, 3]);
+        validacion.Advertencias.Should().ContainSingle()
+            .Which.Should().Be("3 filas ya estan en la cuenta y se omitiran al importar.");
+    }
+
+    [Fact]
+    public async Task ValidarAsync_Should_Return_The_Indices_Of_The_Rows_Already_Imported_In_A_Previous_Import()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var request = new ImportacionValidarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = string.Join('\n', [
+                "02/04/2026\tVenta 2\t200\t300",
+                "01/04/2026\tVenta 1\t100\t100"
+            ]),
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+        var primera = await service.ValidarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, CancellationToken.None);
+        // La cuenta esta vacia: no hay duplicados.
+        primera.IndicesDuplicados.Should().BeEmpty();
+        primera.Advertencias.Should().BeEmpty();
+
+        var confirmacion = await service.ConfirmarAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            new ImportacionConfirmarRequest
+            {
+                CuentaId = cuentaId,
+                RawData = request.RawData,
+                Separador = "tab",
+                Mapeo = DefaultMapeo()
+            },
+            new DefaultHttpContext(),
+            CancellationToken.None);
+        confirmacion.FilasImportadas.Should().Be(2);
+
+        // El mismo fichero, validado otra vez: todas las filas estan repetidas.
+        var segunda = await service.ValidarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, CancellationToken.None);
+        segunda.IndicesDuplicados.Should().BeEquivalentTo([1, 2]);
+        segunda.Advertencias.Should().ContainSingle()
+            .Which.Should().Be("2 filas ya estan en la cuenta y se omitiran al importar.");
+    }
+
     [Fact]
     public async Task ConfirmarAsync_Should_Deduplicate_Reimport_When_Source_Row_Indices_Shift()
     {
