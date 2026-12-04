@@ -11,6 +11,84 @@ La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el val
 
 # Documentacion tecnica
 
+## 2026-12-04 - V-03.03 - Importacion: duplicados, huella v3 y continuidad del saldo
+
+Este bloque describe el estado vigente desde V-03.03 de la deteccion de duplicados y del aviso de continuidad del saldo en la importacion de extractos. Cierra los siete huecos H1-H7 del plan `Documentacion/PLAN_IMPORTACION_DUPLICADOS_Y_SALDO_V-03.03.txt`. No hay migraciones de esquema: ni el modelo ni el snapshot cambian.
+
+### Que
+
+- La deteccion de duplicados sale de `ConfirmarCoreAsync` al helper `DetectarIndicesDuplicadosAsync`, que usan la validacion, la vista previa del lote (`BuildLoteDetalleAsync`) y la confirmacion. `ImportacionValidarResponse` gana `indices_duplicados` (snake_case) y `types/index.ts` el campo equivalente.
+- Las lineas de la cuenta sin huella se comparan por contenido (H2), no solo por huella.
+- El concepto se normaliza con la v3 (mayusculas y sin diacriticos) y la huella pasa a `v3|`, con doble comparacion v2/v3 durante la transicion (H5).
+- La validacion avisa si el saldo del fichero no encaja: descuadres entre filas del fichero y comprobacion de la primera linea nueva contra el saldo actual de la cuenta (H1).
+- `Restaurar` de un movimiento devuelve 409 con un mensaje explicable cuando la huella ya existe (H3).
+- El lock por cuenta se toma siempre en base de datos relacional, tambien dentro de la transaccion del lote (H7).
+
+### Por que
+
+- La confirmacion solo se enteraba de los duplicados despues de confirmar: el 409 decia "vuelve a validar para ver los duplicados", pero validar no los mostraba, porque la deteccion vivia dentro de `ConfirmarCoreAsync`.
+- La comparacion por huella no llega a las lineas manuales ni a las importadas antes de la migracion `20260510120740`: la consulta exigia `ImportacionFingerprint != null` y la migracion no relleno las huellas antiguas.
+- La normalizacion antigua del concepto solo hacia trim y colapso de espacios, asi que "Comision" y "COMISION" daban huellas distintas.
+- El contador de ocurrencia se calculaba sobre las filas seleccionadas en la confirmacion y sobre las validas al crear el lote: deseleccionar la primera de dos filas identicas cambiaba la huella de la segunda.
+- Sin el lock por cuenta, dos lotes solapados de la misma cuenta se pisaban: el indice unico evitaba el duplicado, pero el segundo lote terminaba con un 409 confuso en vez de omitir las filas ya importadas.
+- `Restaurar` no capturaba la violacion del indice unico parcial de huella: si el movimiento se reimportaba mientras estaba en la papelera, la API devolvia 500 por un conflicto de negocio.
+
+### Como
+
+#### Huella v3 y doble comparacion v2/v3
+
+- `BuildImportFingerprint` pasa a `SHA256("v3|cuenta|contenido|ocurrencia")`. El contenido conserva el prefijo `content-v1|` a proposito: el versionado va en la huella final, y cambiar el prefijo del contenido invalidaria todas las huellas guardadas, no solo las del concepto.
+- `NormalizeConceptoForFingerprintV3` hace trim, colapsa espacios, `ToUpperInvariant` y quita los diacriticos (`Normalize(FormD)`, se descartan los caracteres de categoria `NonSpacingMark` y se vuelve a `FormC`). "Comision mantenimiento" y "COMISION  MANTENIMIENTO" dan la misma huella.
+- Las huellas v2 ya guardadas no se recalculan ni se reescriben. Durante la transicion se calculan las dos: `BuildImportFingerprints` (v3) y `BuildLegacyImportFingerprintsV2` (v2). Una fila es duplicada si existe en la base de datos con cualquiera de las dos huellas; la que se inserta es siempre la v3.
+- La comparacion por contenido usa la v3 del concepto en los dos lados (fichero y base de datos).
+- El prefijo distinto evita las colisiones entre versiones: v2 y v3 nunca coinciden.
+
+#### Comparacion por contenido de las lineas sin huella
+
+- `DetectarDuplicadosPorContenidoAsync` compara las filas del fichero que NO coincidieron por huella contra las lineas vivas de la cuenta que tampoco tienen huella. No hay backfill de huellas en base de datos (D3).
+- La clave es `(fecha, monto, saldo, concepto normalizado)`. El saldo forma parte de la clave a proposito: una linea tecleada a mano puede tener un saldo distinto del del banco, y es preferible importar de mas y verlo en el aviso de continuidad que perder un movimiento.
+- En SQL solo se acota por fecha; el monto, el saldo y el concepto se comparan en memoria. El filtro global de soft delete ya deja fuera las lineas revertidas: no se anade `WHERE deleted_at` a mano (AGENTS.md seccion 12).
+- Las ocurrencias se consumen de una en una con un contador por clave: si en la cuenta hay una linea sin huella con ese contenido y en el fichero hay dos iguales, solo la primera del fichero queda marcada como duplicada.
+- La linea manual conserva su huella nula. La fila del fichero simplemente no se inserta.
+
+#### Algoritmo de continuidad del saldo
+
+- El fichero del banco viene con la linea mas reciente ARRIBA (indice menor). Para dos filas de movimiento consecutivas i (arriba) e i+1 (abajo) se cumple:
+
+      saldo[i] == saldo[i+1] + monto[i]
+
+- La comprobacion la hace `DetectarDescuadresInternos`, funcion pura sin base de datos: filtra las filas validas con importe y saldo parseables, las ordena por indice ascendente y recorre pares consecutivos de esa lista filtrada.
+- Tolerancia: los importes se redondean a dos decimales (`Decimal.Round(x, 2)`) y se considera descuadre cuando `|diferencia| > 0.005` (`ToleranciaDescuadre`). Es el mismo criterio que el plazo fijo.
+- Las filas informativas (concepto sin fecha ni importe) se saltan y la cadena sigue: no aportan importe. La marca viaja en los datos de la fila como `_informativa = "1"`, asi que tambien llega al lote persistido; no se pinta en el frontend ni entra en la huella. Sin marca (lotes guardados antes de existirla) se trata como informativa la fila con importe 0: es el criterio conservador, mejor no avisar que avisar en falso.
+- Una fila invalida rompe la cadena: no se sabe su importe, y comparar el par que la cruza daria un aviso falso. El par que la cruza no se compara.
+- La diferencia es `saldo del fichero - saldo esperado`, es decir, el importe que falta. Los numeros de fila del aviso son los del indice, los mismos que muestra la columna de la tabla.
+- `DetectarDescuadreConCuentaAsync` comprueba la continuidad ENTRE el fichero y la cuenta. La fila frontera es la de movimiento valida mas ANTIGUA del fichero (indice mayor) que no este en `indicesDuplicados`. El contra es el ultimo extracto vivo de la cuenta (mayor `FilaNumero`), con el filtro global de soft delete. Si la cuenta esta vacia no hay comprobacion: no se asume saldo 0.
+- Formula de la frontera: `saldo[frontera] == ultimo.Saldo + monto[frontera]`, con la misma tolerancia.
+- Guardia de fecha: solo se compara si `fecha(frontera) >= ultimo.Fecha`. Si el fichero trae historico anterior a lo que ya hay en la cuenta, la frontera no aplica.
+- Los avisos van a nivel de fichero (`ImportacionValidarResponse.Advertencias`), no bloquean la confirmacion y no se persisten en `ResumenJson` (D1). `ValidarAsync` y `BuildLoteDetalleAsync` comparten un unico `ConstruirAdvertenciasFicheroAsync`, asi que la vista previa del lote no discrepe de la validacion.
+- Si ya ha saltado el aviso de orden de filas (B-17), no se emiten descuadres ni se comprueba la frontera: serian ruido derivado del mismo problema.
+- Mensajes: de 1 a 10 descuadres, uno por descuadre ("Posible linea omitida entre las filas X e Y: el saldo esperado era A y el fichero dice B (diferencia C)"). Con mas de 10, un unico resumen ("El saldo no cuadra en N puntos del fichero..."), porque muchos descuadres casi siempre son un error de mapeo o de signo, no N lineas perdidas. Si todos los descuadres cumplen `Diferencia == -2 * monto[i]` y hay mas de uno, el mensaje es "Parece que los importes tienen el signo invertido", que tiene prioridad sobre el resumen.
+
+#### Lock por cuenta en lotes y orden de locks
+
+- `pg_advisory_xact_lock` es scoped a la transaccion en curso. Antes el lock por cuenta solo se tomaba cuando `ConfirmarCoreAsync` abria su propia transaccion (`ownsTransaction = true`), de modo que al confirmar un lote (que abre la suya en `ConfirmarLoteAsync`) la cuenta quedaba sin serializar.
+- Ahora el lock se separa de la transaccion: la transaccion propia se abre solo si `ownsTransaction`, y el lock se toma siempre que la base de datos sea relacional. Dentro de la transaccion del lote, el lock se libera con su commit o su rollback.
+- Orden de locks: siempre LOTE y despues CUENTA. `ConfirmarLoteAsync` toma primero el lock del lote (`pg_try_advisory_xact_lock` sobre `importacion_lote_lock:{id}`, fail-closed con 409) antes de llamar al core. Ningun otro camino toma el lock de lote, asi que no hay ciclo de deadlock.
+- No cambia la semantica de `ownsTransaction`: commit y rollback propios, y `EvaluateSaldoAlertSafelyAsync` solo cuando `ownsTransaction || !isRelational`. Los `catch` de violacion de indice unico siguen como red de seguridad para una carrera real.
+
+#### Troceado de las listas SQL
+
+- `TamanoBloqueConsulta = 1.000`. PostgreSQL admite como maximo 65.535 parametros por consulta y la doble comparacion de huellas duplica la lista de candidatos: sin trocear, un fichero grande revienta la consulta.
+- `TrocearLista` parte las listas que van a un `Contains` en SQL (huellas candidatas y fechas candidatas) en bloques de 1.000. El conjunto de duplicados es el mismo que con una sola consulta.
+- Mitiga el riesgo R2 del plan. El resto del coste es lineal en memoria.
+
+### Limites conocidos
+
+- La v3 no reconoce lo que se inserto con la v2 si el concepto cambio de mayusculas o acentos: la huella v2 no normaliza el concepto, asi que ese cambio no se ve al comparar por v2, y la v3 solo reconoce lo insertado con v3 (riesgo residual R4).
+- Los importes de los mensajes de continuidad se formatean con cultura invariante ("30.5"), mientras la tabla usa formato europeo.
+- Con el mapeo de una columna y un banco que exporte importes sin signo, todos los pagos rompen la cadena. El aviso de "signo invertido" solo salta si el patron es exacto; si no, salen avisos de "linea omitida".
+- El lock por cuenta es bloqueante y sin timeout: un alta manual, una reversion o un plazo fijo de la misma cuenta pueden esperar a una importacion en curso.
+
 ## 2026-11-25 - V-03.03 - Solicitud de chat a MiniMax
 
 La ruta de respuesta externa de MiniMax envia un mensaje de sistema y un unico mensaje de usuario con la pregunta JSON y el contexto financiero. Ambos bloques conservan sus marcadores y pasan por la seudonimizacion y los limites existentes antes del envio. Esto vincula la pregunta y sus datos en el mismo turno.

@@ -1,3 +1,66 @@
+## 2026-12-04 - V-03.03 - Importacion de extractos: duplicados y continuidad del saldo (H1-H7)
+
+Siete huecos de la importacion cerrados en las fases 1 a 7 del plan `Documentacion/PLAN_IMPORTACION_DUPLICADOS_Y_SALDO_V-03.03.txt`, entre los commits `a430498` y `7f90a66`. Ninguna fase anadio migraciones: el modelo y el snapshot no cambian. Verificacion del bloque: suite completa `AtlasBalance.API.Tests` con Docker, incluidos los tests `Category=Postgres`, 1416 correctos, 0 errores y 0 omitidos; `SnapshotModelDriftTests` en verde; frontend con `npm run lint` sin avisos, `npm run test:unit` 321/321 y `npm run build` correcto; `Check-VersionAlignment.ps1` correcto en V-03.03 (3.3.0).
+
+### H1 - No habia ninguna comprobacion de continuidad del saldo al importar
+
+- **Sintoma:** si falta una linea en el fichero, o entre dos importaciones, nadie avisa: el extracto se importa con el saldo roto y el error se descubre mas tarde, al cuadrar la cuenta.
+- **Causa:** `ImportacionService` no comprobaba la cadena del saldo dentro del fichero (`saldo[i] == saldo[i+1] + monto[i]`, con la linea mas reciente arriba) ni el encaje de la primera linea nueva con el ultimo saldo de la cuenta.
+- **Solucion:** `DetectarDescuadresInternos` (funcion pura, sin base de datos) recorre los pares consecutivos de filas validas y compara con tolerancia de 0,005 tras redondear a dos decimales. Las filas informativas (concepto sin fecha ni importe) se saltan y la cadena sigue; una fila invalida rompe la cadena, porque no se sabe su importe. `DetectarDescuadreConCuentaAsync` comprueba la fila frontera del fichero (la de movimiento valida mas antigua que no esta ya en la cuenta) contra el ultimo extracto vivo de la cuenta, y solo si `fecha(frontera) >= ultimo.Fecha`, para que un fichero con historico anterior no de un falso aviso. Los avisos van a nivel de fichero (`ImportacionValidarResponse.Advertencias`), no bloquean la confirmacion y no se persisten (D1). `ValidarAsync` y `BuildLoteDetalleAsync` los calculan con el mismo `ConstruirAdvertenciasFicheroAsync`, y no se emiten descuadres si ya ha saltado el aviso de orden de filas (B-17), porque serian ruido del mismo problema. Con mas de 10 descuadres sale un unico resumen; si todos encajan con el importe del signo cambiado, el mensaje es "Parece que los importes tienen el signo invertido".
+- **Verificacion:** tests de `ImportacionLote5Tests.cs` (`ValidarAsync_No_Debe_Avisar_Si_El_Saldo_Cuadra_Entre_Las_Filas`, `..._Debe_Avisar_De_Una_Linea_Omitida_Con_El_Importe_Que_Falta`, `..._Debe_Avisar_Una_Sola_Vez_Cuando_Hay_Muchos_Descuadres`, `..._Debe_Avisar_Si_Los_Importes_Tienen_El_Signo_Invertido`, los de frontera y el de redondeo) y unitarios de `DetectarDescuadresInternos` en `ImportacionServiceTests.cs`.
+- **Detalle:** `DOCUMENTACION_TECNICA.md`, seccion "Importacion: duplicados, huella v3 y continuidad del saldo".
+
+### H2 - Las lineas sin huella se duplicaban al reimportar
+
+- **Sintoma:** una linea creada a mano o importada antes de la migracion `20260510120740` se insertaba de nuevo al reimportar el mismo fichero.
+- **Causa:** la consulta de duplicados de `ConfirmarCoreAsync` exigia `ImportacionFingerprint != null` y la migracion no relleno las huellas antiguas, asi que esas lineas nunca se comparaban con el fichero.
+- **Solucion:** `DetectarDuplicadosPorContenidoAsync` compara por contenido (fecha, monto, saldo y concepto normalizado) las filas del fichero que no coincidieron por huella contra las lineas vivas de la cuenta que tampoco tienen huella. El saldo forma parte de la clave a proposito: una linea tecleada a mano puede tener un saldo distinto del del banco, y es preferible importar de mas y verlo en el aviso de continuidad que perder un movimiento. Un contador por clave consume las ocurrencias de una en una, de modo que un fichero con dos filas identicas solo marca la primera. Sin backfill de huellas en la base de datos (D3): la linea manual conserva su huella nula y la fila del fichero simplemente no se inserta.
+- **Verificacion:** tests en `ImportacionServiceTests.cs`: `ConfirmarAsync_Should_Not_Import_A_Row_That_Matches_A_Manual_Line_Without_Fingerprint`, `..._Should_Import_A_Row_When_The_Manual_Line_Has_A_Different_Balance`, `..._Should_Import_Only_One_Row_When_A_Manual_Line_Matches_Two_Repeated_Rows` y `..._Should_Import_A_Row_When_The_Manual_Line_Is_SoftDeleted`.
+
+### H3 - Restaurar devolvia 500 cuando la huella ya existia
+
+- **Sintoma:** si la linea se reimporto mientras estaba en la papelera, `Restaurar` devolvia 500 en vez de un conflicto explicable.
+- **Causa:** `ExtractosController.Restaurar` guardaba la entidad sin capturar la violacion del indice unico parcial `ix_extractos_cuenta_id_importacion_fingerprint`. Es un conflicto de negocio (ya existe un movimiento igual), no un fallo del servidor.
+- **Solucion:** `Restaurar` captura el `DbUpdateException` y comprueba el `SqlState` 23505 de PostgreSQL (`PostgresErrorCodes.UniqueViolation`), que cubre el indice de huella y tambien el de `fila_numero`. En ese camino desvincula la entidad para no dejar el `DbContext` sucio con un guardado a medias y devuelve 409 con un mensaje que explica que ya existe un movimiento igual en la cuenta. No se escribe auditoria, porque no hubo cambio.
+- **Verificacion:** `Restaurar_Devuelve409_CuandoElGuardadoChocaConUnaViolacionDeIndiceUnico` (InMemory, con un interceptor que lanza el mismo `DbUpdateException` que Npgsql, porque el provider InMemory no crea indices unicos) y los dos tests de la clase `ExtractosRestaurarPostgresTests`, en el mismo fichero, que comprueban el caso contra PostgreSQL real con el indice parcial activo.
+
+### H4 - Los duplicados solo se veian despues de confirmar
+
+- **Sintoma:** el 409 de confirmacion decia "vuelve a validar para ver los duplicados", pero validar no los mostraba: la deteccion vivia dentro de `ConfirmarCoreAsync`.
+- **Causa:** `ImportacionValidarResponse` no exponia que filas ya estaban en la cuenta, asi que la vista previa no podia avisar.
+- **Solucion:** la deteccion se extrajo de `ConfirmarCoreAsync` al helper `DetectarIndicesDuplicadosAsync`, que usan `ValidarAsync`, `BuildLoteDetalleAsync` y la propia confirmacion, para que la vista previa y la confirmacion no puedan discrepar. `ImportacionValidarResponse` gana `indices_duplicados` (snake_case) y la tabla de validacion marca esas filas con la etiqueta "Ya importada". El 409 de huella unica dice ahora "Otra importacion registro algunos de estos movimientos mientras confirmabas. Vuelve a validar: las filas ya importadas apareceran marcadas".
+- **Verificacion:** `ValidarAsync_Should_Return_The_Indices_Of_The_Rows_Already_Imported` y `..._Already_Imported_In_A_Previous_Import` en `ImportacionServiceTests.cs`, y `frontend/tests/importacionDuplicados.test.ts` para el helper de etiqueta y clase.
+
+### H5 - El concepto solo normalizaba espacios
+
+- **Sintoma:** un cambio de mayusculas o acentos en el banco ("Comision" frente a "COMISION") duplicaba el movimiento.
+- **Causa:** `NormalizeTextForFingerprint` solo hacia trim y colapso de espacios, asi que el concepto entraba en la huella tal cual venia del banco.
+- **Solucion:** `NormalizeConceptoForFingerprintV3` normaliza el concepto con mayusculas (`ToUpperInvariant`) y sin diacriticos (`Normalize(FormD)`, se descartan los caracteres de categoria `NonSpacingMark` y se vuelve a `FormC`), y `BuildImportFingerprint` pasa al prefijo `v3|`. El prefijo del contenido (`content-v1|`) se mantiene: cambiarlo invalidaria todas las huellas guardadas, no solo las del concepto. Durante la transicion se comparan las dos huellas, la v3 y la v2 historica (`BuildLegacyImportFingerprintsV2`), de modo que las filas ya guardadas se reconocen igual; la huella que se inserta es siempre la v3 y las v2 guardadas no se reescriben. La comparacion por contenido usa la v3 del concepto en los dos lados.
+- **Verificacion:** `ConfirmarAsync_Should_Detect_As_Duplicate_A_Row_Whose_Concept_Changes_Case_And_Accents`, `..._Stored_With_The_Legacy_V2_Fingerprint` y `..._Should_Store_The_New_Fingerprints_With_The_V3_Version` en `ImportacionServiceTests.cs`.
+
+### H6 - El contador de ocurrencia dependia de la seleccion
+
+- **Sintoma:** si se deseleccionaba la primera de dos filas identicas, las huellas cambiaban y una importacion posterior duplicaba o fallaba.
+- **Causa:** `ConfirmarCoreAsync` calculaba la ocurrencia sobre las filas seleccionadas y `CrearLoteAsync` sobre las validas: dos caminos distintos para el mismo numero.
+- **Solucion:** `ConfirmarCoreAsync` calcula `BuildImportFingerprints` sobre `validationRows.Where(r => r.Valida)` y despues se queda con las seleccionadas, igual que `CrearLoteAsync`. El hash de lote (`BuildImportBatchHash`) sigue cubriendo solo las seleccionadas. Con todas las filas seleccionadas, el caso normal, las huellas no cambian: solo cambian en importaciones parciales con filas repetidas, que es el riesgo asumido de esta fase.
+- **Verificacion:** `ConfirmarAsync_Should_Not_Change_The_Occurrence_When_Only_One_Repeated_Row_Is_Selected` en `ImportacionServiceTests.cs`.
+
+### H7 - Los lotes no tomaban el lock por cuenta
+
+- **Sintoma:** dos lotes solapados de la misma cuenta no se duplicaban (lo impedia el indice unico), pero el segundo fallaba con un 409 confuso en vez de omitir los duplicados.
+- **Causa:** `ConfirmarLoteAsync` abre su propia transaccion, asi que `ConfirmarCoreAsync` veia `ownsTransaction = false` y no tomaba el advisory lock por cuenta: las dos confirmaciones leian las mismas huellas a la vez.
+- **Solucion:** el lock por cuenta se separa de la transaccion. La transaccion propia se abre solo si `ownsTransaction`, y el `pg_advisory_xact_lock` se toma siempre que la base de datos sea relacional. Como el lock es scoped a la transaccion en curso, dentro de la transaccion del lote se libera con su commit o su rollback. El orden de locks es siempre LOTE y despues CUENTA (`ConfirmarLoteAsync` toma primero el del lote con `pg_try_advisory_xact_lock`, fail-closed con 409), y ningun otro camino toma el lock de lote, asi que no hay ciclo de deadlock. Con el lock, el segundo lote espera al primero, lee las huellas ya insertadas y omite los duplicados. No cambia la semantica de `ownsTransaction` y los `catch` de violacion de indice unico siguen como red de seguridad para una carrera real.
+- **Verificacion:** `Dos_Lotes_Solapados_De_La_Misma_Cuenta_Confirmados_En_Paralelo_No_Duplican_Filas` en `ImportacionLote5PostgresTests.cs` (necesita Docker). Sin el lock por cuenta el test falla con 409 por violacion del indice unico.
+
+### Pendientes del bloque
+
+- Pruebas manuales en el entorno de desarrollo con `Start-Dev.ps1`: reimportar el mismo extracto (todo "Ya importada"), quitar una linea del medio (aviso con el importe exacto), saltarse un extracto intermedio (aviso de frontera), crear una linea manual identica a la del banco (marcada como duplicada) y borrar, reimportar y restaurar (409 con mensaje claro).
+- Formato de los importes en los mensajes de continuidad: hoy se formatean con cultura invariante ("30.5") mientras la tabla muestra formato europeo. Decision de producto pendiente.
+- Riesgo de producto: con el mapeo de una columna y un banco que exporte importes sin signo, todos los pagos rompen la cadena. El aviso de "signo invertido" tiene prioridad sobre el resumen de mas de 10 descuadres, pero solo salta si el patron es exacto; si no, salen avisos de "linea omitida".
+- Riesgo residual R4: una fila guardada con huella v2 cuyo concepto cambio de mayusculas o acentos no se detecta por v2, porque la huella v2 no normaliza el concepto. La v3 solo reconoce lo que se inserto con v3.
+- El lock por cuenta es bloqueante y sin timeout: un alta manual, una reversion o un plazo fijo de la misma cuenta pueden esperar a una importacion en curso.
+- Los tests de importacion se ejecutaron con carpetas de artefactos propias (`.tmp-obj` y `.tmp-bin`, ignoradas por Git) porque el `obj/` y el `bin/` por defecto del repo pertenecen a otra cuenta.
+
 ## 2026-11-25 - V-03.03 - MiniMax indica que faltan datos para responder
 
 - **Sintoma reportado:** al consultar la IA con MiniMax, el chat indica que no encuentra los datos de la solicitud.

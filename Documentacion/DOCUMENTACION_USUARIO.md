@@ -8,6 +8,10 @@ version anterior instalada.
 
 ## Novedades de uso (V-03.03)
 
+- **Importacion: ves los duplicados antes de confirmar.** Al validar un extracto, las filas que ya estan en la cuenta salen con la etiqueta "Ya importada". Las filas marcadas "Ya importada" no se vuelven a guardar: al confirmar, Atlas Balance las omite.
+- **Importacion: te avisamos si falta un movimiento.** Al validar, Atlas Balance comprueba que el saldo encaje entre las filas del extracto y con el saldo que ya tiene la cuenta. Si al validar ves "Posible linea omitida", compara con el extracto del banco: falta un movimiento por el importe indicado. El aviso no bloquea la importacion, es solo informacion.
+- **Importacion: dos lotes de la misma cuenta ya no se pisan.** Si confirmas dos importaciones de la misma cuenta a la vez, la segunda espera a la primera y omite los movimientos ya guardados, en vez de fallar con un error.
+- **Papelera: restaurar un movimiento repetido te dice lo que pasa.** Si ese movimiento se ha vuelto a importar mientras estaba en la papelera, al restaurarlo Atlas Balance te avisa de que ya existe uno igual en la cuenta, en vez de devolver un error.
 - Los gerentes ya pueden abrir Revision e importar movimientos. Revision volvia a fallar por tiempo de espera y ya carga con normalidad.
 - El chat de MiniMax envia juntos la pregunta y los datos disponibles para responderla. Tambien se ha corregido la opcion «Pensamiento activado» de MiniMax M3.
 
@@ -489,6 +493,10 @@ En instalaciones existentes, la migracion activa RLS y firma de contexto. Si esa
 Para extractos grandes, la validacion muestra la tabla por paginas. No significa que se hayan perdido filas: usa `Anterior` y `Siguiente` para revisar el resto antes de confirmar.
 
 En la pantalla de validacion, las filas con concepto pero sin fecha ni monto ya no bloquean la importacion. Se muestran como avisos y quedan seleccionables.
+
+Al validar, Atlas Balance marca con la etiqueta "Ya importada" las filas que ya estan en la cuenta. Las filas marcadas "Ya importada" no se vuelven a guardar: al confirmar, Atlas Balance las omite aunque las dejes marcadas, asi que puedes usarlas para revisar el extracto sin miedo. La comparacion es exacta: tienen que coincidir la fecha, el importe, el saldo y el concepto (sin distinguir mayusculas ni acentos). Una fila que creaste a mano con los mismos datos que la del banco tambien cuenta como duplicada; una que se parezca pero tenga otro saldo se importa.
+
+Al validar, Atlas Balance comprueba que el saldo del extracto encaje: el saldo de cada fila tiene que ser el saldo de la fila siguiente mas el importe de esa fila. Si falta un movimiento en medio, el aviso "Posible linea omitida" te dice entre que filas esta y por que importe falta. Tambien comprueba que la primera linea nueva encaje con el saldo que tiene ahora la cuenta, por si te has saltado un extracto intermedio. Estos avisos no bloquean la importacion: revisa el extracto del banco antes de confirmar.
 
 Cuando se importan, Atlas Balance usa la fecha de la ultima fila valida anterior y guarda el monto como `0`. Si la fila trae saldo, conserva ese saldo; si tambien falta el saldo, usa el saldo de la ultima fila valida anterior. Si una fila tiene datos mezclados o ambiguos, sigue apareciendo como error y no se importa.
 

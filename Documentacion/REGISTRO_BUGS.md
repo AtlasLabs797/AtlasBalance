@@ -2,54 +2,68 @@
 
 ## Abiertos
 
-### 2026-12-03 - V-03.03 - Abierto - H1 Sin comprobacion de continuidad del saldo al importar
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H1 Sin comprobacion de continuidad del saldo al importar
 
 - **Sintoma:** si falta una linea en el fichero, o entre dos importaciones, nadie avisa: el extracto se importa con el saldo roto.
 - **Causa:** `ImportacionService` no comprueba que `saldo[i] == saldo[i+1] + monto[i]` ni el encaje de la primera linea nueva con el ultimo saldo de la cuenta.
 - **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ValidarAsync`, `BuildLoteDetalleAsync`).
 - **Plan:** fase 2 de `Documentacion/PLAN_IMPORTACION_DUPLICADOS_Y_SALDO_V-03.03.txt`. Aviso a nivel de fichero, no bloqueante.
+- **Solucion:** `DetectarDescuadresInternos` (funcion pura) comprueba la cadena del saldo con tolerancia de 0,005 tras redondear a dos decimales, saltando las filas informativas y rompiendo la cadena en las invalidas. `DetectarDescuadreConCuentaAsync` comprueba la primera linea nueva contra el ultimo extracto vivo de la cuenta, con guardia de fecha. Los avisos van a nivel de fichero (`Advertencias`), no bloquean la confirmacion y no se persisten; `ValidarAsync` y `BuildLoteDetalleAsync` los calculan con el mismo `ConstruirAdvertenciasFicheroAsync`.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
 
-### 2026-12-03 - V-03.03 - Abierto - H2 Las lineas sin huella se duplican al reimportar
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H2 Las lineas sin huella se duplican al reimportar
 
 - **Sintoma:** una linea creada a mano o importada antes de la migracion `20260510120740` se inserta de nuevo al reimportar el mismo fichero.
 - **Causa:** la consulta de duplicados de `ConfirmarCoreAsync` exige `ImportacionFingerprint != null` y la migracion no relleno las huellas antiguas.
 - **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarCoreAsync`).
 - **Plan:** fase 4, comparacion por contenido (fecha, monto, saldo y concepto) contra las lineas vivas con huella nula. Sin backfill en BD.
+- **Solucion:** `DetectarIndicesDuplicadosAsync` llama a `DetectarDuplicadosPorContenidoAsync`, que compara por contenido (fecha, monto, saldo y concepto normalizado) las filas del fichero que no coincidieron por huella contra las lineas vivas de la cuenta que tampoco tienen huella. El saldo forma parte de la clave y las ocurrencias se consumen de una en una con un contador, para que un fichero con dos filas iguales solo marque la primera. No se hace backfill de huellas en la base de datos y la linea manual conserva su huella nula.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
 
-### 2026-12-03 - V-03.03 - Abierto - H3 Restaurar devuelve 500 cuando la huella ya existe
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H3 Restaurar devuelve 500 cuando la huella ya existe
 
 - **Sintoma:** si la linea se reimporto mientras estaba en la papelera, `Restaurar` devuelve 500 en vez de un conflicto explicable.
 - **Causa:** `ExtractosController.Restaurar` no captura la violacion del indice unico de huella (`ix_extractos_cuenta_id_importacion_fingerprint`).
 - **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Controllers/ExtractosController.cs` (`Restaurar`).
 - **Plan:** fase 1, `catch (DbUpdateException)` con `SqlState` de violacion unica y respuesta 409.
+- **Solucion:** `Restaurar` captura el `DbUpdateException` y comprueba el `SqlState` 23505 de PostgreSQL, que cubre tanto el indice de huella como el de `fila_numero`. En ese camino desvincula la entidad para no dejar el `DbContext` sucio y devuelve 409 con un mensaje que explica que ya existe un movimiento igual en la cuenta. No se audita, porque no hubo cambio.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
 
-### 2026-12-03 - V-03.03 - Abierto - H4 Los duplicados solo se ven despues de confirmar
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H4 Los duplicados solo se ven despues de confirmar
 
 - **Sintoma:** el 409 de confirmacion dice "vuelve a validar para ver los duplicados", pero validar no los muestra.
 - **Causa:** `ImportacionValidarResponse` no expone que filas ya estan en la cuenta; la deteccion solo vive en `ConfirmarCoreAsync`.
 - **Archivos:** `ImportacionService.cs`, `DTOs/ImportacionDtos.cs`, `frontend/src/pages/ImportacionPage.tsx`.
 - **Plan:** fase 3, helper `DetectarIndicesDuplicadosAsync` compartido por vista previa y confirmacion, `indices_duplicados` en el DTO y etiqueta "Ya importada".
+- **Solucion:** la deteccion de duplicados se extrajo de `ConfirmarCoreAsync` al helper `DetectarIndicesDuplicadosAsync`, que usan `ValidarAsync`, `BuildLoteDetalleAsync` y la propia confirmacion, para que la vista previa y la confirmacion no puedan discrepar. `ImportacionValidarResponse` gana `indices_duplicados` (snake_case) y la tabla de validacion marca esas filas con la etiqueta "Ya importada". El 409 de huella unica dice ahora que las filas ya importadas apareceran marcadas.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
 
-### 2026-12-03 - V-03.03 - Abierto - H5 El concepto solo normaliza espacios
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H5 El concepto solo normaliza espacios
 
 - **Sintoma:** un cambio de mayusculas o acentos en el banco ("Comision" frente a "COMISION") duplica el movimiento.
 - **Causa:** `NormalizeTextForFingerprint` solo hace trim y colapsa espacios.
 - **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs`.
 - **Plan:** fase 6, normalizacion v3 (mayusculas + sin diacriticos) con doble comparacion v2/v3 y huella insertada con prefijo `v3`.
+- **Solucion:** `NormalizeConceptoForFingerprintV3` normaliza el concepto con mayusculas y sin diacriticos, y `BuildImportFingerprint` pasa al prefijo `v3|`. Durante la transicion se comparan las dos huellas, la v3 y la v2 historica (`BuildLegacyImportFingerprintsV2`), de modo que las filas ya guardadas se reconocen igual; la huella que se inserta es siempre la v3 y las v2 guardadas no se reescriben.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
 
-### 2026-12-03 - V-03.03 - Abierto - H6 El contador de ocurrencia depende de la seleccion
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H6 El contador de ocurrencia depende de la seleccion
 
 - **Sintoma:** si se deselecciona la primera de dos filas identicas, las huellas cambian y una importacion posterior duplica o falla.
 - **Causa:** `ConfirmarCoreAsync` calcula la ocurrencia sobre las filas seleccionadas y `CrearLoteAsync` sobre las validas.
 - **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarCoreAsync`, `CrearLoteAsync`).
 - **Plan:** fase 5, calcular `BuildImportFingerprints` sobre todas las filas validas y filtrar despues.
+- **Solucion:** `ConfirmarCoreAsync` calcula `BuildImportFingerprints` sobre `validationRows.Where(r => r.Valida)` y despues se queda con las seleccionadas, igual que `CrearLoteAsync`. El hash de lote (`BuildImportBatchHash`) sigue cubriendo solo las seleccionadas. Con todas las filas seleccionadas, el caso normal, las huellas no cambian: solo cambian en importaciones parciales con filas repetidas, que es el riesgo asumido de esta fase.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
 
-### 2026-12-03 - V-03.03 - Abierto - H7 Los lotes no toman el lock por cuenta
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H7 Los lotes no toman el lock por cuenta
 
 - **Sintoma:** dos lotes solapados de la misma cuenta no se duplican, pero el segundo falla con un 409 confuso en vez de omitir los duplicados.
 - **Causa:** `ConfirmarLoteAsync` abre su propia transaccion, asi que `ConfirmarCoreAsync` ve `ownsTransaction = false` y no toma el advisory lock por cuenta.
 - **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarLoteAsync`, `ConfirmarCoreAsync`).
 - **Plan:** fase 7, separar la transaccion del lock para que el lock por cuenta viva dentro de la transaccion externa del lote.
+- **Solucion:** el lock por cuenta se separa de la transaccion: `ConfirmarCoreAsync` toma el `pg_advisory_xact_lock` siempre que la base de datos sea relacional, no solo cuando abre su propia transaccion. Como el lock es scoped a la transaccion en curso, dentro de la transaccion del lote se libera con su commit o su rollback. El orden de locks es siempre lote y despues cuenta (`ConfirmarLoteAsync` toma primero el del lote), asi que no hay ciclo de deadlock. Con el lock, el segundo lote espera al primero, lee las huellas ya insertadas y omite los duplicados en vez de fallar con un 409.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
 
 ### 2026-11-25 - V-03.03 - MiniMax indica que faltan datos para responder
 
