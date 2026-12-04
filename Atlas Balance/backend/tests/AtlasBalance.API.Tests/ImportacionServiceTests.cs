@@ -1508,6 +1508,44 @@ public class ImportacionServiceTests
         extractos.Single(e => e.ImportacionFingerprint != null).ImportacionFilaOrigen.Should().Be(1);
     }
 
+    // Revision post-plan: la columna es numeric(18,4). Un fichero con mas de 4
+    // decimales debe casar con la linea manual guardada con 4.
+    [Fact]
+    public async Task ValidarAsync_Should_Match_A_Manual_Line_When_The_File_Has_More_Than_Four_Decimals()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+
+        db.Extractos.Add(new Extracto
+        {
+            Id = Guid.NewGuid(),
+            CuentaId = cuentaId,
+            Fecha = new DateOnly(2026, 4, 1),
+            Concepto = "Venta 1",
+            Monto = 1200.1234m,
+            Saldo = 3000.5678m,
+            FilaNumero = 1
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var validacion = await service.ValidarAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            new ImportacionValidarRequest
+            {
+                CuentaId = cuentaId,
+                // Con punto: TryParseDecimalSmart solo admite de 1 a 4
+                // decimales tras una coma unica.
+                RawData = "01/04/2026\tVenta 1\t1200.12341\t3000.56779",
+                Separador = "tab",
+                Mapeo = DefaultMapeo()
+            },
+            CancellationToken.None);
+
+        validacion.IndicesDuplicados.Should().BeEquivalentTo([1]);
+    }
+
     // H2 (Fase 4): el saldo forma parte de la clave de contenido. Una linea
     // tecleada a mano puede tener otro saldo que el del banco: en ese caso no
     // es duplicado y la fila si se importa (plan, 5.2).

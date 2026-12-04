@@ -103,6 +103,13 @@ function getValidationRowClassName(row: ImportValidationRow, indicesDuplicados: 
   return '';
 }
 
+// Las filas "Ya importada" pueden seguir marcadas, pero el backend las omite:
+// no cuentan como filas que se van a importar.
+function contarFilasAImportar(selectedRows: number[], indicesDuplicados: number[] = []): number {
+  const duplicadas = new Set(indicesDuplicados);
+  return selectedRows.filter((indice) => !duplicadas.has(indice)).length;
+}
+
 function detectSeparator(lines: string[]): 'tab' | 'comma' | 'semicolon' {
   const sample = lines.slice(0, 5);
   const candidates: Array<{ key: 'tab' | 'comma' | 'semicolon'; char: string }> = [
@@ -424,11 +431,14 @@ export default function ImportacionPage() {
   const canValidate = Boolean(!isPlazoFijo && cuentaId && rawData.trim().length > 0 && selectedMapeo && hasRequiredMapeo);
   const plazoMontoNumber = useMemo(() => parseEuropeanNumber(plazoMonto), [plazoMonto]);
   const canSubmitPlazoFijo = Boolean(isPlazoFijo && cuentaId && plazoFecha && plazoMontoNumber !== null && plazoMontoNumber > 0);
-  const selectedValidRowsCount = selectedRows.length;
   const selectedRowsSet = useMemo(() => new Set(selectedRows), [selectedRows]);
   // H4 (Fase 3 del plan de duplicados): indices de las filas que ya estan en la
   // cuenta. El backend las omite al importar.
   const indicesDuplicados = useMemo(() => validacion?.indices_duplicados ?? [], [validacion]);
+  const selectedValidRowsCount = useMemo(
+    () => contarFilasAImportar(selectedRows, indicesDuplicados),
+    [selectedRows, indicesDuplicados],
+  );
   const validationWarningsCount = useMemo(
     () => validacion?.filas.reduce((total, row) => total + (row.advertencias.length > 0 ? 1 : 0), 0) ?? 0,
     [validacion],

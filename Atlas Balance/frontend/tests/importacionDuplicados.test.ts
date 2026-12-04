@@ -50,6 +50,7 @@ interface ValidationRow {
 interface Helpers {
   getValidationStatusLabel: (row: ValidationRow, indicesDuplicados?: number[]) => string;
   getValidationRowClassName: (row: ValidationRow, indicesDuplicados?: number[]) => string;
+  contarFilasAImportar: (selectedRows: number[], indicesDuplicados?: number[]) => number;
 }
 
 function loadHelpers(): Helpers {
@@ -57,7 +58,8 @@ function loadHelpers(): Helpers {
     findConst('ETIQUETA_YA_IMPORTADA').getText(sourceFile),
     findFunction('getValidationStatusLabel').getText(sourceFile),
     findFunction('getValidationRowClassName').getText(sourceFile),
-    'globalThis.__helpers = { getValidationStatusLabel, getValidationRowClassName };',
+    findFunction('contarFilasAImportar').getText(sourceFile),
+    'globalThis.__helpers = { getValidationStatusLabel, getValidationRowClassName, contarFilasAImportar };',
   ].join('\n');
 
   const js = ts.transpileModule(snippet, {
@@ -120,4 +122,11 @@ test('la clase "duplicada" se define con variables del design system', () => {
   assert.ok(regla, 'Falta la regla .import-validation-table tr.duplicada td en importacion.css.');
   assert.ok(regla[0].includes('var(--surface-muted)'), 'La fila duplicada debe usar --surface-muted.');
   assert.ok(regla[0].includes('var(--text-secondary)'), 'La fila duplicada debe usar --text-secondary.');
+});
+
+test('el contador de seleccionadas no incluye las filas ya importadas', () => {
+  assert.equal(helpers.contarFilasAImportar([1, 2, 3], [2]), 2);
+  assert.equal(helpers.contarFilasAImportar([2], [2]), 0);
+  assert.equal(helpers.contarFilasAImportar([1, 2, 3], []), 3);
+  assert.equal(helpers.contarFilasAImportar([1, 2, 3]), 3);
 });

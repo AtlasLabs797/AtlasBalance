@@ -1459,22 +1459,32 @@ public sealed class ImportacionService : IImportacionService
             Advertencias = x.Advertencias
         }).ToList();
 
+        // Un lote cerrado (confirmado o revertido) ya no se puede confirmar: sus
+        // filas confirmadas estan en la cuenta y saldrian todas como "se
+        // omitiran al importar", que es falso. Solo se conserva el aviso de
+        // orden (B-17), como antes de H1/H4.
+        var loteCerrado = lote.Estado is "confirmado" or "revertido";
+
         // H4 (Fase 3 del plan de duplicados): mismas reglas que en ValidarAsync,
         // con el mismo helper, para que la vista previa del lote no discrepe
         // de la confirmacion.
-        var indicesDuplicados = await DetectarIndicesDuplicadosAsync(
-            lote.CuentaId,
-            validationRows.Where(x => x.Valida).ToList(),
-            cancellationToken);
+        var indicesDuplicados = loteCerrado
+            ? new HashSet<int>()
+            : await DetectarIndicesDuplicadosAsync(
+                lote.CuentaId,
+                validationRows.Where(x => x.Valida).ToList(),
+                cancellationToken);
 
         // H1 (Fase 2) + H4 (Fase 3): mismas reglas que en ValidarAsync, con
         // el mismo helper, para que la vista previa del lote no discrepe de la
         // confirmacion.
-        var advertencias = await ConstruirAdvertenciasFicheroAsync(
-            lote.CuentaId,
-            validationRows,
-            indicesDuplicados,
-            cancellationToken);
+        var advertencias = loteCerrado
+            ? DetectarOrdenDeFilas(validationRows)
+            : await ConstruirAdvertenciasFicheroAsync(
+                lote.CuentaId,
+                validationRows,
+                indicesDuplicados,
+                cancellationToken);
 
         return new ImportacionLoteDetalleResponse
         {
@@ -1828,11 +1838,14 @@ public sealed class ImportacionService : IImportacionService
                 continue;
             }
 
+            // La columna es numeric(18,4) y la huella usa "0.####": se redondea
+            // a 4 decimales para que un importe con mas decimales en el fichero
+            // case con la linea guardada.
             candidatos.Add((
                 row.Indice,
                 fecha,
-                monto,
-                saldo,
+                Decimal.Round(monto, 4),
+                Decimal.Round(saldo, 4),
                 // H5 (Fase 6): el concepto se normaliza con la v3 (mayusculas
                 // y sin diacriticos) en LOS DOS lados: fichero y base de datos.
                 NormalizeConceptoForFingerprintV3(row.Datos.GetValueOrDefault("concepto"))));
@@ -1865,7 +1878,7 @@ public sealed class ImportacionService : IImportacionService
             // consume una fila del fichero, y solo una.
             foreach (var linea in lineasSinHuella)
             {
-                var clave = (linea.Fecha, linea.Monto, linea.Saldo, NormalizeConceptoForFingerprintV3(linea.Concepto));
+                var clave = (linea.Fecha, Decimal.Round(linea.Monto, 4), Decimal.Round(linea.Saldo, 4), NormalizeConceptoForFingerprintV3(linea.Concepto));
                 disponibles[clave] = disponibles.GetValueOrDefault(clave) + 1;
             }
         }

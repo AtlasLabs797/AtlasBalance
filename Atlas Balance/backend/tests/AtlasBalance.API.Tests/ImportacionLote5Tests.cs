@@ -786,6 +786,51 @@ public class ImportacionLote5Tests
         }
     }
 
+    // Revision post-plan: el detalle de un lote YA confirmado no debe decir que
+    // sus filas "se omitiran al importar" (estan en la cuenta porque las
+    // importo ese mismo lote).
+    [Fact]
+    public async Task ObtenerLoteAsync_De_Un_Lote_Confirmado_No_Debe_Marcar_Duplicados()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedCuentaAsync(db);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+
+        var lote = await service.CrearLoteAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            new ImportacionLoteCrearRequest
+            {
+                CuentaId = cuentaId,
+                RawData = string.Join('\n', [
+                    "02/04/2026\tVenta 2\t-20\t80",
+                    "01/04/2026\tVenta 1\t100\t100"
+                ]),
+                Separador = "tab",
+                Mapeo = DefaultMapeo()
+            },
+            new DefaultHttpContext(),
+            CancellationToken.None);
+
+        await service.ConfirmarLoteAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            lote.Lote.Id,
+            new ImportacionLoteConfirmarRequest(),
+            new DefaultHttpContext(),
+            CancellationToken.None);
+
+        var detalle = await service.ObtenerLoteAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            lote.Lote.Id,
+            CancellationToken.None);
+
+        db.Extractos.Count(x => x.CuentaId == cuentaId).Should().Be(2);
+        detalle.Validacion.IndicesDuplicados.Should().BeEmpty();
+        detalle.Validacion.Advertencias.Should().NotContain(aviso => aviso.Contains("ya estan en la cuenta"));
+    }
+
     // T2.10: fichero con fechas anteriores al ultimo extracto: la frontera no
     // aplica.
     [Fact]
