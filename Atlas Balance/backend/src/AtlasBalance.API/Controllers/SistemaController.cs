@@ -74,7 +74,7 @@ public sealed class SistemaController : ControllerBase
         await _auditService.LogAsync(
             GetCurrentUserId(),
             AuditActions.SistemaActualizacionIniciada,
-            "SISTEMA",
+            AuditOrigenes.Sistema,
             null,
             HttpContext,
             JsonSerializer.Serialize(new

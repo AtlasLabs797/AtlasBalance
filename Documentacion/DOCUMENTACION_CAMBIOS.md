@@ -1,3 +1,15 @@
+# 2026-12-04 - V-03.03 - Limpieza: material obsoleto borrado y CSS muerto eliminado
+
+- Trabajo: limpieza acotada del repositorio, sin cambio de comportamiento.
+  1. Borrados del indice: `Documentacion/DOCUMENTACION_CAMBIOS_ARCHIVO.md` (historico de bitacora de V-03.01 y anteriores; su historico queda en Git), `design-qa.md` de la raiz, `Documentacion/Diseno/mockups/` (los dos mockups HTML), `Documentacion/Diseno/Archivo/Diseño/` (18 capturas y `Palesta Y tipografia.txt`), `Documentacion/Diseno/Archivo/design-tokens.css` y `Atlas Balance/start-frontend.bat`. `Documentacion/Diseno/Archivo/README.md` se queda como unico testigo del motivo.
+  2. CSS muerto en `Atlas Balance/frontend/src/styles/layout/`: `.users-subtitle` (en `page.css` y en `users.css`), `.app-topbar-page` y `.app-topbar-avatar` (`shell.css`), y `.dashboard-row-actions`, `.dashboard-row-insert`, `.dashboard-insert-row`, `.dashboard-insert-form`, `.dashboard-insert-grid` y `.dashboard-insert-actions` (`dashboard.css`). Antes de borrar cada clase se comprobó con `git grep` en `Atlas Balance/frontend/src` que solo aparecia en CSS: ninguna aparecia en un `.ts` o `.tsx`. `.cell--checked`, `.dashboard-row-delete` y `.dashboard-icon-action` siguen vivas y no se tocaron.
+  3. Referencias a lo borrado ajustadas en `AGENTS.md`, `DOCUMENTACION_CAMBIOS.md`, `DOCUMENTACION_TECNICA.md`, `INFORME_REVISION_INTEGRAL_2026-11-16.md`, `LOG_ERRORES_INCIDENCIAS.md` y `Diseno/INFORME_MODERN_WEB_GUIDANCE_V-03.02.md`: las frases que apuntaban a un fichero inexistente ahora dicen "historial de Git" o anaden "(borrado del repositorio en la limpieza de V-03.03)".
+  4. Backend: borrado `Jobs/BackupWeeklyJob.cs` (nunca se programaba; el backup lo hace `BackupSchedulerJob`) y su `AddScoped`; se conserva `RemoveIfExists("backup-weekly")` para limpiar instalaciones antiguas. Borrados `AiConfiguration.IsOpenRouterAutoModel` y `PassthroughSecretProtector` + `AuthService.AllowPassthroughSecretProtector` (sin referencias). `SistemaController` usa `AuditOrigenes.Sistema` en vez del literal `"SISTEMA"` (mismo valor en BD). Tests ajustados: `BackupSchedulerJobTests` y el minimo de jobs de `JobConcurrencyAttributesTests` (15 -> 14).
+- Archivos: `AGENTS.md`; `Documentacion/DOCUMENTACION_CAMBIOS.md`, `DOCUMENTACION_TECNICA.md`, `INFORME_REVISION_INTEGRAL_2026-11-16.md`, `LOG_ERRORES_INCIDENCIAS.md`, `Diseno/INFORME_MODERN_WEB_GUIDANCE_V-03.02.md` y `Diseno/Archivo/README.md`; frontend `Atlas Balance/frontend/src/styles/layout/page.css`, `users.css`, `shell.css` y `dashboard.css`. Borrados: los cinco grupos del punto 1.
+- Decision visual: ninguna. Las reglas eliminadas no las usaba ningun componente, asi que el render no cambia.
+- Verificacion: `git grep` previo de cada clase en `Atlas Balance/frontend/src` (cero coincidencias en `.ts`/`.tsx`); llaves `{` y `}` contadas con Python en los cuatro CSS (quedan balanceadas); `git status --short` solo refleja lo previsto. No se ejecuto `npm run lint`, `npm run test:unit` ni `npm run build` (fuera del alcance del encargo) y no hay validacion visual, porque no hay cambio visible.
+- Pendientes: `Documentacion/Diseno/Archivo/` ha quedado con solo su `README.md`; si se quiere eliminar la carpeta, basta con borrar ese README. No se tocaron, por exclusion explicita del encargo, las referencias historicas de `Documentacion/DOCUMENTACION_CAMBIOS.md` (entradas antiguas), `Documentacion/Versiones/v-0*.md` y `Documentacion/Archivo/README.md`.
+
 # 2026-12-04 - V-03.03 - Importacion: ajustes tras revisar el plan de duplicados y saldo
 
 - Trabajo: cuatro ajustes menores encontrados al revisar la aplicacion del plan H1-H7.
@@ -90,7 +102,7 @@
 - Archivos: VERSION, Directory.Build.props, package.json y package-lock.json, SeedData.cs, release.yml, Build-Release.ps1, Instalar-AtlasBalance.ps1, README_RELEASE.md, version_actual.md, v-03.03.md, DOCUMENTACION_TECNICA.md y esta bitacora.
 - Verificacion: alineacion de versiones correcta; API compilada con una advertencia. Pendientes: dependencias y pruebas frontend por permisos, restauracion completa de tests backend y PostgreSQL por Docker no disponible.
 
-Las entradas anteriores a V-03.02 estan en `DOCUMENTACION_CAMBIOS_ARCHIVO.md` (historico de V-03.01 y anteriores).
+Las entradas anteriores a V-03.02 quedan en el historial de Git: el fichero `DOCUMENTACION_CAMBIOS_ARCHIVO.md` se borro en la limpieza de V-03.03.
 
 # 2026-11-23 - V-03.02 - Correccion de checks de CI
 

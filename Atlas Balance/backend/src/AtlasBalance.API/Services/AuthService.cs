@@ -108,25 +108,14 @@ public sealed class AuthService : IAuthService
         _cachingOptions = cachingOptions.Value;
         _rateLimitingOptions = rateLimitingOptions.Value;
         // V-02.05 (MED-1): el protector es obligatorio. Si DI no lo inyecta, el
-        // constructor falla ruidosamente en lugar de degradar a PassthroughSecretProtector
-        // (que almacena secretos en claro). Solo se permite explicitamente via constructor
+        // constructor falla ruidosamente. Solo se permite explicitamente via constructor
         // con un protector de testing (en cuyo caso el caller debe responsabilizarse).
         if (secretProtector is null)
         {
             throw new InvalidOperationException("ISecretProtector es obligatorio. Configure DataProtectionSecretProtector en Program.cs.");
         }
-        if (secretProtector is PassthroughSecretProtector && !AllowPassthroughSecretProtector)
-        {
-            throw new InvalidOperationException("PassthroughSecretProtector detectado. Esto almacenaria secretos en claro. Use DataProtectionSecretProtector.");
-        }
 _secretProtector = secretProtector;
     }
-
-    /// <summary>
-    /// V-02.05 (MED-1): los tests unitarios pueden necesitar el passthrough. Lo activan
-    /// explicitamente. En produccion esto queda siempre en false.
-    /// </summary>
-    public static bool AllowPassthroughSecretProtector { get; set; }
 
     public async Task<AuthResult> LoginAsync(string email, string password, string? ipAddress, CancellationToken cancellationToken, string? trustedMfaToken = null, string? userAgent = null)
     {
@@ -1896,16 +1885,3 @@ internal sealed record TrustedMfaDeviceIssue(
     string Token,
     DateTime ExpiresAt,
     MfaTrustedDevice Device);
-
-internal sealed class PassthroughSecretProtector : ISecretProtector
-{
-    public static readonly PassthroughSecretProtector Instance = new();
-
-    private PassthroughSecretProtector()
-    {
-    }
-
-    public string ProtectForStorage(string? value) => value?.Trim() ?? string.Empty;
-    public string? UnprotectFromStorage(string? storedValue) => storedValue;
-    public bool IsProtected(string? storedValue) => false;
-}

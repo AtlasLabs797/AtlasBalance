@@ -4,11 +4,6 @@
   gap: var(--space-4);
 }
 
-.users-subtitle {
-  margin-top: var(--space-1);
-  color: var(--text-secondary);
-}
-
 .users-header {
   display: flex;
   justify-content: space-between;

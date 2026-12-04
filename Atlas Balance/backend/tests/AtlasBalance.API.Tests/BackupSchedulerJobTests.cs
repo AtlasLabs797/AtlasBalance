@@ -206,7 +206,7 @@ public sealed class BackupSchedulerJobTests
     [Fact]
     public void Backup_Jobs_Should_Disable_Concurrent_Execution_And_Retry()
     {
-        foreach (var type in new[] { typeof(BackupSchedulerJob), typeof(BackupWeeklyJob), typeof(BackupOperationJob) })
+        foreach (var type in new[] { typeof(BackupSchedulerJob), typeof(BackupOperationJob) })
         {
             type.GetCustomAttribute<DisableConcurrentExecutionAttribute>().Should().NotBeNull();
             var retry = type.GetCustomAttribute<AutomaticRetryAttribute>();

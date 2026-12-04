@@ -247,11 +247,11 @@ Decisiones del usuario antes de implementar (cuestionario respondido de forma ex
 - **M-1 / M-2 / M-12 (codigo muerto del backend):** `TendenciasAnomaliasService` (237 lineas) y su fichero de tests borrados: no habia ninguna referencia fuera de sus propios tests ni registro en DI, asi que la aplicacion no podia alcanzarlo. `AppendPeriodSummary_ObsoleteKeptForBuild` y la sobrecarga de 6 parametros de `AppendPeriodSummaryAsync` borrados (los 5 `await` que quedan invocan todos la de 4). `ICacheMetricsSink` borrada; `CacheMetrics` y `CacheMetricsSnapshot` se conservan porque `CacheService` las usa.
 - **M-6 (clases CSS sin uso):** 50 clases borradas (la cifra del informe era una estimacion): restos de una rejilla tipo Excel que ya no existe (`.account-excel-*`, `.account-col-*`, `.account-cell-*`), la familia `.ab-*` de un sistema de badges sin usar y varias clases del chat de IA. Se conservaron las que se construyen por concatenacion (`.date-picker-popover--*`, `.alertas-notif-item--*`, `.backup-cloud-badge--*`, `.signed-amount--*`).
 - **M-10 (higiene de artefactos):** la premisa estaba a medias: `.test-dist-v2/` **ya estaba** cubierto por el patron `.test-dist-*/`, asi que no se duplico ninguna regla. Lo que faltaba era `frontend/playwright-report/`, que se anade al `.gitignore` y a los `ignores` de `eslint.config.js`.
-- **M-11 (material obsoleto):** `design-tokens.css` (sin ninguna referencia en el repo) y la carpeta anidada `Documentacion/Diseno/Diseño/` se **archivan** (se mueven, no se borran) en `Documentacion/Diseno/Archivo/`, con un `README.md` que explica el motivo.
+- **M-11 (material obsoleto):** `design-tokens.css` (sin ninguna referencia en el repo) y la carpeta anidada `Documentacion/Diseno/Diseño/` se **archivaron** (se mueven, no se borran) en `Documentacion/Diseno/Archivo/`, con un `README.md` que explica el motivo. En la limpieza de V-03.03 ambos se **borraron del repositorio**: el motivo y la fecha siguen en `Documentacion/Diseno/Archivo/README.md` y el material, en el historial de Git.
 - **M-13 (exports sin uso):** inventario con grep de cada simbolo de `src/types/index.ts` y `src/utils/*.ts`, clasificado en consumido / solo interno / muerto. Los "solo interno" pierden el `export` y los "muertos" se borran. Aviso: al quitar el `export` de `src/utils/errorToast.ts` desaparecia el `import type { AxiosRequestConfig } from 'axios'` que sostenia la ampliacion `declare module 'axios'`, y el programa aislado de tests fallaba con TS2664: se resuelve con un `import type {} from 'axios'`, sin dependencia en tiempo de ejecucion.
 - **M-14 (version):** `README_RELEASE.md` pasa a la version real `V-03.02` y `Check-VersionAlignment.ps1` lo verifica con el mismo patron que las demas fuentes (extrae todas las apariciones de version, las normaliza y las compara). `scripts/install.ps1` ya no escribe la version a mano: la lee del fichero `VERSION` de la raiz del paquete y falla con mensaje claro si no existe o no tiene el formato `V-XX.XX`.
 - **M-15 (lanzadores):** la comparacion del contenido cambia la premisa: los tres pares de `.ps1` ingles/espanol **ya eran alias finos** (los ingleses delegan en los canonicos espanyoles) y los tres `Start-*Dev.ps1` hacen cosas distintas (Docker / solo API / PostgreSQL portatil), asi que no se unifican. Lo que si era duplicado era la capa `.cmd`: `install.cmd` y `update.cmd` pasan a ser alias finos que delegan en `Instalar Atlas Balance.cmd` y `Actualizar Atlas Balance.cmd`, que son los lanzadores canonicos. `start.cmd` y `Atlas Balance.cmd` **no** se fusionan: resuelven el `InstallPath` de forma distinta y unirlos degradaria uno de los dos casos.
-- **M-17 (archivo documental):** 18 informes anteriores a V-03 movidos a `Documentacion/Archivo/` con un indice `README.md`. `DOCUMENTACION_CAMBIOS.md` pasa de **23.565 a 614 lineas** (solo entradas de V-03.02) y el historico de V-03.01 y anteriores queda en `DOCUMENTACION_CAMBIOS_ARCHIVO.md` (**23.030 lineas**, con cabecera que indica donde se continua). 18 referencias de ruta actualizadas. Nada se borro.
+- **M-17 (archivo documental):** 18 informes anteriores a V-03 movidos a `Documentacion/Archivo/` con un indice `README.md`. `DOCUMENTACION_CAMBIOS.md` pasa de **23.565 a 614 lineas** (solo entradas de V-03.02) y el historico de V-03.01 y anteriores queda en `DOCUMENTACION_CAMBIOS_ARCHIVO.md` (**23.030 lineas**, con cabecera que indica donde se continua; ese fichero se borro en la limpieza de V-03.03 y su contenido queda en el historial de Git). 18 referencias de ruta actualizadas. Nada se borro.
 - **R-9 (CSS por ruta):** el CSS de cada ruta se carga desde su modulo lazy: 19 hojas en `src/styles/layout/routes/` y un `import` por pagina. El **CSS inicial baja de 228.149 a 163.965 B** (-28,1 % raw, -23,3 % gzip) pero el **total del bundle sube 9 KB gzip**, porque 20 ficheros comprimen peor que 1: R-9 reparte el CSS, no lo reduce. Al dejar de ser global el orden de la cascada, **41 reglas se quedaron congeladas** en las hojas globales (las que al moverse invertian el orden con otra regla y cambiaban el valor final, por ejemplo `.backup-status-pill` con el shorthand `border` pisando el `border-color` del modificador `--ok`). `layout/conciliacion.css` se borro (sus 12 reglas eran todas de esa ruta). Verificado con un resolutor de cascada propio (25 unidades x 32 contextos, 78.869.024 comprobaciones de propiedad con las combinaciones reales de clases del JSX) que da **0 diferencias**, y con una comparacion A/B de capturas sobre el mismo arbol en la que solo difieren las marcas de tiempo del mock. **Limites:** el reparto no es reproducible con una herramienta en el repo (el generador era temporal) y el caso acumulado (varias rutas visitadas en la misma sesion, donde los chunks ya visitados se aplican despues de las hojas globales) solo lo cubre el arnes visual.
 - **T-1 / T-2 (CI):** job `e2e` nuevo en `ci.yml` que corre `npx playwright test e2e/visual` **solo en push a `main`**, y los mismos e2e en el job `verify` de `release.yml`. `e2e/admin-smoke.spec.ts` queda excluido de forma explicita (exige backend real y credenciales). Antes de esto los tres specs visuales fallaban por **fixtures obsoletos en `e2e/visual/mockApi.ts`** (`columnas_restringidas: []` en vez de `null`, que hacia que la fila se pintara sin celdas; y `/conciliacion` devolviendo un array en vez de `PaginatedResponse`): con el mock corregido, 29 pasan y 1 queda saltado. Los cinco `*.Tests.ps1` que no corrian se anaden al job `policy-gates`: tres en la matriz completa (ubuntu + windows) y dos solo en `windows-2022` (en Linux fallan por `$env:TEMP` nulo y por ACLs de Windows), con el motivo anotado en la cabecera de cada script.
 
@@ -3388,7 +3388,7 @@ Una app financiera no puede publicar una interfaz que le habla al usuario como s
 - El chat IA mejora contraste del mensaje de usuario y conserva wrapping robusto en textos largos.
 - Overlays comunes eliminan `backdrop-filter` caro; el QR MFA mantiene blanco real documentado para lectura fiable.
 - Copy visible y metadatos HTML quedan saneados: acentos, mensajes de confirmacion, labels de botones y nombres de secciones.
-- `Documentacion/Diseno/design-tokens.css` se sustituye por snapshot alineado con `frontend/src/styles/variables.css`; `DESIGN.md` actualiza radios reales.
+- `Documentacion/Diseno/design-tokens.css` (borrado del repositorio en la limpieza de V-03.03) se sustituye por snapshot alineado con `frontend/src/styles/variables.css`; `DESIGN.md` actualiza radios reales.
 - `wwwroot` se sincroniza sin borrar la carpeta completa: copia del build, verificacion de `index.html` y poda solo de chunks JS obsoletos.
 
 ### Por que
@@ -3818,7 +3818,7 @@ El fallback a proxy automatico era un pie metido en una trampa: en Windows/.NET 
 - `frontend/dist` se recompila y se copia a `backend/src/AtlasBalance.API/wwwroot`.
 - `scripts/Start-BackendDev.ps1` compila con `UseAppHost=false`, arranca el DLL, limpia proxies de entorno, escribe logs/PID y espera `http://localhost:5000/api/health`.
 - `scripts/Start-Dev.ps1` deja de matar todos los procesos `dotnet` y no declara listo el entorno sin healthcheck.
-- `scripts/Launch-AtlasBalance.ps1`, `start-backend.bat` y `start-frontend.bat` usan los arranques endurecidos.
+- `scripts/Launch-AtlasBalance.ps1`, `start-backend.bat` y `start-frontend.bat` (este ultimo borrado del repositorio en la limpieza de V-03.03) usan los arranques endurecidos.
 - `/api/health` anade `started_at`, `version`, `pid` y `environment`.
 
 ### Por que
@@ -6310,7 +6310,7 @@ El timeout de sesion del frontend separa actividad real de render visual: `lastA
 
 ### Base de diseño
 
-La fuente canonica del rediseño es `Documentacion/Diseno/design.md`. El mockup de referencia queda versionado en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html`.
+La fuente canonica del rediseño es `Documentacion/Diseno/design.md`. El mockup de referencia se versiono en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html` (borrado del repositorio en la limpieza de V-03.03; queda en el historial de Git).
 
 El frontend mantiene React/Vite/CSS propio. No se agregaron dependencias ni se sustituyeron stores, rutas, permisos o contratos API.
 
@@ -7617,7 +7617,7 @@ Contrato visual que queda en el codigo (DESIGN.md manda):
   - Formatos, historial de importacion, Paises y Auditoria reutilizan esa clase.
 - **Cabecera de pagina:**
   - Estructura: `.page-header` > `__eyebrow` (opcional) > `__title` > `__subtitle` (body-sm, `--text-secondary`, max 72ch), con acciones en `.page-header__actions`.
-  - Las clases `dashboard-subtitle`, `users-subtitle` y `config-subtitle` ya no se usan como subtitulo de cabecera.
+  - Las clases `dashboard-subtitle`, `users-subtitle` y `config-subtitle` ya no se usan como subtitulo de cabecera. `users-subtitle` ya no tiene regla propia en el CSS: se borro en la limpieza de V-03.03.
   - Desaparece `page-header--plain`.
 - **Control segmentado:** una sola gramatica: pista sunken con borde `--border-default` y segmento activo `--surface-card`. En Revision, las pestanas usan el modificador `.config-tabs--seg` (`fit-content`); Configuracion, Auditoria y Papelera mantienen `.config-tabs`.
 - **Modales:**
@@ -7634,7 +7634,7 @@ Contrato visual que queda en el codigo (DESIGN.md manda):
 
 ## V-03.02 - Pulido visual Lotes 3 y 4 (2026-11-20)
 
-- **Topbar:** `TopBar.tsx` muestra el grupo de navegacion de la ruta (`app-topbar-breadcrumb`: "Operación", "Control" o "Sistema"; "Atlas Balance" fuera de la navegacion). El nombre de la pagina lo da su `h1`. `.app-topbar-page` queda sin uso.
+- **Topbar:** `TopBar.tsx` muestra el grupo de navegacion de la ruta (`app-topbar-breadcrumb`: "Operación", "Control" o "Sistema"; "Atlas Balance" fuera de la navegacion). El nombre de la pagina lo da su `h1`. `.app-topbar-page` queda sin uso y su regla se borro del CSS en la limpieza de V-03.03.
 - **Texto deshabilitado:** `--text-disabled` pasa a #86868B en claro y #7E7E84 en oscuro (`design-system/tokens/{semantic,themes}.css`). Da 3:1 o mas sobre card, page, muted y sunken.
 - **Graficos:**
   - `TitularSaldoBarChart`: ancho del YAxis calculado con la etiqueta mas larga y unidad una sola vez; sin rotacion con 6 barras o menos.

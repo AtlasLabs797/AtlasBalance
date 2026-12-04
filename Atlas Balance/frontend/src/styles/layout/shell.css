@@ -451,17 +451,6 @@
   overflow: hidden;
 }
 
-.app-topbar-page {
-  color: var(--text-primary);
-  font-family: var(--font-display);
-  font-size: var(--text-17);
-  font-weight: var(--weight-bold);
-  line-height: 1.2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .app-topbar-breadcrumb {
   color: var(--text-secondary);
   font-size: var(--text-12);
@@ -478,20 +467,6 @@
   gap: var(--space-2);
   flex-wrap: wrap;
   justify-content: flex-end;
-}
-
-.app-topbar-avatar {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 2rem;
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--radius-full);
-  background: var(--accent-soft);
-  color: var(--text-link);
-  font-family: var(--font-mono);
-  font-size: var(--text-12);
-  font-weight: var(--weight-bold);
 }
 
 .sidebar-toggle {

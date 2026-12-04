@@ -453,7 +453,6 @@ builder.Services.AddScoped<LimpiezaAuditoriaJob>();
 builder.Services.AddScoped<LimpiezaExportacionesJob>();
 builder.Services.AddScoped<LimpiezaMfaTrustedDevicesJob>();
 builder.Services.AddScoped<LimpiezaImportacionLotesJob>();
-builder.Services.AddScoped<BackupWeeklyJob>();
 builder.Services.AddScoped<BackupSchedulerJob>();
 builder.Services.AddScoped<ExportMensualJob>();
 builder.Services.AddScoped<PlazoFijoVencimientoJob>();
@@ -527,6 +526,9 @@ using (var scope = app.Services.CreateScope())
         job => job.ExecuteAsync(),
         Cron.Daily());
 
+    // V-03.03: el job "backup-weekly" ya no existe en codigo (lo sustituye
+    // "backup-scheduler"); esta linea solo lo borra de las instalaciones
+    // antiguas que aun lo tengan registrado en Hangfire.
     recurringJobManager.RemoveIfExists("backup-weekly");
     recurringJobManager.AddOrUpdate<BackupSchedulerJob>(
         "backup-scheduler",

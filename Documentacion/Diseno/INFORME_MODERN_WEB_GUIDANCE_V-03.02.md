@@ -107,7 +107,7 @@ Formato: evidencia, regla de la guia, estado Baseline/fallback, impacto, esfuerz
 
 - **Evidencia**: `global.css:937-945` (`animation-duration: 1ms !important; transition-duration: 1ms !important` sobre `*`); animaciones infinitas ambientales de la cara IA en `revision-ai.css:338, 355, 924, 1435-1441`.
 - **Guia (`motion`)**: "DO NOT globally apply `animation-duration: 0.01ms;` as it can cause certain animations to become _more_ jarring ... handle reduced motion on a case-by-case basis" y "Keep non-motion transitions ... enabled". Ademas, regla 2.2.2: movimiento automatico de mas de 5 s necesita mecanismo de pausa; `prefers-reduced-motion` no lo sustituye.
-- **Como**: sacar las animaciones `infinite` a `@media (prefers-reduced-motion: no-preference)` (estatico por defecto) y quitar el `*` global dejando solo desplazamiento/escala. `design-qa.md` ya anota que la verificacion visual con movimiento reducido quedo pendiente.
+- **Como**: sacar las animaciones `infinite` a `@media (prefers-reduced-motion: no-preference)` (estatico por defecto) y quitar el `*` global dejando solo desplazamiento/escala. El informe de QA de diseno ya anota que la verificacion visual con movimiento reducido quedo pendiente (el fichero `design-qa.md` se borro del repositorio en la limpieza de V-03.03).
 - **Impacto**: bajo (solo canal IA). **Esfuerzo**: S. **Riesgo**: bajo.
 
 ### P3-2. Barras de scroll solo con `::-webkit-scrollbar`

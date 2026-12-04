@@ -3753,7 +3753,7 @@ mismo dia tras verificacion en codigo. Detalle de cada uno:
 
 ## 2026-06-09 - V-02-02 - Captura Playwright de mockup HTML bloqueada por navegador no instalado
 
-- Contexto: validacion visual del mockup `Documentacion/Diseno/mockups/atlas-balance-post-uiux-v02-02.html`.
+- Contexto: validacion visual del mockup `Documentacion/Diseno/mockups/atlas-balance-post-uiux-v02-02.html` (fichero borrado del repositorio en la limpieza de V-03.03).
 - Incidencia:
   - `npm.cmd exec playwright -- screenshot ...` fallo porque no existe `C:\Users\usuario\AppData\Local\ms-playwright\chromium_headless_shell-1217\chrome-headless-shell-win64\chrome-headless-shell.exe`.
   - Playwright sugirio instalar browsers con `npx playwright install`.
@@ -5858,7 +5858,7 @@ mismo dia tras verificacion en codigo. Detalle de cada uno:
 ## 2026-07-16 - V-02.06 - CodeQL js/xss-through-dom en mockup HTML (LB-CODEQL-014, CERRADO)
 
 - **Contexto:** el escaneo CodeQL reporto `js/xss-through-dom` (CWE-79/116,
-  severidad high) en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html:197`.
+  severidad high) en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html:197` (fichero borrado del repositorio en la limpieza de V-03.03).
   El patron `DOMParser + replaceWith` reinterpreta HTML como DOM y abre la
   puerta a XSS si `template` viene de entrada no confiable.
 - **Causa:** regla CodeQL no distingue mockups estaticos de codigo de
@@ -6206,7 +6206,7 @@ mismo dia tras verificacion en codigo. Detalle de cada uno:
 
 - **Contexto:** tras subir el fix V-02.06 (commit `11a56c3`), el panel de GitHub
   Code Scanning reabrio la alerta #15 `js/xss-through-dom` (CWE-79/116,
-  severidad high) en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html:196`.
+  severidad high) en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html:196` (fichero borrado del repositorio en la limpieza de V-03.03).
   La alerta #14 (mismo fichero, misma linea) aparecia como `fixed` pero
   realmente solo se anadio una suppression que CodeQL no reconocio: el
   comentario quedo **debajo** de la linea del alert, no en la linea

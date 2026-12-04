@@ -1,18 +1,20 @@
 # Archivo de material obsoleto de diseño
 
 Contenido retirado del árbol activo de `Documentacion/Diseno/` en el **LOTE 8** de la
-revisión integral (rama V-03.02), el **2026-11-18**.
+revisión integral (rama V-03.02), el **2026-11-18**, y **borrado del repositorio** en la
+limpieza de V-03.03.
 
-Nada de lo que hay aquí se usa en runtime, en el build ni en la documentación viva.
-Se **archiva** en vez de borrarse: todo lo que hay en esta carpeta es reversible con
-`git mv` / `git revert`. No editar estos ficheros; no son fuente de verdad.
+Nada de lo que había aquí se usaba en runtime, en el build ni en la documentación viva.
+Primero se **archivó** (movido, reversible con `git mv` / `git revert`) y en V-03.03 se
+**borró**: hoy esta carpeta solo contiene este README, que deja constancia del motivo.
+Todo el material es recuperable desde el historial de Git.
 
-## Contenido
+## Contenido retirado
 
-| Ruta anterior | Ruta actual | Motivo del archivado |
-|---|---|---|
-| `Documentacion/Diseno/design-tokens.css` | `Archivo/design-tokens.css` | Snapshot del sistema de diseño **anterior** al rediseño (paleta fría, Hind Madurai / National Park, sombras en escalera). El propio archivo lo marca como `OBSOLETO (2026-08-25)`. |
-| `Documentacion/Diseno/Diseño/` | `Archivo/Diseño/` | 18 capturas `.png` (213 B – 2,7 KB) y `Palesta Y tipografia.txt`. Las capturas pesan menos de 3 KB y no sirven como evidencia visual (ver `Documentacion/Diseno/INFORME_IMPECCABLE_CRITIQUE_AUDIT_V-03.02.md`, sección "No hay captura renderizada"). El nombre de la carpeta además colisionaba visualmente con `Diseno/` por la tilde, lo que invite a errores de ruta. |
+| Ruta anterior | Motivo de la retirada |
+|---|---|
+| `Documentacion/Diseno/design-tokens.css` | Snapshot del sistema de diseño **anterior** al rediseño (paleta fría, Hind Madurai / National Park, sombras en escalera). El propio archivo lo marcaba como `OBSOLETO (2026-08-25)` y no tenía ninguna referencia en el repo. |
+| `Documentacion/Diseno/Diseño/` | 18 capturas `.png` (213 B – 2,7 KB) y `Palesta Y tipografia.txt`. Las capturas pesan menos de 3 KB y no sirven como evidencia visual (ver `Documentacion/Diseno/INFORME_IMPECCABLE_CRITIQUE_AUDIT_V-03.02.md`, sección "No hay captura renderizada"). El nombre de la carpeta además colisionaba visualmente con `Diseno/` por la tilde, lo que invitaba a errores de ruta. |
 
 ## Fuentes vivas (no confundir con lo archivado)
 
@@ -35,6 +37,8 @@ menciones históricas en prosa:
 - `Documentacion/INFORME_REVISION_INTEGRAL_2026-11-16.md`
 
 Esas menciones son histórico de versiones y describen el estado del archivo en su
-momento; apuntan a la ruta antigua. No se han modificado por estar fuera del alcance
-de este lote (LOTE 8 / M-11). Si en el futuro se actualizan, la ruta correcta es
-`Documentacion/Diseno/Archivo/design-tokens.css`.
+momento; apuntan a la ruta antigua. Las de `Documentacion/Versiones/v-02.08.md` y
+`Documentacion/Versiones/v-02.09.md` son historia y no se tocan.
+
+Para recuperar el material borrado: `git log --diff-filter=D -- Documentacion/Diseno/Archivo/`
+y `git show` del commit anterior a la limpieza de V-03.03.
