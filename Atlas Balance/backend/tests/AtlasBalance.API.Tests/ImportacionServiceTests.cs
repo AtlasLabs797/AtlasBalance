@@ -2161,6 +2161,135 @@ public class ImportacionServiceTests
         result.Filas[0].Datos["fecha"].Should().Be("01/01/2026");
     }
 
+    // -----------------------------------------------------------------------
+    // H1 (Fase 2 del plan de duplicados): la funcion pura que detecta los
+    // descuadres de saldo dentro del fichero. El banco exporta con la linea
+    // mas reciente ARRIBA (indice menor), asi que para dos filas de
+    // movimiento consecutivas i (arriba) e i+1 (abajo):
+    //     saldo[i] == saldo[i+1] + monto[i]
+    // -----------------------------------------------------------------------
+    [Fact]
+    public void DetectarDescuadresInternos_Should_Not_Report_Anything_When_The_Balance_Matches()
+    {
+        var descuadres = ImportacionService.DetectarDescuadresInternos([
+            FilaDescuadre(1, -50m, 950m),
+            FilaDescuadre(2, 100m, 1000m),
+            FilaDescuadre(3, 50m, 900m)
+        ]);
+
+        descuadres.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DetectarDescuadresInternos_Should_Report_The_Missing_Amount()
+    {
+        // Falta la fila del medio (+30): el saldo de la primera fila deberia
+        // ser 970 - 50 = 920, pero dice 950.
+        var descuadres = ImportacionService.DetectarDescuadresInternos([
+            FilaDescuadre(1, -50m, 950m),
+            FilaDescuadre(2, 100m, 970m),
+            FilaDescuadre(3, 50m, 870m)
+        ]);
+
+        descuadres.Should().ContainSingle();
+        var descuadre = descuadres[0];
+        descuadre.IndiceSuperior.Should().Be(1);
+        descuadre.IndiceInferior.Should().Be(2);
+        descuadre.SaldoEsperado.Should().Be(920m);
+        descuadre.SaldoFichero.Should().Be(950m);
+        descuadre.Diferencia.Should().Be(30m, "la diferencia es el importe que falta");
+    }
+
+    [Fact]
+    public void DetectarDescuadresInternos_Should_Break_The_Chain_When_A_Row_Is_Invalid()
+    {
+        // La fila del medio es invalida: no se sabe su importe, asi que no se
+        // compara el par que la cruza.
+        var descuadres = ImportacionService.DetectarDescuadresInternos([
+            FilaDescuadre(1, -50m, 950m),
+            FilaDescuadre(2, 100m, 1000m, valida: false),
+            FilaDescuadre(3, 50m, 900m)
+        ]);
+
+        descuadres.Should().BeEmpty("una fila invalida rompe la cadena");
+    }
+
+    [Fact]
+    public void DetectarDescuadresInternos_Should_Skip_Informative_Rows_And_Keep_The_Chain()
+    {
+        // La fila informativa no aporta importe: el saldo no cambia a su paso.
+        var descuadres = ImportacionService.DetectarDescuadresInternos([
+            FilaDescuadre(1, -50m, 950m),
+            FilaDescuadre(2, 0m, 0m, informativa: true),
+            FilaDescuadre(3, 100m, 1000m)
+        ]);
+
+        descuadres.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DetectarDescuadresInternos_Should_Skip_A_Row_Whose_Amount_Cannot_Be_Read()
+    {
+        // Una fila valida sin importe legible no es comparable: se salta y la
+        // cadena sigue.
+        var descuadres = ImportacionService.DetectarDescuadresInternos([
+            FilaDescuadre(1, -50m, 950m),
+            FilaDescuadre(2, null, 950m),
+            FilaDescuadre(3, 100m, 1000m)
+        ]);
+
+        descuadres.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DetectarDescuadresInternos_Should_Ignore_Differences_Of_One_Thousandth()
+    {
+        // 950,001 frente a 1000,002 - 50 = 950,002: se diferencian en 0,001.
+        var descuadres = ImportacionService.DetectarDescuadresInternos([
+            FilaDescuadre(1, -50m, 950.0010m),
+            FilaDescuadre(2, 100m, 1000.0020m)
+        ]);
+
+        descuadres.Should().BeEmpty("es ruido de redondeo, no una linea que falta");
+    }
+
+    [Fact]
+    public void DetectarDescuadresInternos_Should_Report_Every_Break_When_The_Signs_Are_Inverted()
+    {
+        // Los saldos son los correctos, pero los importes tienen el signo
+        // cambiado: cada descuadre vale el doble del importe de la fila.
+        var descuadres = ImportacionService.DetectarDescuadresInternos([
+            FilaDescuadre(1, 50m, 950m),
+            FilaDescuadre(2, -100m, 1000m),
+            FilaDescuadre(3, -50m, 900m)
+        ]);
+
+        descuadres.Should().HaveCount(2);
+        descuadres[0].Diferencia.Should().Be(-2m * 50m);
+        descuadres[1].Diferencia.Should().Be(-2m * -100m);
+    }
+
+    private static (int Indice, bool Valida, IReadOnlyDictionary<string, string?> Datos, bool EsInformativa) FilaDescuadre(
+        int indice,
+        decimal? monto,
+        decimal? saldo,
+        bool valida = true,
+        bool informativa = false)
+    {
+        var datos = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["monto"] = monto?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["saldo"] = saldo?.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+
+        if (informativa)
+        {
+            datos["_informativa"] = "1";
+        }
+
+        return (indice, valida, datos, informativa);
+    }
+
     private static async Task<(Guid UserId, Guid CuentaId)> SeedImportableCuentaAsync(AppDbContext db, bool puedeEliminarLineas = false)
     {
         var userId = Guid.NewGuid();

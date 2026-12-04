@@ -44,6 +44,12 @@ public sealed class ImportacionService : IImportacionService
     private const int MinImportYear = 1990;
     private const int MaxImportYear = 2100;
 
+    // H1 (Fase 2 del plan de duplicados): tolerancia de la comprobacion de
+    // continuidad del saldo. Los importes se redondean a dos decimales antes
+    // de comparar, asi que una diferencia de 0,005 o menos es ruido del
+    // redondeo del banco, no una linea que falte.
+    private const decimal ToleranciaDescuadre = 0.005m;
+
     private static readonly string[] DateFormats =
     [
         "dd/MM/yyyy",
@@ -171,12 +177,20 @@ public sealed class ImportacionService : IImportacionService
             validationRows.Where(r => r.Valida).ToList(),
             cancellationToken);
 
+        // H1 (Fase 2) + H4 (Fase 3): los avisos del fichero entero (orden,
+        // descuadres de saldo y filas ya importadas). No bloquean.
+        var advertencias = await ConstruirAdvertenciasFicheroAsync(
+            cuenta.Id,
+            validationRows,
+            indicesDuplicados,
+            cancellationToken);
+
         return new ImportacionValidarResponse
         {
             FilasOk = validationRows.Count(r => r.Valida),
             FilasError = validationRows.Count(r => !r.Valida),
             SeparadorDetectado = HumanSeparator(separator),
-            Advertencias = ConstruirAdvertenciasFichero(DetectarOrdenDeFilas(validationRows), indicesDuplicados.Count),
+            Advertencias = advertencias,
             IndicesDuplicados = indicesDuplicados.OrderBy(x => x).ToList(),
             Filas = validationRows,
             Errores = validationRows
@@ -1427,7 +1441,15 @@ public sealed class ImportacionService : IImportacionService
             lote.CuentaId,
             validationRows.Where(x => x.Valida).ToList(),
             cancellationToken);
-        var advertencias = ConstruirAdvertenciasFichero(DetectarOrdenDeFilas(filaResponses), indicesDuplicados.Count);
+
+        // H1 (Fase 2) + H4 (Fase 3): mismas reglas que en ValidarAsync, con
+        // el mismo helper, para que la vista previa del lote no discrepe de la
+        // confirmacion.
+        var advertencias = await ConstruirAdvertenciasFicheroAsync(
+            lote.CuentaId,
+            validationRows,
+            indicesDuplicados,
+            cancellationToken);
 
         return new ImportacionLoteDetalleResponse
         {
@@ -2291,6 +2313,12 @@ public sealed class ImportacionService : IImportacionService
                 if (allowIncompleteConceptRow)
                 {
                     data["monto"] = "0";
+                    // H1 (Fase 2): marca de fila informativa. Viaja tambien en
+                    // el lote persistido (DatosJson), que es lo que permite
+                    // distinguirla mas tarde al comprobar la continuidad del
+                    // saldo. La clave no se pinta en el frontend (solo se leen
+                    // fecha, concepto, monto y saldo) ni entra en la huella.
+                    data["_informativa"] = "1";
                     warnings.Add("Importe vacio; se importara como 0.");
                     if (map.TipoMonto == "tres_columnas")
                     {
@@ -2328,6 +2356,8 @@ public sealed class ImportacionService : IImportacionService
                 if (allowIncompleteConceptRow)
                 {
                     data["monto"] = "0";
+                    // H1 (Fase 2): marca de fila informativa (ver arriba).
+                    data["_informativa"] = "1";
                     warnings.Add("Monto vacio; se importara como 0.");
                 }
                 else if (!TryParseDecimalSmart(data["monto"], out _))
@@ -2413,24 +2443,273 @@ public sealed class ImportacionService : IImportacionService
     private static IReadOnlyList<string> DetectarOrdenDeFilas(IReadOnlyList<FilaValidacionResponse> validationRows)
         => ConstruirAvisoDeOrden(validationRows.Select(x => (x.Indice, x.Valida, x.Datos?["fecha"])));
 
-    private static IReadOnlyList<string> DetectarOrdenDeFilas(IReadOnlyList<ImportacionLoteFilaResponse> loteFilas)
-        => ConstruirAvisoDeOrden(loteFilas.Select(x => (x.Indice, x.Valida, x.Datos?["fecha"])));
-
     /// <summary>
-    /// H4 (Fase 3 del plan de duplicados): anade a los avisos del fichero el
-    /// aviso de filas ya importadas. No bloquea: el backend las omite al
-    /// importar de todos modos.
+    /// H1 (Fase 2 del plan de duplicados): comprueba la CONTINUIDAD del saldo
+    /// DENTRO del fichero. El banco exporta con la linea mas reciente ARRIBA
+    /// (indice menor), asi que para dos filas de movimiento consecutivas i
+    /// (arriba) e i+1 (abajo) se cumple:
+    ///
+    ///     saldo[i] == saldo[i+1] + monto[i]
+    ///
+    /// Si falta una linea en medio, el saldo de la fila de arriba no cuadra
+    /// con lo que dice la de abajo, y la diferencia es justo el importe de la
+    /// linea que falta.
+    ///
+    /// Las filas informativas (concepto sin fecha ni importe) se saltan y la
+    /// cadena sigue: no aportan importe, asi que el saldo no cambia a su
+    /// paso. Una fila INVALIDA en medio rompe la cadena: no se sabe su
+    /// importe, y comparar el par que la cruza daria un aviso falso.
     /// </summary>
-    private static IReadOnlyList<string> ConstruirAdvertenciasFichero(IReadOnlyList<string> advertencias, int filasDuplicadas)
+    internal static IReadOnlyList<DescuadreSaldo> DetectarDescuadresInternos(
+        IEnumerable<(int Indice, bool Valida, IReadOnlyDictionary<string, string?> Datos, bool EsInformativa)> filas)
     {
-        var resultado = advertencias.ToList();
-        if (filasDuplicadas > 0)
+        var descuadres = new List<DescuadreSaldo>();
+        var anterior = (Indice: 0, Monto: 0m, Saldo: 0m, Comparable: false);
+
+        foreach (var fila in filas.OrderBy(x => x.Indice))
         {
-            resultado.Add($"{filasDuplicadas} filas ya estan en la cuenta y se omitiran al importar.");
+            if (!fila.Valida)
+            {
+                // La cadena se rompe: no se compara el par que la cruza.
+                anterior = default;
+                continue;
+            }
+
+            if (fila.EsInformativa)
+            {
+                continue;
+            }
+
+            if (!TryParseDecimalSmart(fila.Datos.GetValueOrDefault("monto"), out var monto) ||
+                !TryParseDecimalSmart(fila.Datos.GetValueOrDefault("saldo"), out var saldo))
+            {
+                // Fila valida sin importe o saldo legible: no es comparable.
+                continue;
+            }
+
+            var saldoFila = Decimal.Round(saldo, 2);
+
+            if (anterior.Comparable)
+            {
+                var esperado = Decimal.Round(saldoFila + anterior.Monto, 2);
+                var diferencia = Decimal.Round(anterior.Saldo - esperado, 2);
+                if (Math.Abs(diferencia) > ToleranciaDescuadre)
+                {
+                    descuadres.Add(new DescuadreSaldo(
+                        anterior.Indice,
+                        fila.Indice,
+                        esperado,
+                        Decimal.Round(anterior.Saldo, 2),
+                        diferencia));
+                }
+            }
+
+            anterior = (fila.Indice, monto, saldoFila, true);
         }
 
-        return resultado;
+        return descuadres;
     }
+
+    /// <summary>
+    /// H1 (Fase 2): descuadre de saldo entre dos filas del fichero. Diferencia
+    /// es el importe que falta (SaldoFichero - SaldoEsperado).
+    /// </summary>
+    internal sealed record DescuadreSaldo(
+        int IndiceSuperior,
+        int IndiceInferior,
+        decimal SaldoEsperado,
+        decimal SaldoFichero,
+        decimal Diferencia);
+
+    /// <summary>
+    /// H1 (Fase 2): marca de fila informativa. ValidateRows deja la marca
+    /// "_informativa" en los datos de la fila, asi que viaja tambien en el lote
+    /// ya persistido (DatosJson). Sin marca (lotes GUARDADOS ANTES de esta
+    /// marca, o un movimiento real de importe 0) una fila con importe 0 tampoco
+    /// es comparable: el saldo va copiado hacia delante y compararla daria un
+    /// aviso falso. Es el criterio conservador: mejor no avisar que avisar en
+    /// falso.
+    /// </summary>
+    private static bool EsFilaInformativa(IReadOnlyDictionary<string, string?> datos)
+    {
+        if (datos.GetValueOrDefault("_informativa") == "1")
+        {
+            return true;
+        }
+
+        return TryParseDecimalSmart(datos.GetValueOrDefault("monto"), out var monto) && monto == 0m;
+    }
+
+    private static IReadOnlyDictionary<string, string?> DatosDeFila(FilaValidacionResponse fila) =>
+        fila.Datos ?? new Dictionary<string, string?>();
+
+    /// <summary>
+    /// H1 (Fase 2): convierte los descuadres en avisos para el usuario.
+    ///Muchos descuadres casi siempre son un error de mapeo o de signo, no N
+    /// lineas perdidas: en ese caso cabe un solo aviso.
+    /// </summary>
+    private static IReadOnlyList<string> ConstruirMensajesDescuadre(
+        IReadOnlyList<DescuadreSaldo> descuadres,
+        IReadOnlyDictionary<int, decimal> montosPorIndice)
+    {
+        if (descuadres.Count == 0)
+        {
+            return [];
+        }
+
+        // Si TODOS los descuadres cuadran con el importe del signo cambiado, el
+        // error es el signo de los importes, no una linea que falte. Con un
+        // solo descuadre no se dice nada: una coincidencia aislada puede ser
+        // de verdad una linea que falta.
+        if (descuadres.Count > 1 &&
+            descuadres.All(d => montosPorIndice.TryGetValue(d.IndiceSuperior, out var monto) &&
+                                d.Diferencia == -2m * monto))
+        {
+            return ["Parece que los importes tienen el signo invertido"];
+        }
+
+        if (descuadres.Count > 10)
+        {
+            return
+            [
+                $"El saldo no cuadra en {descuadres.Count} puntos del fichero. Revisa el orden de las filas, el signo de los importes o el mapeo de columnas."
+            ];
+        }
+
+        return descuadres
+            .Select(d => $"Posible linea omitida entre las filas {d.IndiceSuperior} y {d.IndiceInferior}: " +
+                         $"el saldo esperado era {FormatearImporte(d.SaldoEsperado)} y el fichero dice {FormatearImporte(d.SaldoFichero)} " +
+                         $"(diferencia {FormatearImporte(d.Diferencia)}).")
+            .ToList();
+    }
+
+    /// <summary>
+    /// H1 (Fase 2): comprueba la continuidad ENTRE el fichero y lo que ya hay
+    /// en la cuenta. La fila frontera es la de movimiento valida mas ANTIGUA
+    /// del fichero (indice mayor) que todavia NO esta en la cuenta: su saldo
+    /// deberia ser el saldo actual de la cuenta mas su propio importe.
+    /// </summary>
+    private async Task<string?> DetectarDescuadreConCuentaAsync(
+        Guid cuentaId,
+        IReadOnlyList<FilaValidacionResponse> filas,
+        ISet<int> indicesDuplicados,
+        CancellationToken ct)
+    {
+        // El filtro global de soft delete ya deja fuera los extractos
+        // borrados: no se anade WHERE deleted_at a mano (AGENTS.md seccion 12).
+        var ultimo = await _dbContext.Extractos
+            .AsNoTracking()
+            .Where(e => e.CuentaId == cuentaId)
+            .OrderByDescending(e => e.FilaNumero)
+            .Select(e => new { e.Saldo, e.Fecha })
+            .FirstOrDefaultAsync(ct);
+
+        // Cuenta vacia: no hay contra que comparar. NO se asume saldo 0.
+        if (ultimo is null)
+        {
+            return null;
+        }
+
+        // Fila frontera: la de movimiento mas antigua que no este ya en la
+        // cuenta (las que ya estan se omiten al importar).
+        var frontera = filas
+            .Where(f => f.Valida &&
+                        !indicesDuplicados.Contains(f.Indice) &&
+                        !EsFilaInformativa(DatosDeFila(f)) &&
+                        ParseDate(DatosDeFila(f).GetValueOrDefault("fecha"), out _, out _) &&
+                        TryParseDecimalSmart(DatosDeFila(f).GetValueOrDefault("monto"), out _) &&
+                        TryParseDecimalSmart(DatosDeFila(f).GetValueOrDefault("saldo"), out _))
+            .OrderByDescending(f => f.Indice)
+            .FirstOrDefault();
+
+        if (frontera is null)
+        {
+            return null;
+        }
+
+        var datosFrontera = DatosDeFila(frontera);
+        ParseDate(datosFrontera.GetValueOrDefault("fecha"), out _, out var fechaFrontera);
+        TryParseDecimalSmart(datosFrontera.GetValueOrDefault("monto"), out var montoFrontera);
+        TryParseDecimalSmart(datosFrontera.GetValueOrDefault("saldo"), out var saldoFrontera);
+
+        // Si el fichero trae historico anterior a lo que ya hay en la cuenta,
+        // la frontera no aplica.
+        if (fechaFrontera < ultimo.Fecha)
+        {
+            return null;
+        }
+
+        var esperado = Decimal.Round(ultimo.Saldo + montoFrontera, 2);
+        var diferencia = Decimal.Round(saldoFrontera - esperado, 2);
+        if (Math.Abs(diferencia) <= ToleranciaDescuadre)
+        {
+            return null;
+        }
+
+        return $"La primera linea nueva no encaja con el saldo actual de la cuenta: " +
+               $"saldo actual {FormatearImporte(ultimo.Saldo)}, mas el importe {FormatearImporte(montoFrontera)}, " +
+               $"deberia dar {FormatearImporte(esperado)} y el fichero dice {FormatearImporte(saldoFrontera)}. " +
+               "Puede faltar un tramo de movimientos entre la ultima importacion y este fichero.";
+    }
+
+    /// <summary>
+    /// H1 (Fase 2) y H4 (Fase 3): los avisos del fichero entero: el aviso de
+    /// orden (B-17), los descuadres de saldo dentro del fichero, la
+    /// comprobacion contra el saldo actual de la cuenta y el aviso de filas
+    /// ya importadas. No bloquean la confirmacion (D1): solo informan.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> ConstruirAdvertenciasFicheroAsync(
+        Guid cuentaId,
+        IReadOnlyList<FilaValidacionResponse> filas,
+        ISet<int> indicesDuplicados,
+        CancellationToken ct)
+    {
+        var advertencias = new List<string>();
+
+        // B-17: el aviso de orden de las filas pegadas.
+        advertencias.AddRange(DetectarOrdenDeFilas(filas));
+
+        // H1: con el orden ya dudoso, los descuadres serian ruido del mismo
+        // problema. Tampoco se comprueba la frontera contra la cuenta: con el
+        // orden invertido la fila mas antigua del fichero no es la de indice
+        // mayor y el aviso seria falso.
+        if (advertencias.Count == 0)
+        {
+            var montosPorIndice = new Dictionary<int, decimal>();
+            foreach (var fila in filas)
+            {
+                if (TryParseDecimalSmart(DatosDeFila(fila).GetValueOrDefault("monto"), out var monto))
+                {
+                    montosPorIndice[fila.Indice] = monto;
+                }
+            }
+
+            var descuadres = DetectarDescuadresInternos(filas.Select(f => (
+                f.Indice,
+                f.Valida,
+                Datos: DatosDeFila(f),
+                EsInformativa: EsFilaInformativa(DatosDeFila(f)))));
+
+            advertencias.AddRange(ConstruirMensajesDescuadre(descuadres, montosPorIndice));
+
+            var avisoFrontera = await DetectarDescuadreConCuentaAsync(cuentaId, filas, indicesDuplicados, ct);
+            if (avisoFrontera is not null)
+            {
+                advertencias.Add(avisoFrontera);
+            }
+        }
+
+        // H4 (Fase 3): las filas que ya estan en la cuenta.
+        if (indicesDuplicados.Count > 0)
+        {
+            advertencias.Add($"{indicesDuplicados.Count} filas ya estan en la cuenta y se omitiran al importar.");
+        }
+
+        return advertencias;
+    }
+
+    private static string FormatearImporte(decimal valor) =>
+        valor.ToString("0.##", CultureInfo.InvariantCulture);
 
     private static IReadOnlyList<string> ConstruirAvisoDeOrden(IEnumerable<(int Indice, bool Valida, string? Fecha)> filas)
     {
