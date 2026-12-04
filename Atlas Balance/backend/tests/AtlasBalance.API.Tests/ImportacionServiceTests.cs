@@ -1312,6 +1312,49 @@ public class ImportacionServiceTests
         extractos.Select(e => e.ImportacionFingerprint).Should().OnlyHaveUniqueItems();
     }
 
+    // H6 (Fase 5 del plan de duplicados): el contador de ocurrencia de la
+    // huella se calcula sobre TODAS las filas validas del fichero, no sobre
+    // las seleccionadas. Si no, al confirmar despues el fichero completo la
+    // primera fila repetida se confunde con la que ya se habia guardado.
+    [Fact]
+    public async Task ConfirmarAsync_Should_Not_Change_The_Occurrence_When_Only_One_Repeated_Row_Is_Selected()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var request = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = string.Join('\n', [
+                "01/04/2026\tComision repetida\t-1,20\t998,80",
+                "01/04/2026\tComision repetida\t-1,20\t998,80"
+            ]),
+            Separador = "tab",
+            Mapeo = DefaultMapeo(),
+            // Solo la segunda de las dos filas identicas.
+            FilasAImportar = [2]
+        };
+
+        var first = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, new DefaultHttpContext(), CancellationToken.None);
+        first.FilasImportadas.Should().Be(1);
+
+        var firstExtracto = await db.Extractos.SingleAsync();
+
+        // Ahora se confirma el fichero completo: la fila 1 (A) entra y la fila 2
+        // (A') ya esta, asi que no se vuelve a guardar.
+        request.FilasAImportar = null;
+        var second = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, new DefaultHttpContext(), CancellationToken.None);
+
+        second.FilasImportadas.Should().Be(1);
+        second.FilasDuplicadas.Should().Be(1);
+
+        var extractos = await db.Extractos.OrderBy(e => e.ImportacionFilaOrigen).ToListAsync();
+        extractos.Should().HaveCount(2);
+        extractos.Select(e => e.ImportacionFilaOrigen).Should().Equal(1, 2);
+        extractos.Select(e => e.Id).Should().Contain(firstExtracto.Id);
+        extractos.Select(e => e.ImportacionFingerprint).Should().OnlyHaveUniqueItems();
+    }
+
     [Fact]
     public async Task ConfirmarAsync_Should_Deduplicate_Reimport_When_Source_Row_Indices_Shift()
     {

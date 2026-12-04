@@ -1022,7 +1022,15 @@ public sealed class ImportacionService : IImportacionService
             .OrderByDescending(row => row.Indice)
             .ToList();
 
-        var fingerprintsByIndex = BuildImportFingerprints(cuenta.Id, selectedValidRows);
+        // H6 (Fase 5 del plan de duplicados): el contador de ocurrencia se
+        // calcula sobre TODAS las filas validas del fichero, no solo sobre las
+        // seleccionadas. Asi la huella de una fila no depende de que el usuario
+        // la deseleccione, y coincide con CrearLoteAsync (que ya usaba todas
+        // las validas). Con todas las filas seleccionadas (el caso normal) las
+        // huellas no cambian: solo cambian en imports parciales con filas
+        // repetidas, que es el riesgo asumido de esta fase.
+        var allValidRows = validationRows.Where(r => r.Valida).ToList();
+        var fingerprintsByIndex = BuildImportFingerprints(cuenta.Id, allValidRows);
         var loteHash = BuildImportBatchHash(selectedValidRows, fingerprintsByIndex);
         var rowCandidates = selectedValidRowsForFilaNumbering
             .Select(row => new ImportRowCandidate(row, fingerprintsByIndex[row.Indice]))
