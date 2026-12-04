@@ -30,6 +30,10 @@ namespace AtlasBalance.API.Tests;
 ///    false, de modo que la confirmacion respondia siempre 409 contra
 ///    PostgreSQL real y reimportar un lote revertido era imposible.
 ///
+/// 4. H7 (Fase 7 del plan de duplicados): dos lotes solapados de la MISMA
+///    cuenta confirmados en paralelo. El primero espera al segundo en vez de
+///    pisarlo, y el segundo omite las filas ya importadas.
+///
 /// Nota: los dos primeros tests usan la via directa (ConfirmarAsync con
 /// LoteId) y marcan el lote como "confirmado" a mano. El tercero usa el
 /// camino real completo.
@@ -355,6 +359,190 @@ public sealed class ImportacionLote5PostgresTests
 
             vivos.Should().Be(1, "el extracto reimportado esta activo y el revertido sigue borrado");
         }
+    }
+
+    /// <summary>
+    /// H7 (Fase 7 del plan de duplicados): dos lotes solapados de la MISMA
+    /// cuenta confirmados en paralelo.
+    ///
+    /// Antes del fix, ConfirmarLoteAsync abria su propia transaccion y
+    /// ConfirmarCoreAsync veia ownsTransaction = false, asi que NO tomaba el
+    /// advisory lock por cuenta: los dos lotes entraban a la vez, los dos
+    /// leian las mismas huellas y el segundo se comia un 409 confuso (o una
+    /// violacion del indice unico) en vez de omitir las filas ya importadas.
+    ///
+    /// Con el lock por cuenta, el segundo espera al primero, lee las huellas
+    /// ya insertadas y omite las filas solapadas.
+    ///
+    /// La carrera se hace DETERMINISTA con una puerta en el servicio de
+    /// auditoria: el primer lote que llega a ella se queda con sus filas
+    /// insertadas y sin commitear mientras el otro lee las huellas (todavia
+    /// no ve las del primero, que no estan confirmadas) y se atasca contra el
+    /// indice unico. Sin el lock por cuenta ese otro acaba con 409; con el
+    /// lock, espera al commit del primero y omite las filas solapadas.
+    /// </summary>
+    [Fact]
+    public async Task Dos_Lotes_Solapados_De_La_Misma_Cuenta_Confirmados_En_Paralelo_No_Duplican_Filas()
+    {
+        var options = BuildOptions();
+
+        await using (var setup = new AppDbContext(options))
+        {
+            await setup.Database.MigrateAsync();
+        }
+
+        var (userId, cuentaId) = await SeedCuentaAsync(options);
+
+        // Los dos ficheros comparten dos filas ("Pago proveedor" y "Pago
+        // almacen") y cada uno tiene ademas una fila propia. El saldo encadena
+        // de arriba (mas reciente) hacia abajo: saldo[i] == saldo[i+1] + monto[i].
+        const string rawLoteA = "03/04/2026\tPago proveedor\t-30\t50\n" +
+                                 "02/04/2026\tPago almacen\t-50\t80\n" +
+                                 "01/04/2026\tIngreso cliente\t100\t130";
+        const string rawLoteB = "04/04/2026\tRecibo internet\t-10\t40\n" +
+                                 "03/04/2026\tPago proveedor\t-30\t50\n" +
+                                 "02/04/2026\tPago almacen\t-50\t80";
+
+        var loteAId = await CrearLoteAsync(options, userId, cuentaId, rawLoteA);
+        var loteBId = await CrearLoteAsync(options, userId, cuentaId, rawLoteB);
+
+        var puerta = new PuertaAuditoria();
+
+        // Dos DbContext distintos: un DbContext no se puede usar desde dos
+        // hilos a la vez.
+        var tareaA = ConfirmarLoteEnParaleloAsync(options, userId, loteAId, puerta);
+        var tareaB = ConfirmarLoteEnParaleloAsync(options, userId, loteBId, puerta);
+
+        // Uno de los dos lotes se queda parado con sus filas insertadas y sin
+        // confirmar mientras el otro lee las huellas (todavia no ve las del
+        // primero, que no estan confirmadas) y se atasca contra el indice
+        // unico. Esa es exactamente la carrera que hay que provocar.
+        try
+        {
+            await puerta.Llegada.WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        catch (TimeoutException)
+        {
+            throw new InvalidOperationException(
+                "Ningun lote llego a la puerta de sincronizacion: la confirmacion fallo antes de insertar.");
+        }
+
+        // Margen para que el otro lote llegue a leer las huellas y a atascarse
+        // contra el indice unico del primero.
+        await Task.Delay(1000);
+
+        puerta.Liberar();
+
+        var respuestas = await Task.WhenAll(tareaA, tareaB);
+
+        // Los dos terminan bien: el que espera omite las filas solapadas.
+        respuestas.Should().HaveCount(2);
+        respuestas.Select(r => r.FilasImportadas).Should().BeEquivalentTo(new[] { 3, 1 });
+        respuestas.Select(r => r.FilasDuplicadas).Should().BeEquivalentTo(new[] { 0, 2 });
+
+        await using (var verify = new AppDbContext(options))
+        {
+            var extractos = await verify.Extractos
+                .IgnoreQueryFilters()
+                .Where(e => e.CuentaId == cuentaId)
+                .Select(e => new { e.ImportacionFingerprint, e.Concepto })
+                .ToListAsync();
+
+            extractos.Should().HaveCount(4, "las dos filas solapadas se guardan una sola vez");
+            extractos.Should().OnlyContain(e => e.ImportacionFingerprint != null);
+            extractos.Select(e => e.ImportacionFingerprint)
+                .Distinct(StringComparer.Ordinal)
+                .Should().HaveCount(4, "no quedan filas duplicadas en EXTRACTOS");
+            extractos.Count(e => e.Concepto == "Pago proveedor").Should().Be(1);
+            extractos.Count(e => e.Concepto == "Pago almacen").Should().Be(1);
+        }
+    }
+
+    private static async Task<Guid> CrearLoteAsync(
+        DbContextOptions<AppDbContext> options,
+        Guid userId,
+        Guid cuentaId,
+        string rawData)
+    {
+        await using var db = new AppDbContext(options);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+
+        var lote = await service.CrearLoteAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            new ImportacionLoteCrearRequest
+            {
+                CuentaId = cuentaId,
+                RawData = rawData,
+                Separador = "tab",
+                Mapeo = DefaultMapeo()
+            },
+            new DefaultHttpContext(),
+            CancellationToken.None);
+
+        return lote.Lote.Id;
+    }
+
+    private static async Task<ImportacionConfirmarResponse> ConfirmarLoteEnParaleloAsync(
+        DbContextOptions<AppDbContext> options,
+        Guid userId,
+        Guid loteId,
+        PuertaAuditoria puerta)
+    {
+        await using var db = new AppDbContext(options);
+        var service = new ImportacionService(db, puerta, TestUserAccess.Create(db));
+
+        try
+        {
+            return await service.ConfirmarLoteAsync(
+                userId,
+                RolUsuario.EMPLEADO.ToString(),
+                loteId,
+                new ImportacionLoteConfirmarRequest { AceptaAdvertencias = true },
+                new DefaultHttpContext(),
+                CancellationToken.None);
+        }
+        catch
+        {
+            // Si un lote falla antes de llegar a la puerta, el test no debe
+            // quedarse esperando: se avisa y el error real sale despues, al
+            // esperar las dos tareas.
+            puerta.SenalarLlegada();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Puerta de sincronizacion para la carrera entre dos lotes. No escribe
+    /// nada en la auditoria: solo sirve para dejar a un lote con sus filas
+    /// insertadas y sin confirmar mientras el otro avanza.
+    /// </summary>
+    private sealed class PuertaAuditoria : IAuditService
+    {
+        private readonly TaskCompletionSource _llegada = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _liberado = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Se completa cuando un lote llega a la puerta (o falla antes).</summary>
+        public Task Llegada => _llegada.Task;
+
+        public void Liberar() => _liberado.TrySetResult();
+
+        public void SenalarLlegada() => _llegada.TrySetResult();
+
+        public async Task LogAsync(Guid? usuarioId, string tipoAccion, string? entidadTipo, Guid? entidadId, HttpContext httpContext, string? detallesJson, CancellationToken cancellationToken)
+        {
+            // "importacion_confirmada" se escribe DESPUES de insertar los
+            // extractos y ANTES del commit: ese es el punto en el que la
+            // transaccion del lote sigue abierta y sin confirmar.
+            if (tipoAccion == "importacion_confirmada")
+            {
+                _llegada.TrySetResult();
+                await _liberado.Task.WaitAsync(TimeSpan.FromSeconds(120), cancellationToken);
+            }
+        }
+
+        public Task LogAsync(Guid? usuarioId, string tipoAccion, string? entidadTipo, Guid? entidadId, string? ipAddress, string? detallesJson, CancellationToken cancellationToken)
+            => Task.CompletedTask;
     }
 
     private static async Task<(Guid UserId, Guid CuentaId)> SeedCuentaAsync(DbContextOptions<AppDbContext> options)

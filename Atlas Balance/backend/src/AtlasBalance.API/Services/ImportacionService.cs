@@ -1034,6 +1034,25 @@ public sealed class ImportacionService : IImportacionService
             if (ownsTransaction)
             {
                 tx = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+            }
+
+            // H7 (Fase 7 del plan de duplicados): el lock por cuenta se toma
+            // SIEMPRE en una base de datos relacional, no solo cuando esta
+            // operacion abre su propia transaccion. Antes solo se tomaba con
+            // ownsTransaction = true, de modo que al confirmar un lote (que
+            // abre su transaccion en ConfirmarLoteAsync) la cuenta quedaba sin
+            // serializar y dos lotes solapados de la misma cuenta se pisaban:
+            // el segundo acababa con un 409 confuso en lugar de omitir las
+            // filas ya importadas.
+            //
+            // pg_advisory_xact_lock es scoped a la transaccion en curso: si
+            // esta operacion no es la duena de la transaccion, el lock se toma
+            // dentro de la transaccion externa (la del lote) y se libera con
+            // su commit o su rollback. El orden de locks es siempre LOTE y
+            // despues CUENTA (ConfirmarLoteAsync toma el del lote antes de
+            // llamar aqui), asi que no hay deadlock posible.
+            if (isRelational)
+            {
                 var lockBytes = cuenta.Id.ToByteArray();
                 var lockKey = BitConverter.ToInt64(lockBytes, 0) ^ BitConverter.ToInt64(lockBytes, 8);
                 await _dbContext.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [lockKey], cancellationToken);
