@@ -1438,6 +1438,205 @@ public class ImportacionServiceTests
             .Which.Should().Be("2 filas ya estan en la cuenta y se omitiran al importar.");
     }
 
+    // H2 (Fase 4 del plan de duplicados): las lineas sin huella (creadas a
+    // mano o importadas antes de la migracion) no se detectan por huella, asi
+    // que se comparan por contenido contra las lineas de la cuenta que
+    // tampoco tienen huella (D3: sin backfill).
+    [Fact]
+    public async Task ConfirmarAsync_Should_Not_Import_A_Row_That_Matches_A_Manual_Line_Without_Fingerprint()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+
+        var manual = new Extracto
+        {
+            Id = Guid.NewGuid(),
+            CuentaId = cuentaId,
+            Fecha = new DateOnly(2026, 4, 1),
+            Concepto = "Venta 1",
+            Monto = 1200.50m,
+            Saldo = 3000.25m,
+            FilaNumero = 1
+        };
+        db.Extractos.Add(manual);
+        await db.SaveChangesAsync();
+
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        // Orden del banco: la linea mas reciente va arriba.
+        var rawData = string.Join('\n', [
+            "02/04/2026\tPago proveedor\t-200,25\t2800,00",
+            "01/04/2026\tVenta 1\t1200,50\t3000,25"
+        ]);
+
+        var validacion = await service.ValidarAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            new ImportacionValidarRequest
+            {
+                CuentaId = cuentaId,
+                RawData = rawData,
+                Separador = "tab",
+                Mapeo = DefaultMapeo()
+            },
+            CancellationToken.None);
+
+        validacion.IndicesDuplicados.Should().BeEquivalentTo([2]);
+        validacion.Advertencias.Should().ContainSingle()
+            .Which.Should().Be("1 filas ya estan en la cuenta y se omitiran al importar.");
+
+        var confirmacion = await service.ConfirmarAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            new ImportacionConfirmarRequest
+            {
+                CuentaId = cuentaId,
+                RawData = rawData,
+                Separador = "tab",
+                Mapeo = DefaultMapeo()
+            },
+            new DefaultHttpContext(),
+            CancellationToken.None);
+
+        confirmacion.FilasImportadas.Should().Be(1);
+        confirmacion.FilasDuplicadas.Should().Be(1);
+
+        var extractos = await db.Extractos.ToListAsync();
+        extractos.Should().HaveCount(2);
+        // La linea manual conserva la huella nula: no se le rellena.
+        extractos.Single(e => e.Id == manual.Id).ImportacionFingerprint.Should().BeNull();
+        // La fila del fichero que coincidia con ella no se inserta.
+        extractos.Single(e => e.ImportacionFingerprint != null).ImportacionFilaOrigen.Should().Be(1);
+    }
+
+    // H2 (Fase 4): el saldo forma parte de la clave de contenido. Una linea
+    // tecleada a mano puede tener otro saldo que el del banco: en ese caso no
+    // es duplicado y la fila si se importa (plan, 5.2).
+    [Fact]
+    public async Task ConfirmarAsync_Should_Import_A_Row_When_The_Manual_Line_Has_A_Different_Balance()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+
+        db.Extractos.Add(new Extracto
+        {
+            Id = Guid.NewGuid(),
+            CuentaId = cuentaId,
+            Fecha = new DateOnly(2026, 4, 1),
+            Concepto = "Venta 1",
+            Monto = 1200.50m,
+            Saldo = 9999.99m,
+            FilaNumero = 1
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var request = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = string.Join('\n', [
+                "02/04/2026\tPago proveedor\t-200,25\t2800,00",
+                "01/04/2026\tVenta 1\t1200,50\t3000,25"
+            ]),
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+        var confirmacion = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, new DefaultHttpContext(), CancellationToken.None);
+
+        confirmacion.FilasImportadas.Should().Be(2);
+        confirmacion.FilasDuplicadas.Should().Be(0);
+
+        var extractos = await db.Extractos.ToListAsync();
+        extractos.Should().HaveCount(3);
+    }
+
+    // H2 (Fase 4): las ocurrencias se consumen de una en una. Con una sola
+    // linea sin huella en la cuenta y dos filas identicas en el fichero, solo
+    // la primera del fichero es duplicada y la segunda se importa.
+    [Fact]
+    public async Task ConfirmarAsync_Should_Import_Only_One_Row_When_A_Manual_Line_Matches_Two_Repeated_Rows()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+
+        db.Extractos.Add(new Extracto
+        {
+            Id = Guid.NewGuid(),
+            CuentaId = cuentaId,
+            Fecha = new DateOnly(2026, 4, 1),
+            Concepto = "Comision repetida",
+            Monto = -1.20m,
+            Saldo = 998.80m,
+            FilaNumero = 1
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var request = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = string.Join('\n', [
+                "01/04/2026\tComision repetida\t-1,20\t998,80",
+                "01/04/2026\tComision repetida\t-1,20\t998,80"
+            ]),
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+        var confirmacion = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, new DefaultHttpContext(), CancellationToken.None);
+
+        confirmacion.FilasImportadas.Should().Be(1);
+        confirmacion.FilasDuplicadas.Should().Be(1);
+
+        var extractos = await db.Extractos.ToListAsync();
+        extractos.Should().HaveCount(2);
+        // La primera fila del fichero es la que consume la linea de la cuenta.
+        extractos.Single(e => e.ImportacionFingerprint != null).ImportacionFilaOrigen.Should().Be(2);
+    }
+
+    // H2 (Fase 4): una linea sin huella en la papelera no cuenta (filtro
+    // global de soft delete): la fila del fichero se importa.
+    [Fact]
+    public async Task ConfirmarAsync_Should_Import_A_Row_When_The_Manual_Line_Is_SoftDeleted()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+
+        db.Extractos.Add(new Extracto
+        {
+            Id = Guid.NewGuid(),
+            CuentaId = cuentaId,
+            Fecha = new DateOnly(2026, 4, 1),
+            Concepto = "Venta 1",
+            Monto = 1200.50m,
+            Saldo = 3000.25m,
+            FilaNumero = 1,
+            DeletedAt = DateTime.UtcNow,
+            DeletedById = userId
+        });
+        await db.SaveChangesAsync();
+
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var request = new ImportacionConfirmarRequest
+        {
+            CuentaId = cuentaId,
+            RawData = string.Join('\n', [
+                "02/04/2026\tPago proveedor\t-200,25\t2800,00",
+                "01/04/2026\tVenta 1\t1200,50\t3000,25"
+            ]),
+            Separador = "tab",
+            Mapeo = DefaultMapeo()
+        };
+
+        var confirmacion = await service.ConfirmarAsync(userId, RolUsuario.EMPLEADO.ToString(), request, new DefaultHttpContext(), CancellationToken.None);
+
+        confirmacion.FilasImportadas.Should().Be(2);
+        confirmacion.FilasDuplicadas.Should().Be(0);
+
+        var extractos = await db.Extractos.ToListAsync();
+        extractos.Should().HaveCount(2);
+    }
+
     [Fact]
     public async Task ConfirmarAsync_Should_Deduplicate_Reimport_When_Source_Row_Indices_Shift()
     {

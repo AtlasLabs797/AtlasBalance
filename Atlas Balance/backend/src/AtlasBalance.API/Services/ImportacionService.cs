@@ -1710,7 +1710,96 @@ public sealed class ImportacionService : IImportacionService
             }
         }
 
+        // H2 (Fase 4 del plan de duplicados): las lineas sin huella (creadas a
+        // mano o importadas antes de la migracion) no se detectan por huella.
+        // Se comparan por contenido contra las lineas vivas de la cuenta que
+        // tampoco tienen huella (D3: sin backfill).
+        await DetectarDuplicadosPorContenidoAsync(cuentaId, filasValidas, indicesDuplicados, ct);
+
         return indicesDuplicados;
+    }
+
+    /// <summary>
+    /// H2 (Fase 4 del plan de duplicados): compara por contenido las filas del
+    /// fichero que NO coincidieron por huella con las lineas vivas de la
+    /// cuenta que tampoco tienen huella.
+    /// La clave es (fecha, monto, saldo, concepto normalizado). El saldo
+    /// forma parte de la clave porque una linea tecleada a mano puede tener un
+    /// saldo distinto del del banco, y es preferible importar de mas y verlo
+    /// en el aviso de continuidad que perder un movimiento (plan, 5.2).
+    /// Las ocurrencias se consumen de una en una: si en la cuenta hay una
+    /// linea sin huella con ese contenido y en el fichero hay dos iguales,
+    /// solo la primera del fichero queda marcada como duplicada.
+    /// </summary>
+    private async Task DetectarDuplicadosPorContenidoAsync(
+        Guid cuentaId,
+        IReadOnlyList<FilaValidacionResponse> filasValidas,
+        HashSet<int> indicesDuplicados,
+        CancellationToken ct)
+    {
+        var candidatos = new List<(int Indice, DateOnly Fecha, decimal Monto, decimal Saldo, string Concepto)>();
+        foreach (var row in filasValidas.OrderBy(row => row.Indice))
+        {
+            // Una fila ya marcada por huella no vuelve a compararse: no se
+            // cuenta dos veces.
+            if (indicesDuplicados.Contains(row.Indice))
+            {
+                continue;
+            }
+
+            if (!ParseDate(row.Datos.GetValueOrDefault("fecha"), out _, out var fecha) ||
+                !TryParseDecimalSmart(row.Datos.GetValueOrDefault("monto"), out var monto) ||
+                !TryParseDecimalSmart(row.Datos.GetValueOrDefault("saldo"), out var saldo))
+            {
+                continue;
+            }
+
+            candidatos.Add((
+                row.Indice,
+                fecha,
+                monto,
+                saldo,
+                NormalizeTextForFingerprint(row.Datos.GetValueOrDefault("concepto"))));
+        }
+
+        if (candidatos.Count == 0)
+        {
+            return;
+        }
+
+        var fechas = candidatos.Select(x => x.Fecha).Distinct().ToList();
+
+        // Una sola consulta: en SQL solo se acota por fecha; monto, saldo y
+        // concepto se comparan en memoria. El filtro global de soft delete ya
+        // deja fuera las lineas revertidas (AGENTS.md seccion 12).
+        var lineasSinHuella = await _dbContext.Extractos
+            .AsNoTracking()
+            .Where(e => e.CuentaId == cuentaId &&
+                        e.ImportacionFingerprint == null &&
+                        fechas.Contains(e.Fecha))
+            .Select(e => new { e.Fecha, e.Monto, e.Saldo, e.Concepto })
+            .ToListAsync(ct);
+
+        // Contador por clave de contenido: cada linea de la cuenta sin huella
+        // consume una fila del fichero, y solo una.
+        var disponibles = new Dictionary<(DateOnly, decimal, decimal, string), int>();
+        foreach (var linea in lineasSinHuella)
+        {
+            var clave = (linea.Fecha, linea.Monto, linea.Saldo, NormalizeTextForFingerprint(linea.Concepto));
+            disponibles[clave] = disponibles.GetValueOrDefault(clave) + 1;
+        }
+
+        foreach (var candidato in candidatos)
+        {
+            var clave = (candidato.Fecha, candidato.Monto, candidato.Saldo, candidato.Concepto);
+            if (!disponibles.TryGetValue(clave, out var restantes) || restantes <= 0)
+            {
+                continue;
+            }
+
+            disponibles[clave] = restantes - 1;
+            indicesDuplicados.Add(candidato.Indice);
+        }
     }
 
     private static Dictionary<int, string> BuildImportFingerprints(Guid cuentaId, IEnumerable<FilaValidacionResponse> rows)
