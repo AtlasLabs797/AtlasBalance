@@ -29,28 +29,3 @@ public sealed class SaludResponse
     public double LatenciaP50Ms { get; set; }
     public double LatenciaP95Ms { get; set; }
 }
-
-// V-02.07: metricas crudas para el panel de admin.
-public sealed class MetricasResponse
-{
-    public DateTime FechaUtc { get; set; }
-    public long UptimeSegundos { get; set; }
-    public VentanaMetricasResponse Ultimos5Min { get; set; } = new();
-    public VentanaMetricasResponse Ultimos60Min { get; set; } = new();
-
-    /// <summary>Ventana de 5 minutos inmediatamente anterior, para comparar.</summary>
-    public VentanaMetricasResponse Anterior5Min { get; set; } = new();
-}
-
-public sealed class VentanaMetricasResponse
-{
-    public DateTime DesdeUtc { get; set; }
-    public DateTime HastaUtc { get; set; }
-    public long Peticiones { get; set; }
-    public long Errores4xx { get; set; }
-    public long Errores5xx { get; set; }
-    public double TasaErrorPorcentaje { get; set; }
-    public double LatenciaP50Ms { get; set; }
-    public double LatenciaP95Ms { get; set; }
-    public double LatenciaMaxMs { get; set; }
-}

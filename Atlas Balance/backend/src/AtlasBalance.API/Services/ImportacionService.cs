@@ -20,7 +20,6 @@ public interface IImportacionService
     Task<PaginatedResponse<ImportacionLoteResponse>> ListarLotesAsync(Guid usuarioId, string rol, Guid? cuentaId, int page, int pageSize, string sortBy, string sortDir, CancellationToken cancellationToken);
     Task<ImportacionLoteDetalleResponse> CrearLoteAsync(Guid usuarioId, string rol, ImportacionLoteCrearRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionLoteDetalleResponse> ObtenerLoteAsync(Guid usuarioId, string rol, Guid id, CancellationToken cancellationToken);
-    Task<PaginatedResponse<ImportacionLoteFilaResponse>> ListarLoteFilasAsync(Guid usuarioId, string rol, Guid id, int page, int pageSize, string sortBy, string sortDir, CancellationToken cancellationToken);
     Task<ImportacionConfirmarResponse> ConfirmarLoteAsync(Guid usuarioId, string rol, Guid id, ImportacionLoteConfirmarRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionLoteResponse> RevertirLoteAsync(Guid usuarioId, string rol, Guid id, ImportacionLoteRevertirRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionPlazoFijoMovimientoResponse> RegistrarMovimientoPlazoFijoAsync(Guid usuarioId, string rol, ImportacionPlazoFijoMovimientoRequest request, HttpContext httpContext, CancellationToken cancellationToken);
@@ -499,51 +498,6 @@ public sealed class ImportacionService : IImportacionService
         return await BuildLoteDetalleAsync(lote, cuenta.Nombre, cuenta.Divisa, cancellationToken);
     }
 
-    public async Task<PaginatedResponse<ImportacionLoteFilaResponse>> ListarLoteFilasAsync(
-        Guid usuarioId,
-        string rol,
-        Guid id,
-        int page,
-        int pageSize,
-        string sortBy,
-        string sortDir,
-        CancellationToken cancellationToken)
-    {
-        var lote = await _dbContext.ImportacionLotes.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-        if (lote is null)
-        {
-            throw new ImportacionException("Lote no encontrado", StatusCodes.Status404NotFound);
-        }
-
-        await EnsureCuentaPermitidaAsync(usuarioId, rol, lote.CuentaId, UserAccessAction.Ver, cancellationToken);
-
-        // R-3 (seccion 9): el listado de filas pasa a paging. Antes devolvia el
-        // lote entero (hasta 50.000 filas) en un unico array.
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 500);
-
-        var query = _dbContext.ImportacionLoteFilas
-            .AsNoTracking()
-            .Where(x => x.LoteId == id);
-
-        // El total cuenta TODAS las filas del lote, no solo las de la pagina.
-        var total = await query.CountAsync(cancellationToken);
-        var desc = string.Equals(sortDir, "desc", StringComparison.OrdinalIgnoreCase);
-        var filas = await ApplyLoteFilaSorting(query, sortBy, desc)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync(cancellationToken);
-
-        return new PaginatedResponse<ImportacionLoteFilaResponse>
-        {
-            Data = filas.Select(MapLoteFila).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        };
-    }
-
     // R-3 (seccion 9): ordenacion de los lotes del historial. El caso por
     // defecto es fecha de creacion descendente, el que ya devolvia el listado.
     private static IOrderedQueryable<ImportacionLote> ApplyLoteSorting(IQueryable<ImportacionLote> query, string sortBy, bool desc)
@@ -569,27 +523,6 @@ public sealed class ImportacionService : IImportacionService
         // lotes con la misma fecha de creacion pueden aparecer en paginas
         // distintas o ser omitidos.
         return ((IOrderedQueryable<ImportacionLote>)ordered).ThenBy(x => x.Id);
-    }
-
-    // R-3 (seccion 9): ordenacion de las filas de un lote. El caso por
-    // defecto es el indice ascendente, el que ya devolvia el listado.
-    private static IOrderedQueryable<ImportacionLoteFila> ApplyLoteFilaSorting(IQueryable<ImportacionLoteFila> query, string sortBy, bool desc)
-    {
-        var ordered = (sortBy.ToLowerInvariant(), desc) switch
-        {
-            ("estado", true) => query.OrderByDescending(x => x.Estado),
-            ("estado", false) => query.OrderBy(x => x.Estado),
-            ("valida", true) => query.OrderByDescending(x => x.Valida),
-            ("valida", false) => query.OrderBy(x => x.Valida),
-            ("indice", true) => query.OrderByDescending(x => x.Indice),
-            ("indice", false) => query.OrderBy(x => x.Indice),
-            _ => desc
-                ? query.OrderByDescending(x => x.Indice)
-                : query.OrderBy(x => x.Indice)
-        };
-
-        // B-15: desempate estable por clave primaria.
-        return ((IOrderedQueryable<ImportacionLoteFila>)ordered).ThenBy(x => x.Id);
     }
 
     public async Task<ImportacionConfirmarResponse> ConfirmarLoteAsync(

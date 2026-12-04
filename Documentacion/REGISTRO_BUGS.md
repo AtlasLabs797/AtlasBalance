@@ -7,7 +7,7 @@
 - **Sintoma:** si falta una linea en el fichero, o entre dos importaciones, nadie avisa: el extracto se importa con el saldo roto.
 - **Causa:** `ImportacionService` no comprueba que `saldo[i] == saldo[i+1] + monto[i]` ni el encaje de la primera linea nueva con el ultimo saldo de la cuenta.
 - **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ValidarAsync`, `BuildLoteDetalleAsync`).
-- **Plan:** fase 2 de `Documentacion/PLAN_IMPORTACION_DUPLICADOS_Y_SALDO_V-03.03.txt`. Aviso a nivel de fichero, no bloqueante.
+- **Plan:** fase 2 del plan H1-H7 de V-03.03, ya implementado (el fichero del plan se borro en la limpieza de V-03.03; queda en el historial de Git). Aviso a nivel de fichero, no bloqueante.
 - **Solucion:** `DetectarDescuadresInternos` (funcion pura) comprueba la cadena del saldo con tolerancia de 0,005 tras redondear a dos decimales, saltando las filas informativas y rompiendo la cadena en las invalidas. `DetectarDescuadreConCuentaAsync` comprueba la primera linea nueva contra el ultimo extracto vivo de la cuenta, con guardia de fecha. Los avisos van a nivel de fichero (`Advertencias`), no bloquean la confirmacion y no se persisten; `ValidarAsync` y `BuildLoteDetalleAsync` los calculan con el mismo `ConstruirAdvertenciasFicheroAsync`.
 - **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
 

@@ -177,7 +177,7 @@ public class UsuariosControllerTests
     }
 
     [Fact]
-    public async Task GuardarPermisos_Should_Revoke_Target_User_Sessions()
+    public async Task Actualizar_Should_Revoke_Target_User_Sessions()
     {
         await using var db = BuildDbContext();
         var audit = TestAuditService.Create(db);
@@ -207,16 +207,26 @@ public class UsuariosControllerTests
         });
         await db.SaveChangesAsync();
 
-        var request = new[]
+        var request = new UpdateUsuarioRequest
         {
-            new SavePermisoUsuarioRequest
+            Email = user.Email,
+            NombreCompleto = user.NombreCompleto,
+            Rol = user.Rol,
+            Activo = true,
+            PrimerLogin = false,
+            PuedeUsarIa = false,
+            Emails = new[] { user.Email },
+            Permisos = new[]
             {
-                PuedeVerCuentas = true,
-                PuedeVerDashboard = true
+                new SavePermisoUsuarioRequest
+                {
+                    PuedeVerCuentas = true,
+                    PuedeVerDashboard = true
+                }
             }
         };
 
-        var result = await controller.GuardarPermisos(user.Id, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, request, CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
         var persisted = await db.Usuarios.SingleAsync(x => x.Id == user.Id);
@@ -226,11 +236,9 @@ public class UsuariosControllerTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task GuardarPermisos_Should_Preserve_Column_Order(bool individualAccount, bool sendColumns)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Actualizar_Should_Preserve_Column_Order(bool sendColumns)
     {
         await using var db = BuildDbContext();
         var controller = new UsuariosController(db, TestAuditService.Create(db));
@@ -248,37 +256,28 @@ public class UsuariosControllerTests
         });
         await db.SaveChangesAsync();
 
-        var request = new SavePermisoUsuarioRequest
+        var permiso = new SavePermisoUsuarioRequest
         {
             CuentaId = cuentaId, TitularId = titularId, PuedeVerCuentas = true,
             ColumnasVisibles = sendColumns ? ["fecha", "monto"] : null
         };
-        var result = individualAccount
-            ? await controller.GuardarPermisoCuenta(usuarioId, cuentaId, request, CancellationToken.None)
-            : await controller.GuardarPermisos(usuarioId, [request], CancellationToken.None);
+        var request = new UpdateUsuarioRequest
+        {
+            Email = "orden@test.local",
+            NombreCompleto = "Usuario",
+            Rol = RolUsuario.EMPLEADO,
+            Activo = true,
+            PrimerLogin = false,
+            PuedeUsarIa = false,
+            Emails = new[] { "orden@test.local" },
+            Permisos = new[] { permiso }
+        };
+
+        var result = await controller.Actualizar(usuarioId, request, CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
         var preference = await db.PreferenciasUsuarioCuenta.SingleAsync(p => p.UsuarioId == usuarioId);
         preference.OrdenColumnas.Should().Be("[\"monto\",\"fecha\",\"concepto\"]");
-    }
-
-    [Fact]
-    public async Task GuardarPermisos_Should_Reject_More_Than_500_Items_Before_Querying_User()
-    {
-        await using var db = BuildDbContext();
-        var controller = new UsuariosController(db, TestAuditService.Create(db));
-        controller.ControllerContext = BuildControllerContext(Guid.NewGuid());
-        var request = Enumerable.Range(0, 501)
-            .Select(_ => new SavePermisoUsuarioRequest())
-            .ToArray();
-
-        var result = await controller.GuardarPermisos(Guid.NewGuid(), request, CancellationToken.None);
-
-        var badRequest = result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        badRequest.Value.Should().BeEquivalentTo(new
-        {
-            error = "No se pueden guardar mas de 500 permisos por usuario"
-        });
     }
 
     [Fact]

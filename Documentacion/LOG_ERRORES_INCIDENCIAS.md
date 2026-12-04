@@ -1,6 +1,6 @@
 ## 2026-12-04 - V-03.03 - Importacion de extractos: duplicados y continuidad del saldo (H1-H7)
 
-Siete huecos de la importacion cerrados en las fases 1 a 7 del plan `Documentacion/PLAN_IMPORTACION_DUPLICADOS_Y_SALDO_V-03.03.txt`, entre los commits `a430498` y `7f90a66`. Ninguna fase anadio migraciones: el modelo y el snapshot no cambian. Verificacion del bloque: suite completa `AtlasBalance.API.Tests` con Docker, incluidos los tests `Category=Postgres`, 1416 correctos, 0 errores y 0 omitidos; `SnapshotModelDriftTests` en verde; frontend con `npm run lint` sin avisos, `npm run test:unit` 321/321 y `npm run build` correcto; `Check-VersionAlignment.ps1` correcto en V-03.03 (3.3.0).
+Siete huecos de la importacion cerrados en las fases 1 a 7 del plan H1-H7 de V-03.03 (ya implementado; el fichero del plan se borro en la limpieza de V-03.03 y queda en el historial de Git), entre los commits `a430498` y `7f90a66`. Ninguna fase anadio migraciones: el modelo y el snapshot no cambian. Verificacion del bloque: suite completa `AtlasBalance.API.Tests` con Docker, incluidos los tests `Category=Postgres`, 1416 correctos, 0 errores y 0 omitidos; `SnapshotModelDriftTests` en verde; frontend con `npm run lint` sin avisos, `npm run test:unit` 321/321 y `npm run build` correcto; `Check-VersionAlignment.ps1` correcto en V-03.03 (3.3.0).
 
 ### H1 - No habia ninguna comprobacion de continuidad del saldo al importar
 

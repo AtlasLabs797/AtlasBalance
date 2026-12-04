@@ -24,6 +24,10 @@ namespace AtlasBalance.API.Data;
 /// </summary>
 public sealed class DashboardCacheInvalidationInterceptor : SaveChangesInterceptor
 {
+    // Namespace del cache global de CONFIGURACIONES. Lo invalida este
+    // interceptor en cada SaveChanges que toque Configuracion.
+    private const string ConfiguracionCacheNamespace = "configuracion";
+
     private static readonly HashSet<Type> EntidadesQueInvalidanMetricas = new()
     {
         typeof(Extracto),
@@ -165,9 +169,9 @@ public sealed class DashboardCacheInvalidationInterceptor : SaveChangesIntercept
             if (EntidadesQueInvalidanConfiguracion.Contains(type))
             {
                 // Cualquier cambio en CONFIGURACIONES invalida el cache de
-                // todas las claves (ya cubierto por IConfiguracionRepository
-                // al escribir, pero esto protege escrituras que pasen por
-                // el contexto directamente: jobs, seeds, migraciones).
+                // todas las claves (esto protege todas las escrituras que
+                // pasan por el contexto: servicios, jobs, seeds,
+                // migraciones).
                 invalidateConfiguracion = true;
             }
 
@@ -200,7 +204,7 @@ public sealed class DashboardCacheInvalidationInterceptor : SaveChangesIntercept
 
         if (invalidateConfiguracion)
         {
-            _cacheService.Invalidate(new CacheNamespace(ConfiguracionRepository.Namespace));
+            _cacheService.Invalidate(new CacheNamespace(ConfiguracionCacheNamespace));
         }
 
         if (invalidateAuthCurrent)

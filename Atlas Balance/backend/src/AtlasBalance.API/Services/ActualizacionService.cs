@@ -13,7 +13,6 @@ namespace AtlasBalance.API.Services;
 
 public interface IActualizacionService
 {
-    Task<VersionActualResponse> GetVersionActualAsync(CancellationToken cancellationToken);
     Task<VersionDisponibleResponse> CheckVersionDisponibleAsync(CancellationToken cancellationToken);
     Task<bool> IniciarActualizacionAsync(string? sourcePath, string? targetPath, CancellationToken cancellationToken);
     /// <summary>Como <see cref="IniciarActualizacionAsync"/> pero con el motivo del rechazo del Watchdog (si lo informa).</summary>
@@ -46,14 +45,6 @@ public sealed class ActualizacionService : IActualizacionService
         _watchdogClientService = watchdogClientService;
         _logger = logger;
         _configuration = configuration;
-    }
-
-    public Task<VersionActualResponse> GetVersionActualAsync(CancellationToken cancellationToken)
-    {
-        return Task.FromResult(new VersionActualResponse
-        {
-            VersionActual = ResolveCurrentVersion()
-        });
     }
 
     public async Task<VersionDisponibleResponse> CheckVersionDisponibleAsync(CancellationToken cancellationToken)

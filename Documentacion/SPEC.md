@@ -2877,18 +2877,6 @@ DELETE /api/usuarios/{id}
 
 POST   /api/usuarios/{id}/restaurar
 
-PUT    /api/usuarios/{id}/permisos
-
-GET    /api/usuarios/{id}/permisos
-
-PUT    /api/usuarios/{id}/permisos/cuenta/{cuentaId}
-
-GET    /api/usuarios/{id}/emails
-
-POST   /api/usuarios/{id}/emails
-
-DELETE /api/usuarios/{id}/emails/{emailId}
-
 ```
 
 
@@ -2935,8 +2923,6 @@ POST   /api/cuentas/{id}/restaurar
 
 GET    /api/cuentas/{id}/extractos
 
-GET    /api/cuentas/{id}/resumen
-
 ```
 
 
@@ -2950,8 +2936,6 @@ GET    /api/extractos
 POST   /api/extractos
 
 PUT    /api/extractos/{id}
-
-DELETE /api/extractos/{id}
 
 POST   /api/extractos/{id}/restaurar
 
@@ -2979,10 +2963,6 @@ GET    /api/extractos/celda/{cuentaId}/{filaNumero}/{columna}
 ### Importación
 
 ```
-
-POST   /api/importacion/validar
-
-POST   /api/importacion/confirmar
 
 GET    /api/formatos
 
@@ -3118,8 +3098,6 @@ PUT    /api/notificaciones-admin/leer-todas
 
 ```
 
-GET    /api/sistema/version-actual
-
 GET    /api/sistema/version-disponible
 
 POST   /api/sistema/actualizar
@@ -3176,15 +3154,9 @@ GET    /api/integraciones/tokens
 
 POST   /api/integraciones/tokens
 
-GET    /api/integraciones/tokens/{id}
-
-PUT    /api/integraciones/tokens/{id}
-
 POST   /api/integraciones/tokens/{id}/revocar
 
 DELETE /api/integraciones/tokens/{id}
-
-GET    /api/integraciones/tokens/{id}/auditoria
 
 ```
 

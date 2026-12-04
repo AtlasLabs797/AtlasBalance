@@ -20,12 +20,6 @@ public sealed class RevisionController : ControllerBase
         _userAccessService = userAccessService;
     }
 
-    [HttpGet("settings")]
-    public async Task<IActionResult> Settings(CancellationToken cancellationToken)
-    {
-        return Ok(await _revisionService.GetSettingsAsync(cancellationToken));
-    }
-
     [HttpGet("comisiones")]
     public async Task<IActionResult> Comisiones(
         [FromQuery] string? estado = null,

@@ -439,7 +439,6 @@ builder.Services.AddScoped<IBackupService, BackupService>();
 builder.Services.AddScoped<IBackupConfigurationService, BackupConfigurationService>();
 builder.Services.AddScoped<IBackupEncryptionService, BackupEncryptionService>();
 builder.Services.AddScoped<IGoogleDriveBackupService, GoogleDriveBackupService>();
-builder.Services.AddScoped<IConfiguracionRepository, ConfiguracionRepository>();
 builder.Services.AddScoped<IExportacionService, ExportacionService>();
 builder.Services.AddScoped<IWatchdogClientService, WatchdogClientService>();
 builder.Services.AddScoped<IActualizacionService, ActualizacionService>();

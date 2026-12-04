@@ -187,7 +187,7 @@ Rutas: `API/` = `Atlas Balance/backend/src/AtlasBalance.API/`, `FE/` = `Atlas Ba
 | M-8 | ABIERTO (parcial) | S | `parseDecimalInput` duplicado en `CuentaDetailPage.tsx:62` y `ExtractosPage.tsx:53` | Dos de los cuatro puntos están resueltos sin documentar. |
 | M-9 | PARCIAL (coherente) | S+E | `AppDbContext.cs:27`; snapshot `:2151` | `SnapshotModelDriftTests` no detectaría un `AlterColumn` sobre `PLAZOS_FIJOS`. |
 | M-10 | RESUELTO | S | `.gitignore:36-39,68` | |
-| M-11 | RESUELTO | S | Movido a `Documentacion/Diseno/Archivo/` | |
+| M-11 | RESUELTO | S | Archivado y borrado del repositorio en la limpieza de V-03.03 (queda en el historial de Git) | |
 | M-12 | RESUELTO | S+E | 0 referencias a `ICacheMetricsSink` | |
 | M-13 | PARCIAL (residuo menor) | S | `AmountTone` (`formatters.ts:105`) exportado sin uso externo | |
 | M-14 | RESUELTO | S | Las 4 fuentes de versión coinciden en V-03.02 / 3.2.0 | No se ejecutó `Check-VersionAlignment.ps1`. |

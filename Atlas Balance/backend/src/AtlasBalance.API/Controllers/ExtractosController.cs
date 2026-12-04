@@ -883,24 +883,6 @@ public sealed class ExtractosController : ControllerBase
         });
     }
 
-    [HttpDelete("{id:guid}")]
-    public async Task<IActionResult> Eliminar(Guid id, CancellationToken ct)
-    {
-        if (!TryGetUser(out var actor)) return Unauthorized(new { error = "Usuario no autenticado" });
-        var ex = await _db.Extractos.FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (ex is null) return NotFound(new { error = "Extracto no encontrado" });
-        var cuenta = await _db.Cuentas.FirstOrDefaultAsync(c => c.Id == ex.CuentaId, ct);
-        // S-8: el extracto EXISTE (lo acabamos de leer) pero su cuenta no es
-        // accesible (borrada): el actor no tiene permiso sobre el. El 404 queda
-        // para "no existe".
-        if (cuenta is null) return Forbid();
-        var p = await GetPermission(actor, cuenta, ct);
-        if (!p.CanDelete) return Forbid();
-        ApplyDelete(ex, actor);
-        await _db.SaveChangesAsync(ct);
-        return Ok(new { message = "Extracto eliminado" });
-    }
-
     [HttpPost("{id:guid}/restaurar")]
     [Authorize(Roles = "ADMIN,GERENTE")]
     public async Task<IActionResult> Restaurar(Guid id, CancellationToken ct)

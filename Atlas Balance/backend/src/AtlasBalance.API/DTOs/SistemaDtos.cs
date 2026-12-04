@@ -2,11 +2,6 @@ using System.ComponentModel.DataAnnotations;
 
 namespace AtlasBalance.API.DTOs;
 
-public sealed class VersionActualResponse
-{
-    public string VersionActual { get; set; } = "0.0.0";
-}
-
 public sealed class VersionDisponibleResponse
 {
     public string VersionActual { get; set; } = "0.0.0";

@@ -1,9 +1,6 @@
-using System.Reflection;
 using System.Text.Json;
-using AtlasBalance.API.Controllers;
 using AtlasBalance.API.DTOs;
 using FluentAssertions;
-using Microsoft.AspNetCore.Authorization;
 using Xunit;
 
 namespace AtlasBalance.API.Tests;
@@ -42,16 +39,5 @@ public sealed class HealthEndpointSecurityTests
             document.RootElement.GetProperty("Status").GetString()
                 .Should().NotBeNullOrWhiteSpace();
         }
-    }
-
-    [Fact]
-    public void Detailed_System_Health_Should_Require_Admin_Role()
-    {
-        var authorize = typeof(SistemaController).GetCustomAttribute<AuthorizeAttribute>();
-
-        authorize.Should().NotBeNull();
-        authorize!.Roles.Should().Be("ADMIN");
-        typeof(SistemaController).GetMethod(nameof(SistemaController.Salud))
-            .Should().NotBeNull("la salud detallada debe permanecer en la superficie administrativa");
     }
 }

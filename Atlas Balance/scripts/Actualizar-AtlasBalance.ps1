@@ -1045,8 +1045,6 @@ foreach ($script in @(
     "Launch-AtlasBalance.ps1",
     "Reset-AdminPassword.ps1",
     "Repair-RlsContext.ps1",
-    "Deploy-RlsHotfix.ps1",
-    "Grant-OwnerBypassRls.ps1",
     "Test-BackupRestore.ps1",
     "Test-AtlasSecrets.ps1",
     "Test-AtlasSmtp.ps1",

@@ -2309,13 +2309,11 @@ public class ImportacionServiceTests
         lote.Lote.FilasValidas.Should().Be(2);
         lote.Lote.FilasAdvertencia.Should().Be(1);
 
-        // R-3 (seccion 9): el listado de filas pasa a ser paginado.
-        var filas = await service.ListarLoteFilasAsync(userId, RolUsuario.EMPLEADO.ToString(), lote.Lote.Id, 1, 100, "indice", "asc", CancellationToken.None);
-        filas.Data.Should().HaveCount(2);
-        filas.Total.Should().Be(2);
-        filas.Data[0].SeleccionadaDefault.Should().BeTrue();
-        filas.Data[1].SeleccionadaDefault.Should().BeFalse();
-        filas.Data[1].Advertencias.Should().NotBeEmpty();
+        // La fila con advertencias llega marcada como tal en el detalle del
+        // lote; la confirmacion sigue exigiendo el opt-in explicito.
+        var filas = lote.Validacion.Filas;
+        filas.Should().HaveCount(2);
+        filas[1].Advertencias.Should().NotBeEmpty();
 
         var act = () => service.ConfirmarLoteAsync(
             userId,

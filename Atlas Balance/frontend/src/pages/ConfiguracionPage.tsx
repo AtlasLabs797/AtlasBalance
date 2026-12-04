@@ -187,10 +187,9 @@ function NumberField({ fieldKey, value, min, max, step, onValue }: NumberFieldPr
 // del tema".
 const COLOR_HEX_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
-// D-8: tokens de grafico del design system (--chart-1..--chart-10) y sus
-// aliases de variables.css. El color por defecto de cada campo sale del token
-// (leido del CSS del tema activo), no de un hex escrito a mano, asi que se
-// adapta al tema claro/oscuro.
+// D-8: tokens de grafico del design system (--chart-1..--chart-10). El color
+// por defecto de cada campo sale del token (leido del CSS del tema activo), no
+// de un hex escrito a mano, asi que se adapta al tema claro/oscuro.
 const CHART_COLOR_TOKEN_NAMES = [
   '--chart-1',
   '--chart-2',
@@ -202,23 +201,6 @@ const CHART_COLOR_TOKEN_NAMES = [
   '--chart-8',
   '--chart-9',
   '--chart-10',
-  '--chart-series-1',
-  '--chart-series-2',
-  '--chart-series-3',
-  '--chart-series-4',
-  '--chart-series-5',
-  '--chart-series-6',
-  '--chart-series-7',
-  '--chart-series-8',
-  '--chart-series-9',
-  '--chart-series-10',
-  '--chart-series-other',
-  '--chart-ingresos',
-  '--chart-egresos',
-  '--chart-saldo',
-  '--chart-color-ingresos',
-  '--chart-color-egresos',
-  '--chart-color-saldo',
 ] as const;
 
 // Los tres colores del grafico y el token del tema que aporta cada uno.
@@ -226,10 +208,10 @@ const CHART_COLOR_KEYS = ['color_ingresos', 'color_egresos', 'color_saldo'] as c
 
 type ChartColorKey = (typeof CHART_COLOR_KEYS)[number];
 
-const CHART_COLOR_FIELDS: Record<ChartColorKey, { label: string; campo: string; token: string; alias: string }> = {
-  color_ingresos: { label: 'Color ingresos', campo: 'El color de ingresos', token: '--chart-5', alias: '--chart-ingresos' },
-  color_egresos: { label: 'Color egresos', campo: 'El color de egresos', token: '--chart-7', alias: '--chart-egresos' },
-  color_saldo: { label: 'Color saldo', campo: 'El color de saldo', token: '--chart-1', alias: '--chart-saldo' },
+const CHART_COLOR_FIELDS: Record<ChartColorKey, { label: string; campo: string; token: string }> = {
+  color_ingresos: { label: 'Color ingresos', campo: 'El color de ingresos', token: '--chart-5' },
+  color_egresos: { label: 'Color egresos', campo: 'El color de egresos', token: '--chart-7' },
+  color_saldo: { label: 'Color saldo', campo: 'El color de saldo', token: '--chart-1' },
 };
 
 // Cache por tema: los tokens solo cambian cuando cambia [data-theme].
@@ -1278,7 +1260,7 @@ export default function ConfiguracionPage() {
                   label={CHART_COLOR_FIELDS.color_ingresos.label}
                   listId="config-colores-grafico"
                   value={config.dashboard.color_ingresos}
-                  tokenLabel={CHART_COLOR_FIELDS.color_ingresos.alias}
+                  tokenLabel={CHART_COLOR_FIELDS.color_ingresos.token}
                   tokenHex={chartTokens[CHART_COLOR_FIELDS.color_ingresos.token] ?? ''}
                   onChange={(valor) => setConfig((p) => ({ ...p, dashboard: { ...p.dashboard, color_ingresos: valor } }))}
                 />
@@ -1287,7 +1269,7 @@ export default function ConfiguracionPage() {
                   label={CHART_COLOR_FIELDS.color_egresos.label}
                   listId="config-colores-grafico"
                   value={config.dashboard.color_egresos}
-                  tokenLabel={CHART_COLOR_FIELDS.color_egresos.alias}
+                  tokenLabel={CHART_COLOR_FIELDS.color_egresos.token}
                   tokenHex={chartTokens[CHART_COLOR_FIELDS.color_egresos.token] ?? ''}
                   onChange={(valor) => setConfig((p) => ({ ...p, dashboard: { ...p.dashboard, color_egresos: valor } }))}
                 />
@@ -1296,7 +1278,7 @@ export default function ConfiguracionPage() {
                   label={CHART_COLOR_FIELDS.color_saldo.label}
                   listId="config-colores-grafico"
                   value={config.dashboard.color_saldo}
-                  tokenLabel={CHART_COLOR_FIELDS.color_saldo.alias}
+                  tokenLabel={CHART_COLOR_FIELDS.color_saldo.token}
                   tokenHex={chartTokens[CHART_COLOR_FIELDS.color_saldo.token] ?? ''}
                   onChange={(valor) => setConfig((p) => ({ ...p, dashboard: { ...p.dashboard, color_saldo: valor } }))}
                 />

@@ -165,68 +165,6 @@ public class CacheIntegrationTests
     }
 
     // ---------------------------------------------------------------------
-    // ConfiguracionRepository: cache global de CONFIGURACIONES
-    // ---------------------------------------------------------------------
-
-    [Fact]
-    public async Task ConfiguracionRepository_GetAsync_Should_Return_Cached_Value_On_Second_Call()
-    {
-        await using var db = BuildDbContext();
-        var cache = BuildCacheService(out _);
-        var repo = new ConfiguracionRepository(
-            db,
-            new PlainTextSecretProtector(),
-            new SystemClock(),
-            cache,
-            Options.Create(new CachingOptions()));
-
-        db.Configuraciones.Add(new Configuracion
-        {
-            Clave = "smtp_host",
-            Valor = "smtp.example.com",
-            EsSecreto = false,
-            FechaModificacion = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync();
-
-        var first = await repo.GetAsync("smtp_host", CancellationToken.None);
-        var second = await repo.GetAsync("smtp_host", CancellationToken.None);
-
-        first.Should().Be("smtp.example.com");
-        second.Should().Be("smtp.example.com");
-    }
-
-    [Fact]
-    public async Task ConfiguracionRepository_UpsertAsync_Should_Invalidate_Cache()
-    {
-        await using var db = BuildDbContext();
-        var cache = BuildCacheService(out _);
-        var repo = new ConfiguracionRepository(
-            db,
-            new PlainTextSecretProtector(),
-            new SystemClock(),
-            cache,
-            Options.Create(new CachingOptions()));
-
-        db.Configuraciones.Add(new Configuracion
-        {
-            Clave = "alerta_saldo_cooldown_horas",
-            Valor = "12",
-            EsSecreto = false,
-            FechaModificacion = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync();
-
-        var first = await repo.GetAsync("alerta_saldo_cooldown_horas", CancellationToken.None);
-        first.Should().Be("12");
-
-        await repo.UpsertAsync("alerta_saldo_cooldown_horas", "24", false, "int", null, null, CancellationToken.None);
-
-        var after = await repo.GetAsync("alerta_saldo_cooldown_horas", CancellationToken.None);
-        after.Should().Be("24");
-    }
-
-    // ---------------------------------------------------------------------
     // IntegrationTokenService: cache por hash con invalidacion en revoke
     // ---------------------------------------------------------------------
 

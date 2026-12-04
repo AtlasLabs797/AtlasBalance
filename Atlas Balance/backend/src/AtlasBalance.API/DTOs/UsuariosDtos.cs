@@ -127,17 +127,3 @@ public sealed class UpdateUsuarioRequest
     [MaxLength(500)]
     public IReadOnlyList<SavePermisoUsuarioRequest>? Permisos { get; set; }
 }
-
-public sealed class UsuarioEmailResponse
-{
-    public Guid Id { get; set; }
-    public string Email { get; set; } = string.Empty;
-    public bool EsPrincipal { get; set; }
-}
-
-public sealed class SaveUsuarioEmailRequest
-{
-    [Required, EmailAddress, MaxLength(254)]
-    public string Email { get; set; } = string.Empty;
-    public bool EsPrincipal { get; set; }
-}

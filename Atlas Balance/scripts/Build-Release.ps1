@@ -236,8 +236,6 @@ foreach ($script in @(
     "install-cert-client.ps1",
     "uninstall-services.ps1",
     "Repair-RlsContext.ps1",
-    "Deploy-RlsHotfix.ps1",
-    "Grant-OwnerBypassRls.ps1",
     "Test-BackupRestore.ps1",
     "Test-AtlasSecrets.ps1",
     "Test-AtlasSmtp.ps1",
@@ -282,7 +280,8 @@ if (Test-Path $releaseGitignore) {
 }
 # V-02.08: se empaqueta DOCUMENTACION_USUARIO.md (la fuente canonica que lee
 # DocumentationHelpService, ver AGENTS.md seccion 6) dentro de api\Documentacion,
-# no "documentacion.md" en la raiz del paquete. Asi queda dentro de la carpeta
+# no en la raiz del paquete: alli solo va README.md (copia de README_RELEASE.md).
+# Asi queda dentro de la carpeta
 # que Sync-DirectoryPreserveConfig copia a <InstallPath>\api en cada instalacion
 # o actualizacion, y Documentation:UserPath (fijado por el instalador) la
 # encuentra sin depender del fallback relativo de Program.cs, que solo resuelve

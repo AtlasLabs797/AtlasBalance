@@ -41,6 +41,18 @@ public class UsuariosControllerDeduplicacionTests
         };
     }
 
+    private static UpdateUsuarioRequest BuildUpdateRequest(Usuario user, IReadOnlyList<SavePermisoUsuarioRequest> permisos) => new()
+    {
+        Email = user.Email,
+        NombreCompleto = user.NombreCompleto,
+        Rol = user.Rol,
+        Activo = user.Activo,
+        PrimerLogin = user.PrimerLogin,
+        PuedeUsarIa = user.PuedeUsarIa,
+        Emails = [user.Email],
+        Permisos = permisos
+    };
+
     private static async Task<(Usuario user, Pais paisA)> SeedAsync(AppDbContext db)
     {
         var user = new Usuario
@@ -62,14 +74,14 @@ public class UsuariosControllerDeduplicacionTests
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaDevolver409ConListaParaPermisoGlobalQueCubreOtroPorPais()
+    public async Task Actualizar_DeberiaDevolver409ConListaParaPermisoGlobalQueCubreOtroPorPais()
     {
         await using var db = BuildDbContext();
         var (_, paisA) = await SeedAsync(db);
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -90,14 +102,14 @@ public class UsuariosControllerDeduplicacionTests
             },
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         var conflict = result.Should().BeOfType<ConflictObjectResult>().Subject;
         conflict.Value.Should().NotBeNull();
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaDevolver409CuandoPaisTitularCubrePaisTitularCuenta()
+    public async Task Actualizar_DeberiaDevolver409CuandoPaisTitularCubrePaisTitularCuenta()
     {
         await using var db = BuildDbContext();
         var (_, paisA) = await SeedAsync(db);
@@ -118,7 +130,7 @@ public class UsuariosControllerDeduplicacionTests
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -137,13 +149,13 @@ public class UsuariosControllerDeduplicacionTests
             },
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         result.Should().BeOfType<ConflictObjectResult>();
     }
 
     [Fact]
-    public async Task GuardarPermisos_NoDeberiaMarcarComoRedundantesPermisosConFlagsDistintos()
+    public async Task Actualizar_NoDeberiaMarcarComoRedundantesPermisosConFlagsDistintos()
     {
         // Misma dimension, distinto flag: NO son redundantes, conviven.
         await using var db = BuildDbContext();
@@ -151,7 +163,7 @@ public class UsuariosControllerDeduplicacionTests
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -170,11 +182,11 @@ public class UsuariosControllerDeduplicacionTests
             },
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
         var permisos = await db.PermisosUsuario.AsNoTracking()
-            .Where(p => p.UsuarioId == userId)
+            .Where(p => p.UsuarioId == user.Id)
             .ToListAsync();
         permisos.Should().HaveCount(2);
         permisos.Should().Contain(p => p.PuedeVerCuentas);
@@ -182,7 +194,7 @@ public class UsuariosControllerDeduplicacionTests
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaAceptarPermisosDeDimensionesDistintasNoRelacionadas()
+    public async Task Actualizar_DeberiaAceptarPermisosDeDimensionesDistintasNoRelacionadas()
     {
         // Pais A vs Pais B: no se cubren, ambos viven.
         await using var db = BuildDbContext();
@@ -194,7 +206,7 @@ public class UsuariosControllerDeduplicacionTests
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -213,7 +225,7 @@ public class UsuariosControllerDeduplicacionTests
             },
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
     }

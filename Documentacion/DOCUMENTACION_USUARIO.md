@@ -484,7 +484,7 @@ En instalaciones existentes, la migracion activa RLS y firma de contexto. Si esa
 
 ## Documentacion util
 
-- Instalacion y actualizaciones: `Documentacion/documentacion.md`
+- Instalacion y actualizaciones: `Atlas Balance/README_RELEASE.md` y `Documentacion/RUNBOOK_INSTALACION_CLIENTE.md`
 - Version actual: `Documentacion/Versiones/version_actual.md`
 - Cambios tecnicos: `Documentacion/DOCUMENTACION_CAMBIOS.md`
 

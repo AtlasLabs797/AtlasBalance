@@ -29,13 +29,6 @@ public sealed class SistemaController : ControllerBase
         _auditService = auditService;
     }
 
-    [HttpGet("version-actual")]
-    public async Task<IActionResult> VersionActual(CancellationToken cancellationToken)
-    {
-        var data = await _actualizacionService.GetVersionActualAsync(cancellationToken);
-        return Ok(data);
-    }
-
     [HttpGet("version-disponible")]
     public async Task<IActionResult> VersionDisponible(CancellationToken cancellationToken)
     {
@@ -121,48 +114,4 @@ public sealed class SistemaController : ControllerBase
         var estado = await _watchdogClientService.GetEstadoAsync(cancellationToken);
         return Ok(estado);
     }
-
-    /// <summary>
-    /// V-02.07: salud real (base de datos, disco, pool) mas tasa de error y
-    /// latencia. /api/health se queda como sonda de vida anonima; esto es la
-    /// comprobacion profunda y va detras de ADMIN porque expone el estado
-    /// interno del servidor.
-    /// </summary>
-    [HttpGet("salud")]
-    public async Task<IActionResult> Salud([FromServices] IAppHealthService health, CancellationToken cancellationToken)
-    {
-        var salud = await health.ComprobarAsync(cancellationToken);
-
-        // 503 cuando no esta sano para que un monitor externo lo detecte por
-        // codigo de estado sin tener que interpretar el cuerpo.
-        return salud.Estado == EstadoSalud.NoSano
-            ? StatusCode(StatusCodes.Status503ServiceUnavailable, salud)
-            : Ok(salud);
-    }
-
-    [HttpGet("metricas")]
-    public IActionResult Metricas([FromServices] IRequestMetrics metrics)
-    {
-        return Ok(new MetricasResponse
-        {
-            FechaUtc = DateTime.UtcNow,
-            UptimeSegundos = (long)(DateTime.UtcNow - metrics.ArranqueUtc).TotalSeconds,
-            Ultimos5Min = Mapear(metrics.Ventana(5)),
-            Ultimos60Min = Mapear(metrics.Ventana(60)),
-            Anterior5Min = Mapear(metrics.VentanaAnterior(5))
-        });
-    }
-
-    private static VentanaMetricasResponse Mapear(VentanaMetricas v) => new()
-    {
-        DesdeUtc = v.DesdeUtc,
-        HastaUtc = v.HastaUtc,
-        Peticiones = v.Peticiones,
-        Errores4xx = v.Errores4xx,
-        Errores5xx = v.Errores5xx,
-        TasaErrorPorcentaje = Math.Round(v.TasaErrorPorcentaje, 2),
-        LatenciaP50Ms = v.LatenciaP50Ms,
-        LatenciaP95Ms = v.LatenciaP95Ms,
-        LatenciaMaxMs = Math.Round(v.LatenciaMaxMs, 1)
-    };
 }

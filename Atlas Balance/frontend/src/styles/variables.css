@@ -48,35 +48,17 @@
   --amount-positive: var(--green-600); /* colisiona de nombre con el token nuevo: ver override dark abajo */
   --amount-negative: var(--crimson-600); /* idem */
 
-  --chart-ingresos: var(--chart-5);
-  --chart-egresos: var(--chart-7);
-  --chart-saldo: var(--chart-1);
   --chart-grid: var(--border-subtle);
-  --chart-series-1: var(--chart-1);
-  --chart-series-2: var(--chart-2);
-  --chart-series-3: var(--chart-3);
-  --chart-series-4: var(--chart-4);
-  --chart-series-5: var(--chart-5);
-  --chart-series-6: var(--chart-6);
-  --chart-series-7: var(--chart-7);
-  --chart-series-8: var(--chart-8);
-  --chart-series-9: var(--chart-9);
-  --chart-series-10: var(--chart-10);
   /* El design system solo define 10 colores categoricos y la spec limita cada
      grafico a 5 series + "Otros" (--chart-8), asi que las series 11-15 del
      sistema viejo (hex literales sin equivalente ni variante oscura) ya no
      existen: el donut es su unico consumidor y ahora usa 5. */
-  --chart-series-other: var(--chart-8);
   --entry-color: var(--accent-solid);
   --series-color: var(--accent-solid);
 
   --color-sidebar-shadow: none; /* elevacion plana: el redisenio no usa sombra en el shell */
 
   --color-border-danger: color-mix(in srgb, var(--danger-text) 34%, transparent);
-
-  --chart-color-ingresos: var(--chart-ingresos);
-  --chart-color-egresos: var(--chart-egresos);
-  --chart-color-saldo: var(--chart-saldo);
 
   /* LOTE 8 (D-12): --font-weight-heavy era un alias de --font-weight-bold y ambos
      valian 700. Sus 30 usos ya apuntan a --weight-bold, de modo que el peso 700
