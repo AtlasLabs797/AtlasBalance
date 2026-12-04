@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from '@/components/common/EmptyState';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
+import { Pagination } from '@/components/common/Pagination';
 import { SignedAmount } from '@/components/common/SignedAmount';
 import api from '@/services/api';
 import type { PaginatedResponse } from '@/types';
@@ -306,25 +307,13 @@ export default function PapeleraPage() {
           </div>
         ) : null}
 
-        <div className="users-pagination">
-          <button
-            type="button"
-            onClick={() => setPage((current) => Math.max(1, current - 1))}
-            disabled={loading || page <= 1}
-          >
-            Anterior
-          </button>
-          <span>
-            Página {page} / {totalPages} · {total} eliminados
-          </span>
-          <button
-            type="button"
-            onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-            disabled={loading || page >= totalPages}
-          >
-            Siguiente
-          </button>
-        </div>
+        <Pagination
+          label={<>Página {page} / {totalPages} · {total} eliminados</>}
+          onPrev={() => setPage((current) => Math.max(1, current - 1))}
+          onNext={() => setPage((current) => Math.min(totalPages, current + 1))}
+          prevDisabled={loading || page <= 1}
+          nextDisabled={loading || page >= totalPages}
+        />
       </div>
     </section>
   );

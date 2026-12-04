@@ -34,7 +34,7 @@ public class DashboardServicePermisosLecturaTests
         var tiposCambioService = new TiposCambioService(
             db,
             cacheService,
-            new StaticHttpClientFactory(),
+            new StaticHttpClientFactory(new Uri("https://example.invalid/")),
             NullLogger<TiposCambioService>.Instance,
             new PlainTextSecretProtector(),
             cachingOptions);
@@ -275,15 +275,5 @@ public class DashboardServicePermisosLecturaTests
         var act = async () => await sut.GetTitularAsync(empleadoId, titularBloqueadoId, "EUR", null, CancellationToken.None);
         var exception = await act.Should().ThrowAsync<DashboardAccessException>();
         exception.Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
-    }
-
-    private sealed class StaticHttpClientFactory : IHttpClientFactory
-    {
-        private readonly HttpClient _client = new()
-        {
-            BaseAddress = new Uri("https://example.invalid/")
-        };
-
-        public HttpClient CreateClient(string name) => _client;
     }
 }

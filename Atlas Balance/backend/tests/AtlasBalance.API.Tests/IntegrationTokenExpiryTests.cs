@@ -180,9 +180,4 @@ public sealed class IntegrationTokenExpiryTests
         Action act = () => service.ResolveExpiration(now.AddDays(-1), noExpirationConfirmed: false);
         act.Should().Throw<ArgumentException>().WithMessage("*pasado*");
     }
-
-    private sealed class FakeClock(DateTime utcNow) : IClock
-    {
-        public DateTime UtcNow { get; } = utcNow;
-    }
 }

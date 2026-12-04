@@ -291,13 +291,4 @@ public sealed class ExtractosLoteTests
             Items = [.. Enumerable.Range(0, ExtractosController.MaxIdsLote + 1).Select(_ => new LoteFlagExtractoItem { Id = Guid.NewGuid() })]
         }, CancellationToken.None)).Should().BeOfType<BadRequestObjectResult>();
     }
-
-    private sealed class NoOpAlertaService : IAlertaService
-    {
-        public Task EvaluateSaldoPostAsync(Guid cuentaId, Guid? actorUserId, CancellationToken cancellationToken)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<AlertaActivaItemResponse>> GetAlertasActivasAsync(UserAccessScope scope, Guid? paisId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<AlertaActivaItemResponse>>([]);
-    }
 }

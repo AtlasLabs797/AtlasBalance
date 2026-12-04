@@ -415,11 +415,6 @@ public sealed class SecurityAlertServiceTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options);
 
-    private sealed class FakeClock(DateTime utcNow) : IClock
-    {
-        public DateTime UtcNow { get; } = utcNow;
-    }
-
     /// <summary>
     /// Reloj con las manos libres: los tests de ventana continua necesitan
     /// saltar del instante de una pasada al de la siguiente.

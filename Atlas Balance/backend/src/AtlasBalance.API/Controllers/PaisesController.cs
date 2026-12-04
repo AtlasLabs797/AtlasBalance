@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Models;
@@ -90,7 +91,6 @@ public sealed class PaisesController : ControllerBase
         pageSize = Math.Clamp(pageSize, 1, 1000);
 
         var total = await query.CountAsync(cancellationToken);
-        var totalPages = total == 0 ? 1 : (int)Math.Ceiling((double)total / pageSize);
 
         // R-3 (seccion 9): el listado admite `sortBy`/`sortDir`. El valor por
         // defecto mantiene el orden por nombre ascendente que ya devolvia.
@@ -112,14 +112,7 @@ public sealed class PaisesController : ControllerBase
             })
             .ToListAsync(cancellationToken);
 
-        return Ok(new PaginatedResponse<PaisResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = totalPages,
-        });
+        return Ok(PaginatedResponseFactory.Create(data, total, page, pageSize));
     }
 
     [HttpPost]
@@ -145,7 +138,7 @@ public sealed class PaisesController : ControllerBase
 
         _dbContext.Paises.Add(pais);
         await _dbContext.SaveChangesAsync(cancellationToken);
-        await _auditService.LogAsync(GetCurrentUserId(), "pais_creado", "PAISES", pais.Id, HttpContext, JsonSerializer.Serialize(new { pais.Nombre, pais.CodigoIso2, pais.Activo }), cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "pais_creado", "PAISES", pais.Id, HttpContext, JsonSerializer.Serialize(new { pais.Nombre, pais.CodigoIso2, pais.Activo }), cancellationToken);
 
         return CreatedAtAction(nameof(Listar), new { id = pais.Id }, MapPais(pais));
     }
@@ -173,7 +166,7 @@ public sealed class PaisesController : ControllerBase
         pais.FechaModificacion = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "pais_actualizado", "PAISES", pais.Id, HttpContext, JsonSerializer.Serialize(new { before, after = new { pais.Nombre, pais.CodigoIso2, pais.Activo, pais.DeletedAt } }), cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "pais_actualizado", "PAISES", pais.Id, HttpContext, JsonSerializer.Serialize(new { before, after = new { pais.Nombre, pais.CodigoIso2, pais.Activo, pais.DeletedAt } }), cancellationToken);
         return Ok(MapPais(pais));
     }
 
@@ -189,10 +182,10 @@ public sealed class PaisesController : ControllerBase
 
         pais.Activo = false;
         pais.DeletedAt = DateTime.UtcNow;
-        pais.DeletedById = GetCurrentUserId();
+        pais.DeletedById = User.GetUserIdOrNull();
         pais.FechaModificacion = pais.DeletedAt;
         await _dbContext.SaveChangesAsync(cancellationToken);
-        await _auditService.LogAsync(GetCurrentUserId(), "pais_eliminado", "PAISES", pais.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "pais_eliminado", "PAISES", pais.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Pais eliminado" });
     }
@@ -212,7 +205,7 @@ public sealed class PaisesController : ControllerBase
         pais.DeletedById = null;
         pais.FechaModificacion = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync(cancellationToken);
-        await _auditService.LogAsync(GetCurrentUserId(), "pais_restaurado", "PAISES", pais.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "pais_restaurado", "PAISES", pais.Id, HttpContext, null, cancellationToken);
 
         return Ok(MapPais(pais));
     }
@@ -295,12 +288,6 @@ public sealed class PaisesController : ControllerBase
         FechaModificacion = pais.FechaModificacion,
         DeletedAt = pais.DeletedAt
     };
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
-    }
 
     private sealed record PaisValidationResult(string? Error, string? Nombre, string? CodigoIso2);
 }

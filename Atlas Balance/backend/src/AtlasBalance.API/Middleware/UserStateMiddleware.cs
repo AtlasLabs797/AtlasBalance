@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Constants;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.Logging;
@@ -52,7 +53,7 @@ public sealed class UserStateMiddleware
             return;
         }
 
-        if (!TryGetUserId(context.User, out var userId))
+        if (!context.User.TryGetUserId(out var userId))
         {
             await RejectAsync(context, "Token de usuario invalido");
             return;
@@ -161,12 +162,6 @@ public sealed class UserStateMiddleware
 
         var verifiedAt = DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime;
         return verifiedAt <= DateTime.UtcNow;
-    }
-
-    private static bool TryGetUserId(ClaimsPrincipal user, out Guid userId)
-    {
-        var raw = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
-        return Guid.TryParse(raw, out userId);
     }
 
     private async Task RejectAsync(HttpContext context, string reason)

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Constants;
 using AtlasBalance.API.Services;
 using AtlasBalance.API.DTOs;
@@ -65,7 +66,7 @@ public sealed class SistemaController : ControllerBase
         // los binarios en produccion) y hasta ahora no dejaba rastro en AUDITORIAS.
         // Se audita el intento, aceptado o rechazado.
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.SistemaActualizacionIniciada,
             AuditOrigenes.Sistema,
             null,
@@ -100,12 +101,6 @@ public sealed class SistemaController : ControllerBase
         }
 
         return Accepted(new { message = "Actualización iniciada" });
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var parsed) ? parsed : null;
     }
 
     [HttpGet("estado")]

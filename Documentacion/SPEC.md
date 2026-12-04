@@ -1,8 +1,8 @@
 # Atlas Balance — Especificación Técnica Completa
 
-**Versión 3.0 — Abril 2026**
+**V-03.03 — Especificación funcional y de esquema vigente**
 
-**Estado: Listo para desarrollo con Claude Code**
+**La fuente de verdad del esquema es el código**: `Models/Entities.cs`, `Data/AppDbContext.cs` y las migraciones de `Migrations/`. Si este documento y el código discrepan, manda el código.
 
 
 
@@ -34,11 +34,11 @@
 
 10. [Instalación y Requisitos](#10-instalación-y-requisitos)
 
-11. [Plan de Ejecución — Fases de Desarrollo](#11-plan-de-ejecución--fases-de-desarrollo)
-
 12. [Matriz de Permisos](#12-matriz-de-permisos)
 
 13. [Registro de Decisiones de Diseño](#13-registro-de-decisiones-de-diseño)
+
+> La antigua sección 11 (plan de fases de desarrollo) se ha retirado por obsoleta: describe un calendario que ya se ejecutó. La numeración del resto de secciones se conserva sin cambios.
 
 
 
@@ -206,21 +206,21 @@ Arquitectura abierta: el admin puede añadir nuevas divisas desde la UI sin modi
 
 
 
-- React 18 + TypeScript
+- React 19 + TypeScript
 
-- Vite 5 (bundler y dev server)
+- Vite 8 (bundler y dev server)
 
-- React Router v6 (routing SPA)
+- React Router v8 (routing SPA)
 
-- Zustand 4 (state management — elegido sobre Context API por la complejidad de permisos granulares, multi-divisa y estado cross-componente)
+- Zustand 5 (state management — elegido sobre Context API por la complejidad de permisos granulares, multi-divisa y estado cross-componente)
 
-- Recharts 2 (gráficas/charts)
+- Recharts 3 (gráficas/charts)
 
 - @tanstack/react-virtual (virtualización de tabla para 50k+ filas sin lag)
 
 - React Hook Form 7 (formularios)
 
-- Axios 1.6 (HTTP client)
+- Axios 1.21 (HTTP client)
 
 - CSS Variables propio (no Tailwind — control total sobre theming dark/light)
 
@@ -232,7 +232,7 @@ Arquitectura abierta: el admin puede añadir nuevas divisas desde la UI sin modi
 
 
 
-- ASP.NET Core 8 (C#)
+- ASP.NET Core 10 (C#)
 
 - Desplegado como **Windows Service** (`UseWindowsService()`)
 
@@ -258,7 +258,7 @@ Arquitectura abierta: el admin puede añadir nuevas divisas desde la UI sin modi
 
 - Alojado en el mismo servidor, acceso solo local
 
-- Entity Framework Core 8 (ORM + migrations)
+- Entity Framework Core 10 (ORM + migrations)
 
 - Npgsql (driver PostgreSQL para .NET)
 
@@ -270,11 +270,9 @@ Arquitectura abierta: el admin puede añadir nuevas divisas desde la UI sin modi
 
 
 
-- **HTTPS** con dominio local (`caja.empresa.local`) via `mkcert`
+- **HTTPS** obligatorio en el servidor (Kestrel con certificado local o proxy inverso)
 
   - Una sola configuración inicial en el servidor
-
-  - Instalación del certificado CA en las máquinas cliente (script automático)
 
   - Sin advertencias de seguridad en el navegador
 
@@ -3484,35 +3482,35 @@ CsrfMiddleware                   -- valida X-CSRF-Token en mutaciones de usuario
 
 ```
 
-react@18
+react@19
 
-react-dom@18
+react-dom@19
 
 typescript@5
 
-react-router-dom@6
+react-router@8                 → react-router-dom ya no existe como paquete
 
-zustand@4
+zustand@5
 
-axios@1.6
+axios@1.21
 
-recharts@2
+recharts@3
 
-react-virtual@2          → CORREGIDO: usar @tanstack/react-virtual
+@tanstack/react-virtual@3      → tabla de 50k+ filas sin lag
+
+@tanstack/react-query@5
 
 react-hook-form@7
 
-vite@5
+vite@8
 
-@vitejs/plugin-react@4
+@vitejs/plugin-react@6
 
-@types/react@18
+@types/react@19
 
-@types/node@20
+@types/node@24
 
-eslint@8
-
-prettier@3
+eslint@10
 
 ```
 
@@ -3524,31 +3522,37 @@ prettier@3
 
 ```
 
-Microsoft.AspNetCore.Authentication.JwtBearer
+Microsoft.AspNetCore.Authentication.JwtBearer@10
 
-Microsoft.EntityFrameworkCore@8
+Microsoft.Extensions.Hosting.WindowsServices@10
 
-Microsoft.EntityFrameworkCore.Design@8
+Microsoft.EntityFrameworkCore@10
 
-Npgsql.EntityFrameworkCore.PostgreSQL@8
+Microsoft.EntityFrameworkCore.Design@10
 
-FluentValidation.AspNetCore@11
+Microsoft.EntityFrameworkCore.Relational@10
+
+Npgsql.EntityFrameworkCore.PostgreSQL@10
+
+EFCore.NamingConventions@10
 
 Hangfire.AspNetCore@1.8
 
-Hangfire.PostgreSql@1.8      storage de jobs en la misma BD PostgreSQL
+Hangfire.PostgreSql@1.21      storage de jobs en la misma BD PostgreSQL
 
 MailKit@4
 
 MimeKit@4
 
-ClosedXML@0.102              generación XLSX — MIT license, gratuito sin restricciones
+ClosedXML@0.105              generación XLSX — MIT license, gratuito sin restricciones
 
                              (reemplaza EPPlus que requiere licencia comercial de pago)
 
 BCrypt.Net-Next@4
 
-Serilog.AspNetCore@7
+Serilog.AspNetCore@10
+
+Newtonsoft.Json@13.0.4        pin de seguridad (Hangfire arrastra 11.0.1); el código usa System.Text.Json
 
 ```
 
@@ -3578,7 +3582,7 @@ GitHub / GitLab
 
 Docker + Docker Compose   (solo para entorno de desarrollo)
 
-mkcert                    (certificados HTTPS locales)
+Certificado HTTPS local    (scripts/install-cert-client.ps1, solo desarrollo)
 
 Windows Service           (despliegue en producción)
 
@@ -3606,967 +3610,19 @@ OpenClaw main agent       integración de lectura de datos financieros
 
 ## 10. Instalación y Requisitos
 
+Esta sección ya no detalla el procedimiento de instalación: el plan de fases que la acompañaba está obsoleto y los scripts que se citaban ya no existen en el repositorio. La referencia vigente es:
 
+- [Atlas Balance/README_RELEASE.md](../Atlas%20Balance/README_RELEASE.md): instalación y actualización del paquete publicado (instalador, servicios Windows, configuración inicial y health check).
+- [Documentacion/RUNBOOK_INSTALACION_CLIENTE.md](RUNBOOK_INSTALACION_CLIENTE.md): checklist del día de instalación en el cliente.
 
-### 10.1 Requisitos del Servidor
+Lo que sigue siendo cierto y verificable en el repositorio:
 
-
-
-| Componente | Mínimo | Recomendado |
-
-|-----------|--------|-------------|
-
-| SO | Windows Server 2016+ o Win 10/11 Pro | Windows Server 2022 |
-
-| CPU | 2 cores | 4 cores |
-
-| RAM | 8 GB | 16 GB |
-
-| Almacenamiento | 100 GB SSD | 500 GB SSD |
-
-| Red | Ethernet, IP estática | Gigabit Ethernet |
-
-| Puerto | 443 (HTTPS) accesible en red local | — |
-
-
-
-### 10.2 Requisitos de Clientes
-
-
-
-- Windows 10+, macOS, Linux
-
-- Chrome 90+, Edge 90+, Firefox 88+
-
-- Conexión a red local del servidor
-
-- Sin instalación requerida (web local)
-
-
-
-### 10.3 Software a Instalar en el Servidor
-
-
-
-**1. PostgreSQL 16+**
-
-```
-
-Descargar: https://www.postgresql.org/download/windows/
-
-- Ejecutar instalador
-
-- Contraseña para usuario 'postgres'
-
-- Puerto: 5432 (por defecto)
-
-- Timezone: UTC
-
-- Verificar: psql --version
-
-```
-
-
-
-**2. .NET 8 SDK**
-
-```
-
-Descargar: https://dotnet.microsoft.com/download/dotnet/8.0
-
-- Descargar SDK (no solo runtime)
-
-- Reiniciar Windows después de instalar
-
-- Verificar: dotnet --version
-
-```
-
-
-
-**3. Node.js 18+ LTS**
-
-```
-
-Descargar: https://nodejs.org/
-
-- Solo necesario para build del frontend
-
-- Verificar: node --version && npm --version
-
-```
-
-
-
-**4. Git**
-
-```
-
-Descargar: https://git-scm.com/download/win
-
-- Opciones por defecto
-
-- Verificar: git --version
-
-```
-
-
-
-**5. mkcert**
-
-```
-
-Descargar: https://github.com/FiloSottile/mkcert/releases
-
-- Descargar mkcert-windows-amd64.exe
-
-- Renombrar a mkcert.exe, añadir al PATH
-
-- Verificar: mkcert --version
-
-```
-
-
-
-**6. pgAdmin 4 (opcional)**
-
-```
-
-Descargar: https://www.pgadmin.org/download/
-
-```
-
-
-
-### 10.4 Proceso de Instalación Completo
-
-
-
-**Paso 1 — Configurar HTTPS local**
-
-```powershell
-
-# Ejecutar como administrador en el servidor
-
-mkcert -install
-
-mkcert caja.empresa.local localhost 127.0.0.1
-
-
-
-# Copiar certificados generados a:
-
-# C:/AtlasBalance/certs/
-
-
-
-# Añadir al archivo hosts del servidor:
-
-# C:/Windows/System32/drivers/etc/hosts
-
-# 127.0.0.1    caja.empresa.local
-
-
-
-# En cada máquina cliente, ejecutar:
-
-# ./scripts/install-cert-client.ps1
-
-# Y añadir al hosts del cliente:
-
-# {IP_DEL_SERVIDOR}    caja.empresa.local
-
-```
-
-
-
-**Paso 2 — Preparar Base de Datos**
-
-```sql
-
-createdb atlas_balance
-
-createuser app_user --pwprompt
-
-GRANT ALL PRIVILEGES ON DATABASE atlas_balance TO app_user;
-
-```
-
-
-
-**Paso 3 — Preparar Backend**
-
-```bash
-
-git clone <repo-url>
-
-cd backend/src/AtlasBalance.API
-
-
-
-# Editar appsettings.Production.json:
-
-# - ConnectionStrings.DefaultConnection
-
-# - JwtSettings.Secret (mínimo 32 caracteres)
-
-# - CertificatePath / CertificateKeyPath
-
-
-
-dotnet restore
-
-dotnet ef database update    # ejecuta migraciones + seed inicial
-
-dotnet build --configuration Release
-
-```
-
-
-
-**Paso 4 — Preparar Frontend**
-
-```bash
-
-cd frontend
-
-npm install
-
-npm run build
-
-# El build se copia automáticamente a /backend/wwwroot/
-
-```
-
-
-
-**Paso 5 — Instalar Windows Services**
-
-```powershell
-
-# Ejecutar como administrador:
-
-./scripts/install-services.ps1
-
-
-
-# Instala y configura:
-
-# - AtlasBalance.API (puerto 443, arranque automático, reinicio si falla)
-
-# - AtlasBalance.Watchdog (localhost:5001, arranque automático)
-
-```
-
-
-
-**Paso 6 — Verificar instalación**
-
-```
-
-1. Abrir https://caja.empresa.local en el servidor
-
-2. Sin advertencias de seguridad = certificado correcto
-
-3. Login con el admin inicial generado o configurado durante la instalacion.
-
-4. El sistema forzará cambio de contraseña en primer acceso
-
-5. Configurar SMTP en Configuración
-
-6. Crear titulares, cuentas y usuarios
-
-7. Generar primer token de integración si se usa OpenClaw
-
-```
-
-
-
-### 10.5 Variables de Entorno y Configuración
-
-
-
-**Backend — `appsettings.Production.json`:**
-
-```json
-
-{
-
-  "ConnectionStrings": {
-
-    "DefaultConnection": "Host=localhost;Database=atlas_balance;User Id=app_user;Password=XXXX"
-
-  },
-
-  "JwtSettings": {
-
-    "Secret": "clave-secreta-minimo-32-caracteres",
-
-    "AccessTokenExpMinutes": 60,
-
-    "RefreshTokenExpDays": 7
-
-  },
-
-  "CertificatePath": "C:/AtlasBalance/certs/caja.empresa.local+2.pem",
-
-  "CertificateKeyPath": "C:/AtlasBalance/certs/caja.empresa.local+2-key.pem",
-
-  "WatchdogBaseUrl": "http://localhost:5001"
-
-}
-
-```
-
-
-
-**Frontend — `.env.production`:**
-
-No configurar `VITE_API_URL`. El cliente debe llamar siempre a `/api` en el mismo origen. En desarrollo lo resuelve el proxy de Vite y en produccion lo sirve Kestrel. Poner `localhost` aqui rompe el acceso desde otros equipos.
-
-
-
-> El resto de configuración (SMTP, rutas de backup/export, URL base, colores del dashboard, rate limits de integración, etc.) se gestiona desde la tabla `CONFIGURACION` en BD, accesible para el admin desde la UI en ConfiguracionPage.
-
-
-
-### 10.6 Scripts Incluidos
-
-
-
-```
-
-/scripts/setup-https.ps1           configura mkcert + dominio local en servidor
-
-/scripts/install-cert-client.ps1   instala CA cert en máquina cliente
-
-/scripts/install-services.ps1      instala ambos Windows Services
-
-/scripts/uninstall-services.ps1    desinstala los servicios
-
-/scripts/backup-manual.ps1         backup manual desde línea de comandos
-
-/scripts/restore-backup.ps1        restauración desde línea de comandos
-
-```
-
-
+- La API se despliega como Windows Service sobre ASP.NET Core 10 / Kestrel y sirve además el frontend como estático.
+- HTTPS lo resuelve el servicio en modo directo (certificado local) o un proxy inverso en modo proxy; lo decide el instalador.
+- El requisito real de base de datos es PostgreSQL 16+ en el propio servidor, con las migraciones de EF Core aplicadas al arrancar la API.
+- El acceso de los usuarios es por navegador en la red local, sin instalación en el cliente.
 
 ---
-
-
-
-## 11. Plan de Ejecución — Fases de Desarrollo
-
-
-
-**Herramienta:** Claude Code
-
-**Estimación total:** ~50 días de desarrollo a jornada completa
-
-**Metodología:** Una fase a la vez, sin pasar a la siguiente sin que la anterior funcione
-
-
-
----
-
-
-
-### Fase 0 — Scaffolding e Infraestructura (4 días)
-
-
-
-**Días 1-2: Backend**
-
-- Crear solución `AtlasBalance.sln` con dos proyectos: `API` y `Watchdog`
-
-- Configurar Windows Service con `UseWindowsService()` en ambos
-
-- Kestrel configurado para HTTPS + archivos estáticos
-
-- Definir TODOS los EF Core models (todas las tablas del schema)
-
-- Migración inicial con todas las tablas e índices
-
-- Seed: admin por defecto, 4 divisas, configuración inicial, tipos de cambio base
-
-- Docker Compose para PostgreSQL en desarrollo local
-
-- Hangfire configurado con storage en PostgreSQL
-
-
-
-**Días 3-4: Frontend**
-
-- Proyecto Vite + React 18 + TypeScript
-
-- Instalar todas las dependencias
-
-- Layout shell: Sidebar, TopBar, páginas placeholder
-
-- React Router v6 con todas las rutas
-
-- Todos los stores Zustand (vacíos pero con estructura)
-
-- CSS Variables base: dark/light mode, tipografía, spacing
-
-- Scripts: `setup-https.ps1`, `install-services.ps1`
-
-
-
-> **Entregable:** App carga en `https://caja.empresa.local`, layout visible, BD creada con schema completo.
-
-
-
----
-
-
-
-### Fase 1 — Autenticación y Usuarios (5 días)
-
-
-
-**Días 5-6: Backend Auth**
-
-- `POST /api/auth/login` con rate limiting (5 intentos → bloqueo 30min)
-
-- JWT en httpOnly cookie + CSRF token
-
-- Refresh token con rotación, tabla `REFRESH_TOKENS`
-
-- `POST /api/auth/logout` (revoca refresh en BD)
-
-- Primer login fuerza cambio de contraseña
-
-
-
-**Días 7-8: CRUD Usuarios + Permisos**
-
-- Endpoints CRUD con soft delete y restauración
-
-- `PermisoService` completo
-
-- Gestión de emails adicionales (`USUARIO_EMAILS`)
-
-
-
-**Día 9: Frontend Auth + Usuarios**
-
-- LoginPage con validación
-
-- `authStore` + `permisosStore` funcionales
-
-- Route guards por rol
-
-- Flujo primer login obligatorio
-
-- UsuariosPage: CRUD completo + modal de permisos + emails de notificación
-
-
-
-> **Entregable:** Login funcional, JWT en cookies, admin puede crear usuarios y asignar permisos.
-
-
-
----
-
-
-
-### Fase 2 — Titulares y Cuentas (3 días)
-
-
-
-**Día 10: Backend**
-
-- CRUD Titulares con soft delete
-
-- CRUD Cuentas (bancarias y efectivo) con soft delete
-
-- `GET /api/cuentas/{id}/resumen`
-
-- CRUD Formatos de Importación
-
-
-
-**Días 11-12: Frontend**
-
-- TitularesPage: cards + crear/editar/eliminar
-
-- CuentasPage: lista, crear/editar con selector de divisa, checkbox `es_efectivo`
-
-- FormatsPage: creator de formato con columnas base + columnas extra
-
-
-
-> **Entregable:** Admin puede crear titulares, cuentas y formatos de importación.
-
-
-
----
-
-
-
-### Fase 3 — Extractos (8 días) — Fase más crítica
-
-
-
-**Días 13-14: Backend**
-
-- CRUD con filtros, paginación y ordenación
-
-- `fila_numero` inmutable (MAX+1 por cuenta, UNIQUE constraint)
-
-- Soft delete + restauración
-
-- Toggle check y flag con auditoría
-
-- Auditoría por celda: cada campo modificado → entrada con valor antes/después
-
-- Columnas extra via `EXTRACTOS_COLUMNAS_EXTRA`
-
-- Desglose informativo de recibos domiciliados via `EXTRACTOS_DESGLOSES`
-
-
-
-**Días 15-16: ExtractoTable — base**
-
-- Virtualización con `@tanstack/react-virtual`
-
-- Columnas fijas + columnas extra dinámicas
-
-- Sort, filter inline, paginación
-
-- Panel de visibilidad de columnas (persistido en BD)
-
-- Fusión de columnas extra en vista unificada
-
-
-
-**Días 17-18: ExtractoTable — edición**
-
-- `EditableCell`: doble clic → Enter confirma, Esc cancela
-
-- Solo columnas autorizadas editables
-
-- Checkbox y Flag por fila con visual
-
-- `AuditCellModal`: historial completo de una celda
-
-- Formulario de nueva fila
-
-
-
-**Días 19-20: Vistas completas**
-
-- `ExtractosPage`: vista unificada con columnas Titular + Cuenta + Divisa
-
-- `TitularDetailPage`: tabs por titular
-
-- `CuentaDetailPage`: KPIs + tabla + botones de acción
-
-
-
-> **Entregable:** Tabla de extractos completamente funcional con edición, checkbox, flag, auditoría y vistas múltiples.
-
-
-
----
-
-
-
-### Fase 4 — Importación (4 días)
-
-
-
-**Días 21-22: Backend**
-
-- `POST /api/importacion/validar`: retorna `{ filas_ok, filas_error, resumen }`
-
-- `POST /api/importacion/confirmar`: bulk insert + auditoría
-
-- Detección automática de separador
-
-- Parseo de múltiples formatos de fecha
-
-- Mapeo de columnas extra
-
-- Funciona igual para cuentas bancarias y efectivo
-
-
-
-**Días 23-24: Frontend Wizard**
-
-- Step 1: textarea + preview tiempo real
-
-- Step 2: mapeo con preload de formato + columnas extra dinámicas
-
-- Step 3: tabla ✓/✗, errores en rojo, mensajes específicos
-
-- Step 4: resumen + confirmación + feedback
-
-
-
-> **Entregable:** Importación completa con validación visual y manejo de errores.
-
-
-
----
-
-
-
-### Fase 5 — Dashboards (6 días)
-
-
-
-**Días 25-26: Backend**
-
-- `GET /api/dashboard/principal`
-
-- `GET /api/dashboard/evolucion` (períodos 1m/3m/6m/9m/12m/18m/24m, diario vs semanal)
-
-- `GET /api/dashboard/titular/{id}`
-
-- Conversión de divisas via `TiposCambioService`
-
-
-
-**Días 27-28: Frontend Dashboard Principal**
-
-- KPI cards, `SaldoPorDivisaCard`, `DivisaSelector`
-
-- Tabla de saldos por titular
-
-- `EvolucionChart`: tres líneas, selector de período, colores desde CONFIGURACION
-
-
-
-**Días 29-30: Frontend Dashboard Titular**
-
-- Mismo layout filtrado por titular
-
-- Tabs de cuentas con saldo individual
-
-- Control de acceso: si `puede_ver_dashboard = false` → redirige
-
-
-
-> **Entregable:** Dashboards global y por titular con gráficas y conversión multi-divisa.
-
-
-
----
-
-
-
-### Fase 6 — Tipos de Cambio (2 días)
-
-
-
-**Días 31-32:**
-
-- `TiposCambioService`: ExchangeRate-API + cache + fallback
-
-- Hangfire `SyncTiposCambioJob` cada 12h
-
-- Hangfire `LimpiezaRefreshTokensJob` cada día
-
-- ConfiguracionPage (parcial): tasas actuales, sync manual, edición manual, añadir divisa
-
-- Indicador visual si tasas tienen >24h de antigüedad
-
-
-
-> **Entregable:** Tipos de cambio funcionando con sync automático y gestión desde UI.
-
-
-
----
-
-
-
-### Fase 7 — Alertas de Saldo Bajo (3 días)
-
-
-
-**Días 33-34: Backend**
-
-- `AlertaService.EvaluarSaldoPost()` llamado automáticamente en cada Create/Update de extracto
-
-- `EmailService` con MailKit: template HTML con link a la cuenta
-
-- Lectura de `app_base_url` desde CONFIGURACION para construir el link
-
-
-
-**Día 35: Frontend**
-
-- AlertasPage: crear/editar/eliminar alertas + asignación de destinatarios + saldo mínimo global
-
-- `alertasStore`: carga cuentas bajo mínimo al iniciar
-
-- `AlertBanner`: banner top dismissible
-
-- Badge en sidebar
-
-
-
-> **Entregable:** Alertas automáticas por email y notificación in-app.
-
-
-
----
-
-
-
-### Fase 8 — Auditoría UI (2 días)
-
-
-
-**Días 36-37:**
-
-- AuditoriaPage: tabla paginada con todos los filtros
-
-- Expandir fila para ver valor antes/después
-
-- Referencia de celda legible (A1 = Fecha, B1 = Concepto...)
-
-- Exportar CSV con filtros aplicados
-
-
-
-> **Entregable:** Admin ve el historial completo de todos los cambios y puede exportarlo.
-
-
-
----
-
-
-
-### Fase 9 — Backups, Exportaciones y Watchdog (5 días)
-
-
-
-**Días 38-39: Watchdog Service**
-
-- Proyecto `AtlasBalance.Watchdog` completo como Windows Service
-
-- `POST /watchdog/restaurar-backup`: para API → pg_restore → reinicia API
-
-- `POST /watchdog/actualizar-app`: para → reemplaza → reinicia
-
-- `GET /api/sistema/estado` en backend principal para polling
-
-
-
-**Días 40-41: Backups**
-
-- Hangfire `BackupWeeklyJob`: pg_dump, naming, limpieza de retención
-
-- BackupsPage: lista + backup manual + restaurar con ConfirmModal doble
-
-- `LoadingOverlay` con polling durante restauración → redirección al login
-
-
-
-**Día 42: Exportaciones**
-
-- Hangfire `ExportMensualJob`: XLSX con ClosedXML
-
-- `POST /api/exportaciones/manual`: generación on-demand
-
-- ExportacionesPage: historial + descarga + botón manual por cuenta
-
-- Notificaciones admin en sidebar
-
-
-
-> **Entregable:** Backups automáticos, restauración desde UI, exportaciones mensuales y manuales.
-
-
-
----
-
-
-
-### Fase 10 — Actualización de App (2 días)
-
-
-
-**Días 43-44:**
-
-- `ActualizacionService.CheckVersionDisponible()`
-
-- Badge en sidebar para admin
-
-- Flujo completo: botón → Watchdog → polling → login con mensaje
-
-- Migraciones automáticas al reiniciar
-
-
-
-> **Entregable:** Admin actualiza la app desde la UI con un clic.
-
-
-
----
-
-
-
-### Fase 11 — Papelera y Configuración Completa (2 días)
-
-
-
-**Días 45-46:**
-
-- `PapeleraPage`: tabs por entidad, botón restaurar, auditoría de restauración
-
-- `ConfiguracionPage` completa:
-
-  - SMTP: todos los campos + botón "Enviar email de prueba"
-
-  - URL base, rutas backup/export
-
-  - Divisas activas + añadir nueva
-
-  - Tipos de cambio
-
-  - Colores del dashboard
-
-  - Sistema: versión, actualizar
-
-  - **Integraciones**: gestión de tokens OpenClaw (incluida en esta sección)
-
-
-
-> **Entregable:** Papelera funcional, configuración completa del sistema, interfaz de gestión de tokens OpenClaw.
-
-
-
----
-
-
-
-### Fase 12 — Integración OpenClaw (3 días)
-
-
-
-**Días 47-48: Backend**
-
-- Tablas: `INTEGRATION_TOKENS`, `INTEGRATION_PERMISSIONS`, `AUDITORIA_INTEGRACIONES`
-
-- `IntegrationAuthMiddleware`: valida Bearer token, hashea con SHA-256 para comparar
-
-- `IntegrationAuthorizationService`: filtra datos por permisos del token
-
-- `IntegrationTokenService`: generación, validación, revocación
-
-- Todos los endpoints `GET /api/integration/openclaw/*`
-
-- Rate limiting: 100 req/min por token → 429
-
-- Registro automático de cada request en `AUDITORIA_INTEGRACIONES`
-
-
-
-**Día 49: Frontend + Gestión de Tokens**
-
-- `TokenList`, `CreateTokenModal`, `TokenCreatedModal` (muestra token una sola vez)
-
-- `TokenPermissionsEditor`: selector jerárquico titular/cuenta
-
-- `IntegrationAuditTable` en AuditoriaPage (nueva pestaña)
-
-- Métricas del token: requests totales, % exitosos, tiempo promedio
-
-
-
-> **Entregable:** OpenClaw puede consultar datos financieros en tiempo real. Admin gestiona tokens desde la UI.
-
-
-
----
-
-
-
-### Fase 13 — Polish, Seguridad y Responsive (1 día)
-
-
-
-**Día 50:**
-
-- Dark/light mode: verificar todos los componentes
-
-- Responsive: tablet (sidebar colapsa), mobile (bottom nav)
-
-- Revisar CSRF en todos los endpoints de mutación
-
-- Verificar índices de BD en migraciones
-
-- Error boundaries en React
-
-- Mensajes de error consistentes (toast notifications)
-
-- Estados vacíos bien diseñados
-
-- Página 404, skeleton loaders
-
-- Verificar que datos sensibles no aparecen en logs
-
-- Verificar que token de integración nunca aparece en logs (solo el hash)
-
-
-
-> **Entregable:** App completamente pulida, segura, responsive y lista para producción.
-
-
-
----
-
-
-
-### Resumen de Fases
-
-
-
-| Fase | Descripción | Días |
-
-|------|-------------|------|
-
-| 0 | Scaffolding e Infraestructura | 4 |
-
-| 1 | Auth y Usuarios | 5 |
-
-| 2 | Titulares y Cuentas | 3 |
-
-| 3 | Extractos (Tabla Excel-like) | **8** |
-
-| 4 | Importación | 4 |
-
-| 5 | Dashboards | 6 |
-
-| 6 | Tipos de Cambio | 2 |
-
-| 7 | Alertas de Saldo Bajo | 3 |
-
-| 8 | Auditoría UI | 2 |
-
-| 9 | Backups, Exportaciones y Watchdog | 5 |
-
-| 10 | Actualización de App | 2 |
-
-| 11 | Papelera y Configuración Completa | 2 |
-
-| **12** | **Integración OpenClaw** | **3** |
-
-| 13 | Polish, Seguridad y Responsive | 1 |
-
-| **TOTAL** | | **50 días** |
-
-
-
----
-
-
 
 ## 12. Matriz de Permisos
 
@@ -4680,7 +3736,7 @@ El cache de scope se invalida al cambiar `PERMISOS_USUARIO`
 
 | 8 | **Período 9m y 18m añadidos** a todos los endpoints | Estaban en la descripción pero faltaban en la spec de API |
 
-| 9 | **HTTPS con mkcert** en lugar de HTTP o certificado autofirmado | Una configuración inicial → cookies httpOnly seguras → sin advertencias de navegador para siempre |
+| 9 | **HTTPS obligatorio en el servidor** en lugar de HTTP plano | El instalador genera un certificado local (modo directo) o deja el TLS al proxy inverso (modo proxy) → cookies httpOnly seguras → sin advertencias de navegador |
 
 | 10 | **Windows Service** en lugar de IIS o consola | Arranque automático, reinicio automático si falla, scripteable para actualizaciones |
 
@@ -4714,8 +3770,6 @@ El cache de scope se invalida al cambiar `PERMISOS_USUARIO`
 
 
 
-*Documento compilado: Abril 2026 — Versión 3.0*
+*Documento: V-03.03 — Especificación funcional y de esquema vigente*
 
-*Estado: LISTO PARA DESARROLLO CON CLAUDE CODE*
-
-*Próximo paso: Comenzar Fase 0 — Scaffolding e Infraestructura*
+*La fuente de verdad del esquema es el código: `Models/Entities.cs`, `Data/AppDbContext.cs` y `Migrations/`.*

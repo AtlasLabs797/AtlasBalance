@@ -11,6 +11,27 @@ La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el val
 
 # Documentacion tecnica
 
+## 2026-12-04 - V-03.03 - Limpieza del repositorio (A, B y D)
+
+### Que
+
+- Endpoints retirados por no tener consumidor (frontend, scripts ni Watchdog): `GET /api/sistema/version-actual`, `/salud`, `/metricas`; `GET /api/revision/settings`; `POST /api/importacion/validar`, `/confirmar`; `GET /api/importacion/lotes/{id}/filas`; `GET/PUT /api/usuarios/{id}/permisos[/cuenta/{cuentaId}]`; `GET/POST/DELETE /api/usuarios/{id}/emails`; `GET/PUT /api/integraciones/tokens/{id}`, `GET /api/integraciones/tokens/{id}/auditoria`; `GET /api/cuentas/{id}/resumen`; `DELETE /api/extractos/{id}`. Permisos y emails se escriben solo con `PUT /api/usuarios/{id}`.
+- Codigo muerto retirado: `BackupWeeklyJob` (se mantiene `RemoveIfExists("backup-weekly")`), `ConfiguracionRepository`, `PassthroughSecretProtector`, `IsOpenRouterAutoModel`, `IActualizacionService.GetVersionActualAsync`, `ImportacionService.ListarLoteFilasAsync`.
+- Helpers comunes nuevos (backend): `Authorization/ClaimsPrincipalExtensions` (`TryGetUserId`, `GetUserIdOrNull`; NameIdentifier con fallback a `sub`), `Services/TextNormalization.NormalizeOptionalText`, `Services/JsonArrayParser.ParseStringArray`, `Services/PreferenciaUsuarioCuentaExtensions.SameScope`, `Services/PeriodoHelper` (`Normalize` con fallback por llamador, `GetMeses`, `GetStart`) y `DTOs/PaginatedResponseFactory` (`CalculateTotalPages`, `Create<T>`).
+- Contrato de paginacion: `totalPages` es 0 cuando `total` es 0 en todos los endpoints paginados (antes `/api/paises` devolvia 1). Lo fija `ContratoApiPaginacionTests.Paises_Should_Devolver_TotalPages_Cero_Cuando_No_Hay_Resultados`.
+- Frontend: `components/common/Pagination.tsx` (mismo marcado `div.users-pagination` que las 14 copias), `components/dashboard/EvolucionCard.tsx`, `components/configuracion/{DecimalField,NumberField,ChartColorField}.tsx`, `utils/importacion.ts` (helpers puros de `ImportacionPage`), `parseDecimalInput` en `utils/formatters.ts` y `UpdateExtractoPayload` en `types/index.ts`. Se retiran los alias CSS `--chart-series-*`, `--chart-ingresos/egresos/saldo` y `--chart-color-*`.
+- Scripts: fuera del paquete `Deploy-RlsHotfix.ps1` y `Grant-OwnerBypassRls.ps1`; borrados `Start-LocalDev.ps1`, `protect-main-branch.ps1`, `setup-https.ps1` y `backup-manual.ps1`.
+
+### Por que
+
+- Menos superficie de API autenticada que mantener y auditar, y una sola implementacion de reglas que estaban copiadas en 5-17 sitios (lectura del usuario, paginacion, periodos), donde ya habia divergido el caso `total == 0`.
+
+### Como se verifico
+
+- Suite backend completa (API + cache) comparada por nombre de test con la linea base previa a la limpieza: sin fallos nuevos. Frontend: lint, 322 tests unitarios y build. Alineacion de versiones y tests de scripts de CI.
+- No unificado a proposito: `LogScrubber` de API y Watchdog (no son equivalentes con `
+` ni separadores Unicode), `ImportacionService.ParseJsonList` (devuelve lista vacia y usa snake_case), `parseDecimalInput` de Configuracion (otra semantica) y el contrato `paginas_totales` de OpenClaw.
+
 ## 2026-12-04 - V-03.03 - Importacion: duplicados, huella v3 y continuidad del saldo
 
 Este bloque describe el estado vigente desde V-03.03 de la deteccion de duplicados y del aviso de continuidad del saldo en la importacion de extractos. Cierra los siete huecos H1-H7 del plan `Documentacion/PLAN_IMPORTACION_DUPLICADOS_Y_SALDO_V-03.03.txt`. No hay migraciones de esquema: ni el modelo ni el snapshot cambian.

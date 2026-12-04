@@ -102,14 +102,7 @@ public sealed class ConciliacionService : IConciliacionService
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        return new PaginatedResponse<MovimientoEsperadoResponse>
-        {
-            Data = await MapMovimientosAsync(rows, cancellationToken),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        };
+        return PaginatedResponseFactory.Create(await MapMovimientosAsync(rows, cancellationToken), total, page, pageSize);
     }
 
     public async Task<MovimientoEsperadoResponse> CrearMovimientoEsperadoAsync(
@@ -137,8 +130,8 @@ public sealed class ConciliacionService : IConciliacionService
             FechaEsperada = request.FechaEsperada,
             Monto = request.Monto,
             Divisa = string.IsNullOrWhiteSpace(request.Divisa) ? cuenta.Divisa : request.Divisa.Trim().ToUpperInvariant(),
-            Referencia = NormalizeOptionalText(request.Referencia),
-            Concepto = NormalizeOptionalText(request.Concepto),
+            Referencia = TextNormalization.NormalizeOptionalText(request.Referencia),
+            Concepto = TextNormalization.NormalizeOptionalText(request.Concepto),
             Estado = "pendiente",
             Origen = string.IsNullOrWhiteSpace(request.Origen) ? "manual" : request.Origen.Trim().ToLowerInvariant(),
             UsuarioCreacionId = usuarioId,
@@ -199,14 +192,7 @@ public sealed class ConciliacionService : IConciliacionService
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        return new PaginatedResponse<ConciliacionResponse>
-        {
-            Data = await MapConciliacionesAsync(rows, cancellationToken),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        };
+        return PaginatedResponseFactory.Create(await MapConciliacionesAsync(rows, cancellationToken), total, page, pageSize);
     }
 
     // R-3 (seccion 9): ordenacion de los movimientos esperados. El caso por
@@ -460,7 +446,7 @@ public sealed class ConciliacionService : IConciliacionService
         }
 
         conciliacion.Estado = estado;
-        conciliacion.Observacion = NormalizeOptionalText(request.Observacion);
+        conciliacion.Observacion = TextNormalization.NormalizeOptionalText(request.Observacion);
         conciliacion.FechaModificacion = DateTime.UtcNow;
         movimiento.Estado = estado;
         movimiento.FechaModificacion = DateTime.UtcNow;
@@ -783,12 +769,6 @@ public sealed class ConciliacionService : IConciliacionService
         return normalized is "pendiente" or "sugerida" or "conciliada" or "excepcion" or "resuelta"
             ? normalized
             : null;
-    }
-
-    private static string? NormalizeOptionalText(string? value)
-    {
-        var normalized = value?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 
     private static string NormalizeForMatch(string? value)

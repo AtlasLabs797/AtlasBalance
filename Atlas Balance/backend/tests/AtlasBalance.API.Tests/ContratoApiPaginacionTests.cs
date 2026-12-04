@@ -363,6 +363,25 @@ public sealed class ContratoApiPaginacionTests
     }
 
     [Fact]
+    public async Task Paises_Should_Devolver_TotalPages_Cero_Cuando_No_Hay_Resultados()
+    {
+        await using var db = BuildDbContext();
+
+        var controller = new PaisesController(db, TestUserAccess.Create(db), TestAuditService.Create(db))
+        {
+            ControllerContext = BuildControllerContext(Guid.NewGuid())
+        };
+
+        var result = await controller.Listar(cancellationToken: CancellationToken.None);
+
+        var page = result.Should().BeOfType<OkObjectResult>().Subject.Value
+            .Should().BeOfType<PaginatedResponse<PaisResponse>>().Subject;
+
+        page.Total.Should().Be(0);
+        page.TotalPages.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Auditoria_Should_Admitir_SortBy_Y_SortDir()
     {
         await using var db = BuildDbContext();
@@ -697,15 +716,6 @@ public sealed class ContratoApiPaginacionTests
             HasPermissions = true,
             HasGlobalAccess = true
         });
-
-    private sealed class NoOpPlazoFijoService : IPlazoFijoService
-    {
-        public Task<int> ProcesarVencimientosAsync(DateOnly hoy, CancellationToken cancellationToken)
-            => Task.FromResult(0);
-
-        public Task<PlazoFijoResponse> RenovarAsync(Guid cuentaId, RenovarPlazoFijoRequest request, Guid? actorUserId, HttpContext httpContext, CancellationToken cancellationToken)
-            => Task.FromResult(new PlazoFijoResponse { CuentaId = cuentaId });
-    }
 
     private sealed class StubUserAccessService : IUserAccessService
     {

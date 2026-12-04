@@ -199,7 +199,7 @@ public sealed class RevisionService : IRevisionService
             Total = total,
             Page = page,
             PageSize = pageSize,
-            TotalPages = total == 0 ? 0 : (int)Math.Ceiling(total / (double)pageSize)
+            TotalPages = PaginatedResponseFactory.CalculateTotalPages(total, pageSize)
         };
     }
 
@@ -617,7 +617,7 @@ public sealed class RevisionService : IRevisionService
             Total = total,
             Page = page,
             PageSize = pageSize,
-            TotalPages = total == 0 ? 0 : (int)Math.Ceiling(total / (double)pageSize)
+            TotalPages = PaginatedResponseFactory.CalculateTotalPages(total, pageSize)
         };
     }
 

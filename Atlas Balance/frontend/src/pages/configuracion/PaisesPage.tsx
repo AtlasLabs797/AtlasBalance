@@ -4,6 +4,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import Modal from '@/components/common/Modal';
 import { PageSizeSelect } from '@/components/common/PageSizeSelect';
+import { Pagination } from '@/components/common/Pagination';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -352,23 +353,13 @@ export default function PaisesPage() {
             </div>
           ) : null}
 
-          <div className="users-pagination">
-            <button
-              type="button"
-              onClick={() => setPage((current) => Math.max(1, current - 1))}
-              disabled={page <= 1}
-            >
-              Anterior
-            </button>
-            <span>Página {page} / {totalPages}</span>
-            <button
-              type="button"
-              onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-              disabled={page >= totalPages}
-            >
-              Siguiente
-            </button>
-          </div>
+          <Pagination
+            label={<>Página {page} / {totalPages}</>}
+            onPrev={() => setPage((current) => Math.max(1, current - 1))}
+            onNext={() => setPage((current) => Math.min(totalPages, current + 1))}
+            prevDisabled={page <= 1}
+            nextDisabled={page >= totalPages}
+          />
         </div>
       </div>
 

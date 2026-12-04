@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Models;
@@ -173,14 +174,7 @@ public sealed class CuentasController : ControllerBase
                 })
             .ToList();
 
-        return Ok(new PaginatedResponse<CuentaListItemResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(data, total, page, pageSize));
     }
 
     [HttpGet("{id:guid}")]
@@ -265,7 +259,7 @@ public sealed class CuentasController : ControllerBase
             TipoCuenta = validation.TipoCuenta,
             EsEfectivo = validation.TipoCuenta == TipoCuenta.EFECTIVO,
             Activa = request.Activa,
-            Notas = NormalizeOptionalText(request.Notas),
+            Notas = TextNormalization.NormalizeOptionalText(request.Notas),
             FechaCreacion = DateTime.UtcNow
         };
 
@@ -282,14 +276,14 @@ public sealed class CuentasController : ControllerBase
                 InteresPrevisto = validation.PlazoFijo.InteresPrevisto,
                 Renovable = validation.PlazoFijo.Renovable,
                 Estado = EstadoPlazoFijo.ACTIVO,
-                Notas = NormalizeOptionalText(validation.PlazoFijo.Notas),
+                Notas = TextNormalization.NormalizeOptionalText(validation.PlazoFijo.Notas),
                 FechaCreacion = DateTime.UtcNow
             });
         }
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             validation.TipoCuenta == TipoCuenta.PLAZO_FIJO ? "cuenta_plazo_fijo_creada" : "cuenta_creada",
             "CUENTAS",
             cuenta.Id,
@@ -356,7 +350,7 @@ public sealed class CuentasController : ControllerBase
         cuenta.TipoCuenta = validation.TipoCuenta;
         cuenta.EsEfectivo = validation.TipoCuenta == TipoCuenta.EFECTIVO;
         cuenta.Activa = request.Activa;
-        cuenta.Notas = NormalizeOptionalText(request.Notas);
+        cuenta.Notas = TextNormalization.NormalizeOptionalText(request.Notas);
 
         if (validation.TipoCuenta == TipoCuenta.PLAZO_FIJO && validation.PlazoFijo is not null)
         {
@@ -377,7 +371,7 @@ public sealed class CuentasController : ControllerBase
             plazo.FechaVencimiento = validation.PlazoFijo.FechaVencimiento!.Value;
             plazo.InteresPrevisto = validation.PlazoFijo.InteresPrevisto;
             plazo.Renovable = validation.PlazoFijo.Renovable;
-            plazo.Notas = NormalizeOptionalText(validation.PlazoFijo.Notas);
+            plazo.Notas = TextNormalization.NormalizeOptionalText(validation.PlazoFijo.Notas);
             plazo.FechaModificacion = DateTime.UtcNow;
             if (plazo.Estado == EstadoPlazoFijo.VENCIDO && plazo.FechaVencimiento > DateOnly.FromDateTime(DateTime.UtcNow.Date))
             {
@@ -389,7 +383,7 @@ public sealed class CuentasController : ControllerBase
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             validation.TipoCuenta == TipoCuenta.PLAZO_FIJO ? "cuenta_plazo_fijo_actualizada" : "cuenta_actualizada",
             "CUENTAS",
             cuenta.Id,
@@ -411,7 +405,7 @@ public sealed class CuentasController : ControllerBase
 
         try
         {
-            var result = await _plazoFijoService.RenovarAsync(id, request, GetCurrentUserId(), HttpContext, cancellationToken);
+            var result = await _plazoFijoService.RenovarAsync(id, request, User.GetUserIdOrNull(), HttpContext, cancellationToken);
             return Ok(result);
         }
         // SEC V-02.09: KeyNotFoundException aqui es un mensaje fijo del servicio
@@ -448,7 +442,7 @@ public sealed class CuentasController : ControllerBase
         }
 
         var previous = cuenta.Notas;
-        cuenta.Notas = NormalizeOptionalText(request.Notas);
+        cuenta.Notas = TextNormalization.NormalizeOptionalText(request.Notas);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
@@ -475,10 +469,10 @@ public sealed class CuentasController : ControllerBase
 
         cuenta.Activa = false;
         cuenta.DeletedAt = DateTime.UtcNow;
-        cuenta.DeletedById = GetCurrentUserId();
+        cuenta.DeletedById = User.GetUserIdOrNull();
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "cuenta_eliminada", "CUENTAS", cuenta.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "cuenta_eliminada", "CUENTAS", cuenta.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Cuenta eliminada" });
     }
@@ -498,7 +492,7 @@ public sealed class CuentasController : ControllerBase
         cuenta.Activa = true;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "cuenta_restaurada", "CUENTAS", cuenta.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "cuenta_restaurada", "CUENTAS", cuenta.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Cuenta restaurada" });
     }
@@ -525,12 +519,6 @@ public sealed class CuentasController : ControllerBase
 
         // B-15: desempate estable por clave primaria, despues del campo pedido.
         return ((IOrderedQueryable<Cuenta>)ordered).ThenBy(c => c.Id);
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
     }
 
     private async Task<CuentaValidationResult> ValidateCuentaRequestAsync(
@@ -674,12 +662,6 @@ public sealed class CuentasController : ControllerBase
                  (p.CuentaId == null || p.CuentaId == cuenta.Id) &&
                  (p.TitularId == null || p.TitularId == cuenta.TitularId),
             cancellationToken);
-    }
-
-    private static string? NormalizeOptionalText(string? value)
-    {
-        var normalized = value?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 
     private static TipoCuenta ResolveTipoCuenta(Cuenta cuenta)

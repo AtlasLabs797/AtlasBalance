@@ -232,16 +232,6 @@ public sealed class BackupSchedulerJobTests
         return new AppDbContext(options);
     }
 
-    private sealed class FakeClock : IClock
-    {
-        public FakeClock(DateTime utcNow)
-        {
-            UtcNow = utcNow;
-        }
-
-        public DateTime UtcNow { get; }
-    }
-
     private sealed class FakeBackupService : IBackupService
     {
         public int CreateCalls { get; private set; }

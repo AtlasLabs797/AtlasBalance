@@ -262,14 +262,11 @@ public sealed class ImportacionService : IImportacionService
             .Where(x => cuentaIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, cancellationToken);
 
-        return new PaginatedResponse<ImportacionLoteResponse>
-        {
-            Data = lotes.Select(x => MapLote(x, cuentas.TryGetValue(x.CuentaId, out var c) ? c.Nombre : null, cuentas.TryGetValue(x.CuentaId, out var cv) ? cv.Divisa : null)).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        };
+        return PaginatedResponseFactory.Create(
+            lotes.Select(x => MapLote(x, cuentas.TryGetValue(x.CuentaId, out var c) ? c.Nombre : null, cuentas.TryGetValue(x.CuentaId, out var cv) ? cv.Divisa : null)).ToList(),
+            total,
+            page,
+            pageSize);
     }
 
     public async Task<ImportacionLoteDetalleResponse> CrearLoteAsync(
@@ -327,7 +324,7 @@ public sealed class ImportacionService : IImportacionService
             CuentaId = cuenta.Id,
             UsuarioCreadorId = usuarioId,
             TipoOrigen = NormalizeTipoOrigen(request.TipoOrigen),
-            NombreArchivo = NormalizeOptionalText(request.NombreArchivo),
+            NombreArchivo = TextNormalization.NormalizeOptionalText(request.NombreArchivo),
             TamanioBytes = declaredSize,
             Sha256 = rawHash,
             Separador = HumanSeparator(separator),
@@ -893,7 +890,7 @@ public sealed class ImportacionService : IImportacionService
                     lote.CuentaId,
                     extractos_revertidos = updateCount,
                     conciliaciones_invalidadas = conciliacionesAInvalidar.Count,
-                    motivo = NormalizeOptionalText(request.Motivo)
+                    motivo = TextNormalization.NormalizeOptionalText(request.Motivo)
                 }, SnakeCaseJsonOptions),
                 cancellationToken);
 
@@ -1249,7 +1246,7 @@ public sealed class ImportacionService : IImportacionService
 
         var saldoAnterior = latest?.Saldo ?? 0m;
         var saldoActual = saldoAnterior + signedAmount;
-        var concepto = NormalizeOptionalText(request.Concepto)
+        var concepto = TextNormalization.NormalizeOptionalText(request.Concepto)
             ?? (tipo == "EGRESO" ? "Salida plazo fijo" : "Entrada plazo fijo");
 
         var extracto = new Extracto
@@ -2021,12 +2018,6 @@ public sealed class ImportacionService : IImportacionService
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value));
         return Convert.ToHexString(bytes).ToLowerInvariant();
-    }
-
-    private static string? NormalizeOptionalText(string? value)
-    {
-        var normalized = value?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 
     private async Task<bool> TryAcquireAdvisoryXactLockAsync(string lockKey, CancellationToken cancellationToken)

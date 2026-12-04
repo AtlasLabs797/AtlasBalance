@@ -27,13 +27,13 @@ import { useAuthStore } from '@/stores/authStore';
 import { usePaisScopeStore } from '@/stores/paisScopeStore';
 import { usePermisosStore } from '@/stores/permisosStore';
 import { IMPORTACION_COMPLETADA_EVENT } from '@/utils/appEvents';
-import type { AuditCellEntry, CuentaResumenKpi, Extracto, ExtractoDesgloseResumen, PaginatedResponse, PeriodoDashboard } from '@/types';
+import type { AuditCellEntry, CuentaResumenKpi, Extracto, ExtractoDesgloseResumen, PaginatedResponse, PeriodoDashboard, UpdateExtractoPayload } from '@/types';
 // S-2: la REGLA de columnas del administrador (`columnas_restringidas`) y la
 // PREFERENCIA del usuario (`columnas_visibles`) son conjuntos distintos. El
 // conjunto efectivo es la interseccion: el usuario solo puede estrechar.
 import { columnasExcluidasPorAdmin, columnasPermitidas } from '@/utils/columnasPermitidas';
 import { extractErrorMessage } from '@/utils/errorMessage';
-import { formatCurrency, formatDate, formatDateTime, parseEuropeanNumber } from '@/utils/formatters';
+import { formatCurrency, formatDate, formatDateTime, parseDecimalInput } from '@/utils/formatters';
 import { computeBulkFlagToggle } from '@/utils/bulkFlagToggle';
 import { hoy } from '@/utils/hoy';
 import { rangoMostrado } from '@/utils/paginacion';
@@ -48,15 +48,6 @@ interface LoteExtractosResponse {
   message: string;
 }
 
-interface UpdateExtractoPayload {
-  fecha?: string;
-  concepto?: string;
-  comentarios?: string;
-  monto?: number;
-  saldo?: number;
-  columnas_extra?: Record<string, string>;
-}
-
 const PLAZO_ESTADO_LABELS: Record<string, string> = {
   ACTIVO: 'Activo',
   PROXIMO_VENCER: 'Próximo a vencer',
@@ -64,15 +55,6 @@ const PLAZO_ESTADO_LABELS: Record<string, string> = {
   RENOVADO: 'Renovado',
   CANCELADO: 'Cancelado',
 };
-
-function parseDecimalInput(value: string, fieldLabel: string): number {
-  const parsed = parseEuropeanNumber(value);
-  if (parsed === null) {
-    throw new Error(`${fieldLabel} debe ser numérico. Ejemplo: 1.234,56.`);
-  }
-
-  return parsed;
-}
 
 function getDateOnlyDiffDays(value: string): number {
   const [year, month, day] = value.split('-').map(Number);

@@ -35,9 +35,21 @@ const fuentes: Record<Clave, string> = {
   importacion: readFileSync(new URL(RUTAS.importacion, import.meta.url), 'utf8'),
 };
 
-const sourceFile = ts.createSourceFile(
-  'ConfiguracionPage.tsx',
-  fuentes.configuracion,
+// Los helpers puros de ImportacionPage se movieron a src/utils/importacion.ts.
+const fuenteHelperImportacion = readFileSync(
+  new URL('../../src/utils/importacion.ts', import.meta.url),
+  'utf8',
+);
+
+// El campo de color (con su validador) se movio a
+// src/components/configuracion/ChartColorField.tsx.
+const fuenteCampoColor = readFileSync(
+  new URL('../../src/components/configuracion/ChartColorField.tsx', import.meta.url),
+  'utf8',
+);
+const sourceFileCampoColor = ts.createSourceFile(
+  'ChartColorField.tsx',
+  fuenteCampoColor,
   ts.ScriptTarget.ES2020,
   true,
   ts.ScriptKind.TSX,
@@ -49,10 +61,10 @@ function normalizar(texto: string): string {
 
 // Textos visibles de un archivo: literales de cadena (incluidas las partes de
 // una plantilla) y texto JSX. Los comentarios quedan fuera.
-function textosVisibles(clave: Clave): string[] {
+function textosVisibles(clave: Clave, fuenteAlternativa?: string): string[] {
   const file = ts.createSourceFile(
     `${clave}.tsx`,
-    fuentes[clave],
+    fuenteAlternativa ?? fuentes[clave],
     ts.ScriptTarget.ES2020,
     true,
     ts.ScriptKind.TSX,
@@ -86,7 +98,9 @@ const visibles: Record<Clave, string[]> = {
   paises: textosVisibles('paises'),
   configuracion: textosVisibles('configuracion'),
   alertas: textosVisibles('alertas'),
-  importacion: textosVisibles('importacion'),
+  // Los textos de estado de las filas (p.ej. "Válida") viven ahora en el
+  // helper compartido que usa la pagina.
+  importacion: textosVisibles('importacion', `${fuentes.importacion}\n${fuenteHelperImportacion}`),
 };
 
 const blob: Record<Clave, string> = {
@@ -281,6 +295,20 @@ test('los errores genericos dicen que fallo y que hacer a continuacion', () => {
 
 test('los cuatro pantallas siguen usando el helper de errores de la app', () => {
   for (const pagina of Object.keys(fuentes) as Clave[]) {
+    if (pagina === 'importacion') {
+      // La pagina ya no llama a extractErrorMessage directamente: usa
+      // getApiErrorMessage, que vive en src/utils/importacion.ts y delega en el.
+      assert.ok(
+        fuentes.importacion.includes("from '@/utils/importacion'") &&
+          fuentes.importacion.includes('getApiErrorMessage'),
+        'importacion debe usar getApiErrorMessage del helper de errores de la app.'
+      );
+      assert.ok(
+        fuenteHelperImportacion.includes('extractErrorMessage'),
+        'src/utils/importacion.ts debe delegar en extractErrorMessage (muestra el mensaje del backend cuando existe).'
+      );
+      continue;
+    }
     assert.ok(
       fuentes[pagina].includes('extractErrorMessage'),
       `${pagina} debe usar extractErrorMessage (muestra el mensaje del backend cuando existe).`
@@ -301,7 +329,7 @@ function patronValidadorColor(): RegExp {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'COLOR_HEX_PATTERN') {
       if (node.initializer && ts.isRegularExpressionLiteral(node.initializer)) {
         // El texto del nodo incluye las barras: /patron/flags
-        const bruto = node.initializer.getText(sourceFile);
+        const bruto = node.initializer.getText(sourceFileCampoColor);
         const ultimo = bruto.lastIndexOf('/');
         patron = bruto.slice(1, ultimo);
       }
@@ -309,8 +337,8 @@ function patronValidadorColor(): RegExp {
     }
     ts.forEachChild(node, visit);
   };
-  visit(sourceFile);
-  assert.ok(patron, 'No se encuentra el patron COLOR_HEX_PATTERN en ConfiguracionPage.tsx.');
+  visit(sourceFileCampoColor);
+  assert.ok(patron, 'No se encuentra el patron COLOR_HEX_PATTERN en ChartColorField.tsx.');
   return new RegExp(patron);
 }
 
@@ -327,7 +355,8 @@ test('el validador de color acepta solo hexadecimales validos', () => {
 });
 
 test('el campo de color explica el formato esperado y usa el color del tema por defecto', () => {
-  const fuente = fuentes.configuracion;
+  // El campo de color vive ahora en su propio componente; la pagina lo usa.
+  const fuente = fuenteCampoColor;
 
   assert.ok(
     fuente.includes('El color no es válido. Escribe un hexadecimal como #1A2B3C (o #fff)'),
@@ -338,12 +367,18 @@ test('el campo de color explica el formato esperado y usa el color del tema por 
     'El campo de color debe indicar que vacio significa color del tema.'
   );
   assert.ok(
-    !fuente.includes("'#43B430'"),
+    !fuente.includes("'#43B430'") && !fuentes.configuracion.includes("'#43B430'"),
     'El color por defecto no puede ser un hex escrito a mano: debe salir del token del tema.'
   );
   assert.ok(
-    fuente.includes("'--chart-5'") && fuente.includes("'--chart-7'") && fuente.includes("'--chart-1'"),
+    fuentes.configuracion.includes("'--chart-5'") &&
+      fuentes.configuracion.includes("'--chart-7'") &&
+      fuentes.configuracion.includes("'--chart-1'"),
     'Los colores por defecto deben salir de los tokens de grafico.'
+  );
+  assert.ok(
+    fuentes.configuracion.includes('<ChartColorField'),
+    'ConfiguracionPage debe seguir pintando el campo de color compartido.'
   );
 });
 
@@ -367,7 +402,7 @@ test('el guardado comprueba el color antes de enviar la configuracion', () => {
 
 // El patron se usa tambien al escribir, para marcar el campo como invalido.
 test('el campo de color marca aria-invalid cuando el valor no es valido', () => {
-  const fuente = fuentes.configuracion;
+  const fuente = fuenteCampoColor;
   assert.ok(fuente.includes('aria-invalid={invalid}'), 'El input de color debe marcar aria-invalid.');
   assert.ok(fuente.includes('role="alert"'), 'El error del campo de color debe anunciarse como alerta.');
 });

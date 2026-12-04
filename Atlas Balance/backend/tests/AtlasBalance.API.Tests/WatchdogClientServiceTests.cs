@@ -173,29 +173,4 @@ public class WatchdogClientServiceTests
             configuration,
             NullLogger<WatchdogClientService>.Instance);
     }
-
-    private sealed class StaticHttpClientFactory : IHttpClientFactory
-    {
-        private readonly HttpClient _client;
-
-        public StaticHttpClientFactory(HttpClient client)
-        {
-            _client = client;
-        }
-
-        public HttpClient CreateClient(string name) => _client;
-    }
-
-    private sealed class StubHttpMessageHandler : HttpMessageHandler
-    {
-        private readonly Func<HttpRequestMessage, HttpResponseMessage> _handler;
-
-        public StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> handler)
-        {
-            _handler = handler;
-        }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(_handler(request));
-    }
 }

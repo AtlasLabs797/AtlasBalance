@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,7 +21,7 @@ public sealed class DashboardController : ControllerBase
     [HttpGet("principal")]
     public async Task<IActionResult> Principal([FromQuery] string? divisaPrincipal, [FromQuery] Guid? paisId, CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -39,7 +40,7 @@ public sealed class DashboardController : ControllerBase
     [HttpGet("titular/{titularId:guid}")]
     public async Task<IActionResult> Titular(Guid titularId, [FromQuery] string? divisaPrincipal, [FromQuery] Guid? paisId, CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -62,7 +63,7 @@ public sealed class DashboardController : ControllerBase
         [FromQuery] Guid? paisId,
         CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -86,7 +87,7 @@ public sealed class DashboardController : ControllerBase
         [FromQuery] Guid? paisId = null,
         CancellationToken cancellationToken = default)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -100,11 +101,5 @@ public sealed class DashboardController : ControllerBase
         {
             return StatusCode(ex.StatusCode, new { error = ex.Message });
         }
-    }
-
-    private bool TryGetUserId(out Guid userId)
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out userId);
     }
 }

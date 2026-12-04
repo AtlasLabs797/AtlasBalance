@@ -288,13 +288,4 @@ public sealed class ExtractosResumenConsultasTests
             _sql.Add(limpio);
         }
     }
-
-    private sealed class NoOpAlertaService : IAlertaService
-    {
-        public Task EvaluateSaldoPostAsync(Guid cuentaId, Guid? actorUserId, CancellationToken cancellationToken)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<AlertaActivaItemResponse>> GetAlertasActivasAsync(UserAccessScope scope, Guid? paisId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<AlertaActivaItemResponse>>([]);
-    }
 }

@@ -2,69 +2,6 @@
 
 ## Abiertos
 
-### 2026-12-04 - V-03.03 - Cerrado en codigo - H1 Sin comprobacion de continuidad del saldo al importar
-
-- **Sintoma:** si falta una linea en el fichero, o entre dos importaciones, nadie avisa: el extracto se importa con el saldo roto.
-- **Causa:** `ImportacionService` no comprueba que `saldo[i] == saldo[i+1] + monto[i]` ni el encaje de la primera linea nueva con el ultimo saldo de la cuenta.
-- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ValidarAsync`, `BuildLoteDetalleAsync`).
-- **Plan:** fase 2 del plan H1-H7 de V-03.03, ya implementado (el fichero del plan se borro en la limpieza de V-03.03; queda en el historial de Git). Aviso a nivel de fichero, no bloqueante.
-- **Solucion:** `DetectarDescuadresInternos` (funcion pura) comprueba la cadena del saldo con tolerancia de 0,005 tras redondear a dos decimales, saltando las filas informativas y rompiendo la cadena en las invalidas. `DetectarDescuadreConCuentaAsync` comprueba la primera linea nueva contra el ultimo extracto vivo de la cuenta, con guardia de fecha. Los avisos van a nivel de fichero (`Advertencias`), no bloquean la confirmacion y no se persisten; `ValidarAsync` y `BuildLoteDetalleAsync` los calculan con el mismo `ConstruirAdvertenciasFicheroAsync`.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
-
-### 2026-12-04 - V-03.03 - Cerrado en codigo - H2 Las lineas sin huella se duplican al reimportar
-
-- **Sintoma:** una linea creada a mano o importada antes de la migracion `20260510120740` se inserta de nuevo al reimportar el mismo fichero.
-- **Causa:** la consulta de duplicados de `ConfirmarCoreAsync` exige `ImportacionFingerprint != null` y la migracion no relleno las huellas antiguas.
-- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarCoreAsync`).
-- **Plan:** fase 4, comparacion por contenido (fecha, monto, saldo y concepto) contra las lineas vivas con huella nula. Sin backfill en BD.
-- **Solucion:** `DetectarIndicesDuplicadosAsync` llama a `DetectarDuplicadosPorContenidoAsync`, que compara por contenido (fecha, monto, saldo y concepto normalizado) las filas del fichero que no coincidieron por huella contra las lineas vivas de la cuenta que tampoco tienen huella. El saldo forma parte de la clave y las ocurrencias se consumen de una en una con un contador, para que un fichero con dos filas iguales solo marque la primera. No se hace backfill de huellas en la base de datos y la linea manual conserva su huella nula.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
-
-### 2026-12-04 - V-03.03 - Cerrado en codigo - H3 Restaurar devuelve 500 cuando la huella ya existe
-
-- **Sintoma:** si la linea se reimporto mientras estaba en la papelera, `Restaurar` devuelve 500 en vez de un conflicto explicable.
-- **Causa:** `ExtractosController.Restaurar` no captura la violacion del indice unico de huella (`ix_extractos_cuenta_id_importacion_fingerprint`).
-- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Controllers/ExtractosController.cs` (`Restaurar`).
-- **Plan:** fase 1, `catch (DbUpdateException)` con `SqlState` de violacion unica y respuesta 409.
-- **Solucion:** `Restaurar` captura el `DbUpdateException` y comprueba el `SqlState` 23505 de PostgreSQL, que cubre tanto el indice de huella como el de `fila_numero`. En ese camino desvincula la entidad para no dejar el `DbContext` sucio y devuelve 409 con un mensaje que explica que ya existe un movimiento igual en la cuenta. No se audita, porque no hubo cambio.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
-
-### 2026-12-04 - V-03.03 - Cerrado en codigo - H4 Los duplicados solo se ven despues de confirmar
-
-- **Sintoma:** el 409 de confirmacion dice "vuelve a validar para ver los duplicados", pero validar no los muestra.
-- **Causa:** `ImportacionValidarResponse` no expone que filas ya estan en la cuenta; la deteccion solo vive en `ConfirmarCoreAsync`.
-- **Archivos:** `ImportacionService.cs`, `DTOs/ImportacionDtos.cs`, `frontend/src/pages/ImportacionPage.tsx`.
-- **Plan:** fase 3, helper `DetectarIndicesDuplicadosAsync` compartido por vista previa y confirmacion, `indices_duplicados` en el DTO y etiqueta "Ya importada".
-- **Solucion:** la deteccion de duplicados se extrajo de `ConfirmarCoreAsync` al helper `DetectarIndicesDuplicadosAsync`, que usan `ValidarAsync`, `BuildLoteDetalleAsync` y la propia confirmacion, para que la vista previa y la confirmacion no puedan discrepar. `ImportacionValidarResponse` gana `indices_duplicados` (snake_case) y la tabla de validacion marca esas filas con la etiqueta "Ya importada". El 409 de huella unica dice ahora que las filas ya importadas apareceran marcadas.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
-
-### 2026-12-04 - V-03.03 - Cerrado en codigo - H5 El concepto solo normaliza espacios
-
-- **Sintoma:** un cambio de mayusculas o acentos en el banco ("Comision" frente a "COMISION") duplica el movimiento.
-- **Causa:** `NormalizeTextForFingerprint` solo hace trim y colapsa espacios.
-- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs`.
-- **Plan:** fase 6, normalizacion v3 (mayusculas + sin diacriticos) con doble comparacion v2/v3 y huella insertada con prefijo `v3`.
-- **Solucion:** `NormalizeConceptoForFingerprintV3` normaliza el concepto con mayusculas y sin diacriticos, y `BuildImportFingerprint` pasa al prefijo `v3|`. Durante la transicion se comparan las dos huellas, la v3 y la v2 historica (`BuildLegacyImportFingerprintsV2`), de modo que las filas ya guardadas se reconocen igual; la huella que se inserta es siempre la v3 y las v2 guardadas no se reescriben.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
-
-### 2026-12-04 - V-03.03 - Cerrado en codigo - H6 El contador de ocurrencia depende de la seleccion
-
-- **Sintoma:** si se deselecciona la primera de dos filas identicas, las huellas cambian y una importacion posterior duplica o falla.
-- **Causa:** `ConfirmarCoreAsync` calcula la ocurrencia sobre las filas seleccionadas y `CrearLoteAsync` sobre las validas.
-- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarCoreAsync`, `CrearLoteAsync`).
-- **Plan:** fase 5, calcular `BuildImportFingerprints` sobre todas las filas validas y filtrar despues.
-- **Solucion:** `ConfirmarCoreAsync` calcula `BuildImportFingerprints` sobre `validationRows.Where(r => r.Valida)` y despues se queda con las seleccionadas, igual que `CrearLoteAsync`. El hash de lote (`BuildImportBatchHash`) sigue cubriendo solo las seleccionadas. Con todas las filas seleccionadas, el caso normal, las huellas no cambian: solo cambian en importaciones parciales con filas repetidas, que es el riesgo asumido de esta fase.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
-
-### 2026-12-04 - V-03.03 - Cerrado en codigo - H7 Los lotes no toman el lock por cuenta
-
-- **Sintoma:** dos lotes solapados de la misma cuenta no se duplican, pero el segundo falla con un 409 confuso en vez de omitir los duplicados.
-- **Causa:** `ConfirmarLoteAsync` abre su propia transaccion, asi que `ConfirmarCoreAsync` ve `ownsTransaction = false` y no toma el advisory lock por cuenta.
-- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarLoteAsync`, `ConfirmarCoreAsync`).
-- **Plan:** fase 7, separar la transaccion del lock para que el lock por cuenta viva dentro de la transaccion externa del lote.
-- **Solucion:** el lock por cuenta se separa de la transaccion: `ConfirmarCoreAsync` toma el `pg_advisory_xact_lock` siempre que la base de datos sea relacional, no solo cuando abre su propia transaccion. Como el lock es scoped a la transaccion en curso, dentro de la transaccion del lote se libera con su commit o su rollback. El orden de locks es siempre lote y despues cuenta (`ConfirmarLoteAsync` toma primero el del lote), asi que no hay ciclo de deadlock. Con el lock, el segundo lote espera al primero, lee las huellas ya insertadas y omite los duplicados en vez de fallar con un 409.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
-
 ### 2026-11-25 - V-03.03 - MiniMax indica que faltan datos para responder
 
 - **Estado:** correccion aplicada en el backend. Pendiente repetir la consulta original con el proveedor real tras actualizar la instalacion.
@@ -100,253 +37,6 @@
 - **Sintoma:** el error llega como 409 generico. El frontend muestra "Revisa las filas seleccionadas", lo que despista al usuario.
 - **Causa:** `ConfirmarLoteAsync` responde 409 sin distinguir un fallo de base de datos de un conflicto de filas.
 - **Pendiente:** devolver un error propio para fallos de base de datos y ajustar el mensaje del frontend para que no sugiera revisar las filas.
-
-### 2026-11-23 - V-03.03 - Cerrado en codigo - Actualizacion desde la UI rechazada con 502 por clave de firma vacia en el Watchdog
-
-- **Sintoma:** en produccion, la actualizacion a V-03.02 desde la UI termina en 502 "Watchdog rechazo la actualizacion".
-- **Causa comprobada:** `UpdateSecurity:ReleaseSigningPublicKeyPem` vacia en el Watchdog. El actualizador buscaba la clave en una plantilla que `dotnet publish` no publica. El rechazo llegaba sin codigo.
-- **Solucion:** codigos de rechazo y `update_readiness` en el Watchdog; preflight y mensajes en la API; clave oficial embebida como respaldo en los scripts.
-- **Pendiente:** verificacion end-to-end desde la UI con la siguiente release.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
-
-### 2026-11-23 - V-03.03 - Cerrado en codigo - `update.ps1` pasaba `-InstallPath` como valor posicional
-
-- **Sintoma:** el actualizador manual fallaba al recibir la ruta de instalacion.
-- **Causa comprobada:** splatting de array; `-InstallPath` llegaba como valor posicional.
-- **Solucion:** `Get-UpdaterArguments` construye una hashtable y se hace splatting por nombre.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
-
-### 2026-11-23 - V-03.03 - Cerrado en codigo - Cuenta de servicio del Watchdog por defecto de 23 caracteres
-
-- **Sintoma:** la migracion de cuentas no podia crear `AtlasBalanceWatchdogSvc`.
-- **Causa comprobada:** Windows admite nombres de cuenta de hasta 20 caracteres.
-- **Solucion:** nombre por defecto `AtlasBalanceWdogSvc` (19 caracteres) en Actualizar, Instalar, ServiceSecurity, install-services y pruebas. `Actualizar` reutiliza la cuenta con la que ya corren los servicios salvo que se pase el parametro.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
-
-### 2026-11-23 - V-03.03 - Cerrado en codigo - ACL con principal vacio por `"${ApiAccount.ComputerPrincipal}"`
-
-- **Sintoma:** permisos de servicio sin principal al aplicar las ACL.
-- **Causa comprobada:** `"${ApiAccount.ComputerPrincipal}"` no expande la propiedad y produce un principal vacio.
-- **Solucion:** `$($ApiAccount.ComputerPrincipal)` en todo el codigo y prueba estatica que prohibe el patron.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
-
-### 2026-11-23 - V-03.03 - Cerrado en codigo - `secedit` perdia entradas de `SeServiceLogonRight`
-
-- **Sintoma:** al reescribir el derecho de inicio de sesion como servicio, se perdian cuentas ya concedidas.
-- **Causa comprobada:** `secedit /export` lista cuentas por nombre y el parser las trataba como SIDs.
-- **Solucion:** resolucion de nombres a SIDs; las entradas existentes se conservan literalmente (tambien las no resolubles) y la linea se inserta bajo `[Privilege Rights]`.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
-
-### 2026-11-23 - V-03.03 - Cerrado en codigo - Colision de variable con el parametro `ApiServiceAccount` en el ajuste manual de produccion
-
-- **Sintoma:** el principal de la API quedaba vacio tras el ajuste manual del 2026-09-26.
-- **Causa comprobada:** se asignaba un objeto a `$apiServiceAccount`, que colisiona sin distinguir mayusculas con `[string]$ApiServiceAccount`.
-- **Solucion:** variables renombradas a `$apiServicePrincipal` y `$watchdogServicePrincipal`, con test AST que lo verifica.
-- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
-
-
-### 2026-10-05 - V-03.02 - Cerrado - `PlazoFijoVencimientoJob` falla al consultar notificaciones JSONB
-
-- **Sintoma:** durante el arranque del backend de desarrollo, Hangfire reintenta
-  `PlazoFijoVencimientoJob` tras recibir PostgreSQL `42883: operator does not
-  exist: jsonb ~~ jsonb` desde `PlazoFijoService.TryAddAdminNotificationAsync`.
-- **Causa comprobada:** la consulta usaba `Contains` (de string) sobre
-  `DetallesJson`, mapeado como `jsonb`; EF lo traducía a la operación LIKE
-  (`jsonb ~~ jsonb`), que PostgreSQL no define. El job reventaba siempre que
-  llegaba a esa comprobación, antes incluso de intentar enviar el aviso.
-- **Impacto:** el job de vencimientos no pudo comprobar/crear notificaciones en
-  los casos ejecutados. El health HTTP de la API sigue respondiendo 200.
-- **Solucion (LOTE 5, 2026-11-17):** la comprobación pasa a
-  `EF.Functions.JsonContains(x.DetallesJson, duplicadoJson)`, que traduce a
-  `detalles_json @> @duplicadoJson` (contencion jsonb por clave/valor: cuenta,
-  estado y fecha de vencimiento van en un solo objeto). El provider InMemory
-  de EF no puede traducir `JsonContains`, asi que hay una rama equivalente
-  sobre el JSON ya materializado para los tests unitarios.
-- **Verificacion:** test contra PostgreSQL real (Testcontainers) que falla con
-  el 42883 antes del arreglo y pasa despues; SQL generado comprobado sin
-  ninguna aparicion de `~~`. `PlazoFijoServiceTests` + test de PostgreSQL:
-  9/9. El reintento del aviso tras un fallo de SMTP (J-3) se conserva
-  intacto.
-
-
-### 2026-10-05 - V-03.02 - Cerrado en codigo - Permisos globales o parciales bloqueados por ids omitidos en auth
-
-- **Causa comprobada:** API omite `null` con `WhenWritingNull`; `permisosStore.getMatchingPermisos` requiere `=== null` como comodin y `setPermisos` no normaliza campos ausentes.
-- **Impacto:** GERENTE/EMPLEADO pueden recibir «Sin acceso» en cuentas y detalle aunque el backend reconozca lectura. ADMIN evita la comprobacion. Afecta tambien a filas por pais/titular con otra dimension omitida.
-- **Solucion y verificacion:** normalizacion aplicada en `setPermisos`; detalle en `LOG_ERRORES_INCIDENCIAS.md`. Las 16 regresiones nuevas pasan con store/Zustand reales y auth aislado; suite 92/92, lint y build OK.
-- **Pendiente de instalacion:** desplegar el frontend corregido y comprobar la sesion del gerente afectado. Sin cambios de permisos persistidos ni backend/RLS.
-- **Detalle:** `Documentacion/DIAGNOSTICO_PERMISOS_CUENTAS_2026-10-05.md`.
-
-### 2026-09-26 - V-03.01 - Cerrado - `FinancialToolsServiceTests.DetectAnomalies_Debe_Detectar_Saldo_En_Caida` falla en fechas concretas
-
-- **Contexto:** detectado al verificar la migracion a .NET 10 (no lo causa
-  la migracion: falla igual en `main`, commit `ce020c5`, con el codigo sin
-  tocar).
-- **Causa comprobada:** el test construia fechas con
-  `hoy.AddMonths(-k).AddDays(5)`; en dias como 2026-09-26 dos extractos caian
-  en el mismo mes y la logica de deteccion de anomalias (caida de saldo) no
-  podia dispararse. Era aritmetica de fechas del propio test, no un fallo del
-  codigo de produccion migrado.
-- **Solucion (LOTE 5, 2026-11-17):** las fechas de entrada se anclan al dia 1
-  del mes en curso (`new DateOnly(hoy.Year, hoy.Month, 1)`) y los tres
-  extractos se siembran en `inicioMes.AddMonths(-3|-2|-1).AddDays(4)`, de modo
-  que cada uno cae siempre en un mes distinto
-  (`FinancialToolsServiceTests.cs:398-411`).
-- **Verificacion:** `FinancialToolsServiceTests` pasa 18/18 y el test aislado
-  `DetectAnomalies_Debe_Detectar_Saldo_En_Caida` pasa (1/1): el resultado ya no
-  depende del dia en que se ejecute.
-
-### 2026-09-26 - V-03.01 - Cerrado (2026-11-22, V-03.02) - Snapshot de EF desalineado con el modelo (falta `PLAZOS_FIJOS` con `xmin`)
-
-- **Contexto:** detectado al migrar a EF Core 10 (Npgsql EF 10 elimino
-  `UseXminAsConcurrencyToken()`, ver `DOCUMENTACION_CAMBIOS.md` y
-  `DOCUMENTACION_TECNICA.md`). El drift es preexistente, no lo introduce la
-  migracion.
-- **Descripcion:** `AppDbContextModelSnapshot` tiene el mapeo de `xmin` como
-  token de concurrencia en 4 tablas; el modelo C# actual lo tiene en 5 (falta
-  `PLAZOS_FIJOS` en el snapshot). Viene de migraciones anteriores escritas a
-  mano con SQL `IF NOT EXISTS` que nunca actualizaron el snapshot. Por esto
-  `AppDbContext.OnConfiguring` ignora explicitamente
-  `RelationalEventId.PendingModelChangesWarning` (EF Core 9+ lo convierte en
-  excepcion al llamar `Migrate()`).
-- **Intento descartado:** generar la migracion pendiente con scaffold de EF y
-  aplicarla contra un Postgres real fallo 24 de 25 tests de la suite
-  Postgres (intentaba recrear columnas existentes y tocar indices con
-  nombres que ya no existen).
-- **Avance (LOTE 5, 2026-11-17):** el bloque de `xmin` de `PLAZOS_FIJOS` se
-  escribio a mano en el snapshot, con el mismo estilo que las otras cuatro
-  tablas. Con ello la parte "solo snapshot" queda hecha.
-- **Lo que sigue abierto:** la deriva **no es solo del snapshot**. Con el
-  metodo de comparacion que usa EF por dentro (`IMigrationsAssembly.ModelSnapshot.Model`
-  + `IDesignTimeModel.Model` + `IModelRuntimeInitializer` +
-  `IMigrationsModelDiffer`) salen **27 diferencias** entre modelo y snapshot,
-  y ademas la base real difiere del modelo en el esquema:
-  `REVISION_EXTRACTO_ESTADOS`, `IMPORTACION_LOTE_FILAS` y
-  `EXTRACTOS_COLUMNAS_EXTRA` tienen `deleted_at` como `timestamp without time
-  zone` y el modelo pide `timestamp with time zone` (cambiarlo exige recrear
-  las policies RLS, como hizo `20260720090000` para CONCILIACIONES); faltan
-  3 indices `*_deleted_by_id` y 4 FK `deleted_by_id -> USUARIOS`; y hay
-  diferencias de filtro en tres indices unicos y de nombre en una FK.
-  Cerrarlo exige una migracion de esquema nueva y actualizar el snapshot al
-  mismo tiempo: es trabajo de un lote propio, no de este.
-- **Comprobacion (2026-11-22):** `IMPORTACION_LOTES.notas` existe en la base de desarrollo (la crea `20260701115326_V0203_Hardening`); solo falta en el snapshot, dentro de esta misma deriva. No hay fallo en runtime.
-- **Por que seguia abierto:** mientras hubiera esa deriva, el `Ignore` de
-  `RelationalEventId.PendingModelChangesWarning` en `AppDbContext.OnConfiguring`
-  era obligatorio; quitarlo habria hecho fallar `Migrate()` contra toda base
-  existente.
-- **Verificacion (LOTE 5):** `SnapshotModelDriftTests` (nuevo) fija la comparacion
-  modelo/snapshot con la receta validada y pasa 1/1.
-- **Solucion (2026-11-22, V-03.02):** migracion
-  `20261122223119_CloseM9SnapshotDrift` con SQL idempotente y snapshot
-  regenerado con `dotnet ef migrations add`. (1) `deleted_at` de las tres tablas
-  pasa a `timestamptz`, retirando y recreando identicas las policies RLS
-  dependientes (leidas de `pg_depend`) y convirtiendo con la zona de la sesion
-  (`current_setting('TimeZone')`); (2) FK `deleted_by_id -> USUARIOS` (RESTRICT) e
-  indice en las tres tablas, anulando huerfanos con FORCE RLS desactivado solo
-  durante la limpieza; (3) indices: errata `ix_extratos_columnas_extra_*`
-  renombrada a `ix_extractos_*`, unicos parciales `WHERE deleted_at IS NULL`
-  garantizados y retirados `ix_extractos_columnas_extra_nombre_columna` e
-  `ix_importacion_lotes_usuario_creador_id`; (4) FK de CONCILIACIONES renombrada
-  a `fk_conciliaciones_usuarios_deleted_by_id`; (5) `IMPORTACION_LOTES.notas` con
-  `ADD COLUMN IF NOT EXISTS`. En el modelo: `HasIndex(ExtractoId)` en
-  `ExtractoColumnaExtra`, `HasIndex(DeletedAt)` en `IaUsoUsuario` y se elimina el
-  `Ignore(PendingModelChangesWarning)`. `dotnet ef migrations add` vuelve a ser
-  utilizable sin cambios ajenos.
-- **Verificacion (2026-11-22):** copia restaurada del dump de la BD de
-  desarrollo: migracion aplicada (junto con 3 pendientes), 101 policies RLS
-  identicas antes, despues y tras Down+Up; conversion probada con sesion
-  Europe/Madrid (12:00 local almacenado pasa a 10:00Z).
-  `SnapshotModelDriftTests` exige cero diferencias. Suite de tests: suite backend 1335/1335 (API.Tests, con los tests Postgres/Testcontainers que construyen la base desde cero) y 15/15 (Caching.Tests).
-
-### 2026-11-17 - V-03.02 - Cerrado - `ConfirmarLoteAsync` responde siempre 409 contra PostgreSQL real (`pg_try_advisory_xact_lock` leido como entero)
-
-- **Contexto:** detectado de rebote al corregir el LOTE 5 (B-3/B-4), al probar
-  la reimportacion contra PostgreSQL con Testcontainers. No es un ID del
-  informe.
-- **Sintoma:** contra PostgreSQL real, `POST /api/importacion/lotes/{id}/confirmar`
-  respondia siempre `409 "El lote esta siendo procesado por otra operacion"`,
-  sin llegar nunca a importar. Con el provider InMemory de los tests
-  unitarios no se reproduce, y tampoco con el camino legacy
-  `POST /api/importacion/confirmar`, que no toma ese lock.
-- **Causa comprobada:** `ImportacionService.TryAcquireAdvisoryXactLockAsync`
-  (`ImportacionService.cs:1693`) leia `pg_try_advisory_xact_lock(...)` con
-  `SqlQueryRaw<int>`, pero la funcion devuelve un **boolean**: Npgsql lanza
-  `InvalidCastException: Reading as 'System.Int32' is not supported for fields
-  having DataTypeName 'boolean'` y el `catch` hace *fail-closed*, devolviendo
-  `false` como si otro proceso tuviera el lock. Verificado contra PostgreSQL
-  real con una sonda que ejecutaba la misma sentencia.
-- **Solucion (LOTE 5, 2026-11-17):** leer el resultado como `SqlQueryRaw<bool>`.
-  Sin este arreglo, el camino de reimportar un lote revertido (B-3) era
-  inservible: por muy bien que estuviera el indice de huella, el usuario no
-  podia confirmar el lote nuevo.
-- **Verificacion:** test de extremo a extremo contra PostgreSQL real
-  (`ImportacionLote5PostgresTests.Confirmar_Lote_Por_El_Camino_Real_No_Debe_Devolver_409_Y_La_Reimportacion_Debe_Funcionar`):
-  crea un lote, lo confirma por el camino real de la API, lo revierte y
-  confirma un lote nuevo con el mismo contenido. En rojo sin el arreglo
-  (1 de 3 fallos) y en verde con el (3/3).
-
-### 2026-09-25 - V-03.01 - Cerrado - Revision 2026-09-24: escalada en actualizador elevado, actualizacion desde V-02.09 bloqueada y privacidad IA
-
-- **Contexto:** correccion de los 8 hallazgos de
-  `Documentacion/Archivo/INFORME_REVISION_2026-09-24.md` mas 1 hallazgo nuevo (#9)
-  encontrado durante el propio arreglo. Verificado por el orquestador contra
-  codigo real, no solo contra el informe.
-- **Cerrados (9):**
-  1. **ALTO** - Escalada Watchdog->SYSTEM: `ElevatedUpdateRunner.cs` ejecutaba
-     el script de actualizacion directamente desde `PackageRoot`, una carpeta
-     con permisos de escritura del Watchdog. Fix: copia ZIP+`.sig` a
-     `config\update-runner\verified-<guid>` (solo Admin/SYSTEM), reverifica la
-     firma RSA sobre esa copia, extrae con `PackageExtraction.TryExtractSafely`
-     compartido y borra el directorio en `finally`. Nuevo codigo de salida 8
-     para extraccion insegura/fallida.
-  2. **MEDIO** - `Run-AtlasElevatedUpdate.ps1` copiaba solo el `.exe` del
-     Watchdog (publish no single-file) y el apphost no arrancaba. Fix: copia
-     el runtime completo (excepto `logs`) a `config\update-runner\run-<guid>`,
-     limpia en `finally` y `$exitCode = 1` por defecto para no salir en 0 si
-     falla la copia bajo PowerShell 5.1.
-  3. **NUEVO/BLOQUEANTE (#9)** - la actualizacion desde dentro de la app nunca
-     funciono en instalaciones V-03.01: la cuenta de servicio de la API solo
-     tenia lectura/ejecucion sobre `updates\` y `backups\`, pero
-     `ActualizacionService` y `BackupService` necesitan escribir ahi. Fix: la
-     API recibe permiso de modificacion sobre `updates\` (no sobre
-     `updates\requests`) y sobre `backups\`; seguro porque el runner SYSTEM
-     reverifica sobre su copia privada.
-  4. **NUEVO/BLOQUEANTE (#10)** - causa raiz de "no se podia actualizar desde
-     la version anterior": el script de actualizacion exigia identidades de
-     servicio no integradas (`-RejectBuiltIn`), y toda instalacion V-02.09
-     corre como `LocalSystem`, asi que la actualizacion abortaba antes de
-     empezar. Fix: nueva `Repair-AtlasServiceIdentities` migra automaticamente
-     las instalaciones antiguas a las cuentas dedicadas
-     `AtlasBalanceApiSvc`/`AtlasBalanceWatchdogSvc`; si la migracion falla,
-     restaura el estado previo de los servicios y aborta.
-  5. **BAJO** - regex de deteccion de cuentas integradas incompleta y cuentas
-     calificadas por dominio ajeno no rechazadas. Fix en
-     `Test-AtlasBuiltInServiceAccount` / `Test-AtlasServiceIdentity`.
-  6. **ALTO** - privacidad IA: modelo gratuito de OpenRouter quedaba activo
-     por defecto sin bloqueo. Fix: `openrouter/auto` con bloque ZDR como
-     modelo por defecto, nuevo flag `ai_allow_data_retention` (por defecto
-     desactivado), y `AskAsync` rechaza modelos gratuitos si el flag esta
-     apagado (`data_retention_not_allowed`).
-  7. **MEDIO** - el usuario del chat podia forzar un modelo distinto al
-     configurado por el admin. Fix: `AskAsync` solo acepta el modelo
-     configurado o un modelo gratuito permitido con el flag activo
-     (`requested_model_not_allowed`); `GET /api/ia/config` expone
-     `modelos_permitidos` y el selector del chat se oculta con una sola
-     opcion disponible.
-  8. **BAJO** - `selectedModel` del chat podia quedar apuntando a un modelo
-     ya no permitido tras cambiar la configuracion. Fix:
-     `resolveSelectedModelAfterConfigRefresh` en `ensureConfig`.
-  9. **INFO** - mojibake en `AuthController.cs:125` ("Sesión cerrada") y
-     eliminacion de renderizado muerto de `enlaces`/`AssistantLink` en el
-     chat IA.
-- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md` y
-  `Documentacion/Archivo/INFORME_REVISION_2026-09-24.md` (seccion "Estado
-  (2026-09-25)" con el detalle del hallazgo #9 y los pendientes de
-  verificacion manual).
-- **Estado:** cerrado en codigo. Backend 935/935, frontend lint/tsc/build/
-  unit 75/75 y los 6 `scripts/*.Tests.ps1` en verde. Pendiente: prueba real
-  de actualizacion V-02.09 -> V-03.01 en VM Windows Server (ver informe de
-  revision para el detalle).
 
 ### 2026-08-23 - V-02.08 - Cerrado parcial - Auditoria integral de seguridad y bugs: 4 altos, 6 medios y cola de menores
 
@@ -470,51 +160,6 @@
 - **Estado:** cerrado parcial el 2026-08-23 (fixes aplicados y verificados;
   ver cabecera de esta entrada y `LOG_ERRORES_INCIDENCIAS.md`).
 
-### 2026-08-05 - V-02.08 - Cerrado - El icono de banderola en extractos de cuenta no desmarca filas amarillas
-
-- **Contexto:** reporte del operador del 2026-08-05. En la ventana
-  "Desglose de la cuenta" del dashboard, al seleccionar una fila ya
-  amarilla y pulsar de nuevo el boton con icono de banderola, no pasaba
-  nada: la fila seguia marcada.
-- **Causa raiz:** `flagSelectedRows` filtraba `rowsToFlag = selected.filter(!flagged)`
-  y, si la seleccion era 100% amarilla, devolvia el mensaje "Los
-  movimientos seleccionados ya estan marcados con alerta" sin hacer
-  ninguna llamada. No existia path simetrico para desmarcar. El backend
-  ya soportaba `flagged: false` desde V-02.07.
-- **Solucion:** el mismo boton alterna; logica extraida al helper puro
-  `computeBulkFlagToggle`. Texto accesible del boton y mensaje de
-  estado se adaptan a la accion que se ejecutara. Cubierto por
-  `bulkFlagToggle.test.js` (4 casos) y por dos tests nuevos en
-  `ExtractosControllerTests.cs` (pendientes de correr en CI por bloqueo
-  local de AV).
-- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
-  (entrada "El icono de banderola en extractos de cuenta no desmarca
-  filas amarillas") y `Documentacion/Versiones/v-02.08.md` (seccion
-  "Toggle de bandera amarilla en extractos de cuenta").
-- **Estado:** cerrado en codigo, verificado por la suite automatizada
-  local. Pendiente: gate de CI con PostgreSQL/Testcontainers.
-
-### 2026-08-02 - V-02.07 - Cerrado - `AddAuthorization()` sin `FallbackPolicy`: una accion sin atributo queda publica
-
-- **Estado (2026-09-25, V-03.01):** cerrado. La entrada estaba obsoleta: `AuthorizationConfiguration.cs:9` define `FallbackPolicy` autenticada desde el commit `6b6b959` ("security(auth): enforce authenticated fallback policy").
-
-- **Contexto:** auditoria de permisos endpoint por endpoint del 2026-08-02.
-  Ya estaba identificado como pendiente en el bloque "Auditoria IDOR de toda
-  la superficie de API" de `v-02.07.md`; se confirma y se registra aqui.
-- **Descripcion:** `Program.cs:184` llama a `AddAuthorization()` sin
-  `FallbackPolicy`. En ASP.NET Core eso significa que una accion sin
-  atributo de autorizacion queda ANONIMA, no denegada.
-- **Explotabilidad hoy: ninguna.** Las ~150 acciones auditadas declaran
-  todas su atributo, y `ControllerAuthorizationCoverageTests` lo exige en
-  build. El riesgo es futuro: un controller nuevo al que se le olvide el
-  atributo se publica en silencio.
-- **Por que sigue abierto:** el arreglo obliga a marcar `[AllowAnonymous]`
-  en 5 puntos (`IntegrationOpenClawController`, `MapGet("/api/health")`,
-  `MapFallback("/api/{**catchAll}")`, `MapFallbackToFile("index.html")` y
-  el dashboard de Hangfire en dev). Equivocarse en `MapFallbackToFile` deja
-  a TODOS los usuarios sin pagina de login, asi que exige verificar la app
-  arrancada y no solo tests. No se hizo en esta sesion por eso.
-
 ### 2026-08-02 - V-02.07 - Abierto - Tres puntos ciegos en el guardarrail de autorizacion
 
 - **Contexto:** misma auditoria. El guardarrail
@@ -572,24 +217,6 @@
   regla en `UserAccessService`, nada obliga a actualizar la copia, y el
   fallo seria silencioso. Es deuda, no bug.
 
-### 2026-08-02 - V-02.07 - Cerrado - `ExportacionesController.Descargar` distingue 404 de 403
-
-- **Estado (2026-09-25, V-03.01):** cerrado. ID ajeno e inexistente devuelven el mismo `NotFound`. Test: `ManualProcessResponseTests.Descargar_Should_Answer_Foreign_And_Missing_Export_Identically`.
-
-- **Contexto:** misma auditoria. Severidad muy baja, se registra por
-  completitud.
-- **Descripcion:** `GET /api/exportaciones/{id}/descargar` devuelve 404 si
-  el id no existe y 403 si existe pero pertenece a una cuenta fuera del
-  scope (`ExportacionesController.cs:179-188`). Un autenticado puede
-  distinguir "no existe" de "existe y no es mia", confirmando la existencia
-  de exportaciones ajenas.
-- **Impacto:** fuga de metadatos de existencia, no de contenido. El fichero
-  no se sirve en ningun caso: el confinamiento de ruta
-  (`IsAllowedExportFile:221-248`) y la comprobacion en disco van despues del
-  `Forbid`. Ademas los ids son `Guid`, asi que no se pueden enumerar.
-- **Por que sigue abierto:** unificar a 404 es trivial pero cambia el
-  contrato de la API; no se toco sin pedirlo.
-
 ### 2026-07-31 - V-02.07 - Abierto - `PERMISOS_USUARIO` expone toda la matriz de permisos durante el flujo de auth
 
 - **Contexto:** auditoria de RLS de V-02.07. Hermano del hallazgo de
@@ -615,55 +242,6 @@
   entrar sin poder ejecutar la suite completa de auth antes y despues.
 - **Riesgo de no hacerlo:** bajo mientras el filtro en C# siga ahi.
 
-### 2026-07-31 - V-02.07 - Cerrado - `RlsDbCommandInterceptor` falla abierto en dos puntos
-
-- **Estado (2026-09-25, V-03.01):** cerrado. Punto 1: sin `HttpContext` ni `SystemContextScope` se publica `Anonymous()`; los 13 jobs de Hangfire y el seed de arranque abren el scope explicitamente. Punto 2: `ShouldSkip` con conexion cerrada no es alcanzable (EF abre la conexion antes de invocar los interceptores de comando) y se deja como guarda defensiva. Tests: `Rls/RlsDbCommandInterceptorContextTests.cs`, `RlsSystemContextScopeIntegrationTests.cs`.
-
-- **Descripcion:** dos comportamientos que estan del lado inseguro:
-  1. `RlsDbCommandInterceptor.cs:159-163`: si `HttpContext` es `null`, el
-     contexto que se publica es `System()`, es decir `is_admin=true,
-     is_system=true` y bypass total de RLS. Es deliberado para los jobs de
-     Hangfire, pero convierte "ausencia de contexto" en "privilegio
-     maximo": cualquier codigo que pierda el `HttpContext` (un `Task.Run`
-     dentro de un request, un `IHostedService` nuevo) hereda bypass sin
-     decision explicita.
-  2. `RlsDbCommandInterceptor.cs:88-91`: si `ShouldSkip` es cierto, la
-     query original se ejecuta igual sin publicar contexto. Como
-     `set_config` se fija con ambito de sesion (`false`, linea 228) sobre
-     un pool compartido, esa query correria con el contexto residual de la
-     peticion anterior que uso esa conexion fisica.
-- **Explotabilidad hoy: ninguna encontrada.** El interceptor se dispara en
-  todos los `DbCommand` de EF Core, incluidos los `ExecuteSqlRaw`, y no hay
-  SQL crudo que lo esquive. Hangfire si comparte pool con EF Core
-  (`Program.cs:298`, mismo `DefaultConnection`) y sus consultas no pasan por
-  el interceptor, pero ninguna tabla del esquema `hangfire` tiene RLS.
-- **Arreglo propuesto:** que los jobs declaren el contexto `system` de
-  forma expresa (un scope explicito) y que el fallback por defecto deniegue
-  en vez de conceder; y que `ShouldSkip` lance en vez de dejar pasar la
-  query. Ambos son refactors que tocan los ~10 jobs y el arranque, y
-  necesitan la suite verde antes y despues.
-
-### 2026-07-31 - V-02.07 - Cerrado - Cuatro tablas con ambito de cuenta o usuario siguen sin RLS
-
-- **Estado (2026-09-25, V-03.01):** cerrado. La entrada estaba obsoleta: la migracion `20260917100000_CompleteScopedRls` activa `ENABLE`+`FORCE ROW LEVEL SECURITY` y policies en `ALERTAS_SALDO`, `ALERTA_DESTINATARIOS`, `IA_USO_USUARIOS` y `BACKUP_OPERATIONS`. `USUARIOS`, `USUARIO_EMAILS`, `REFRESH_TOKENS` e `INTEGRATION_TOKENS` siguen protegidas por rol, como ya se indicaba.
-
-- **Descripcion:** de las 35 tablas del modelo, 23 tienen `ENABLE` +
-  `FORCE ROW LEVEL SECURITY`. De las 12 restantes, la mayoria son catalogos
-  globales admin-only donde RLS no aporta (`CONFIGURACION`,
-  `DIVISAS_ACTIVAS`, `TIPOS_CAMBIO`, `FORMATOS_IMPORTACION`), pero cuatro si
-  tienen columna de ambito y hoy dependen solo de la capa de aplicacion:
-  - `ALERTAS_SALDO` (`CuentaId`) — la mas clara: esta en el modelo
-    cuenta/titular como el resto de tablas financieras.
-  - `ALERTA_DESTINATARIOS` (`UsuarioId`).
-  - `IA_USO_USUARIOS` (`UsuarioId`).
-  - `BACKUP_OPERATIONS` (`UsuarioId`, admin-only).
-- **Riesgo:** sin RLS, cualquier fallo de autorizacion en el controlador
-  correspondiente no tiene red debajo. La auditoria de endpoints no
-  encontro ningun fallo actual en esos controladores.
-- **Discutibles aparte:** `USUARIOS`, `USUARIO_EMAILS`, `REFRESH_TOKENS` e
-  `INTEGRATION_TOKENS` no tienen ambito de cuenta pero si contienen hashes
-  y tokens; hoy los protege solo el gate de rol.
-
 ### 2026-07-31 - V-02.07 - Abierto - Los tests de jobs usan `UseInMemoryDatabase` y no evaluan RLS
 
 - **Descripcion:** `LimpiezaExportacionesJobTests.cs:186` (y el resto de
@@ -676,218 +254,6 @@
 - **Arreglo propuesto:** que todo job que escriba sobre una tabla con RLS
   tenga al menos un test en la coleccion `postgres`. Pendiente decidir si
   se migran los tests existentes o solo se exige para los nuevos.
-
-### 2026-07-31 - V-02.07 - Cerrado (decision de producto: se mantiene) - `comentarios` sale sin anonimizar hacia OpenClaw
-
-- **Descripcion:** `IntegrationOpenClawController.cs:331` devuelve el campo
-  `comentarios` de cada fila de extracto en el formato `full`, que es el
-  que se sirve por defecto cuando el cliente no manda `format`. Son
-  anotaciones internas de texto libre que escribe el personal, y pueden
-  contener nombres de empleados o notas sobre el cliente. El formato
-  `simple` no lo incluye, pero es opt-in.
-- **Por que no se ha tocado:** exponerlo fue una decision deliberada de
-  producto, registrada en `DOCUMENTACION_CAMBIOS.md` ("API OpenClaw incluye
-  `comentarios` en la respuesta de extractos"). Quitarlo rompe el contrato
-  de la integracion, asi que no es un fix unilateral.
-- **Tension:** V-02.07 retiro `usuario_creacion` de esa misma respuesta por
-  ser dato interno (linea 338 del propio controlador lo documenta) y
-  seudonimizo IBAN y nombres. `comentarios` se quedo fuera de ese barrido
-  siendo el campo con mas potencial de PII libre.
-- **Decision tomada (2026-07-31):** se mantiene tal cual. OpenClaw se
-  considera un consumidor de confianza y el campo se expuso de forma
-  deliberada, asi que sacarlo romperia el contrato sin ganancia real de
-  seguridad. Queda documentado como dato que cruza la frontera de la
-  empresa, no como descuido: hay comentario en el propio
-  `IntegrationOpenClawController.cs` junto al campo, para que cualquiera
-  que lea esa proyeccion sepa que la exposicion es consciente.
-- **Condicion de reapertura:** si OpenClaw deja de ser un consumidor de
-  confianza, o si se abre la integracion a un tercero, este es el primer
-  campo que hay que retirar del formato `full`.
-
-### 2026-07-31 - V-02.07 - Cerrado (no se unifica, se cubre con test) - `IsUncPath` duplicado en cuatro clases
-
-- **Contexto:** al validar la ruta de `backup_path` hay cuatro lectores
-  distintos y cada uno lleva su propia copia de la logica de validacion:
-  `ConfiguracionController.cs:625`, `BackupService.cs:516`,
-  `ExportacionService.cs:347` y `GoogleDriveBackupService.ResolveSafeDirectory`.
-  Cuando en V-02.07 se anadio el rechazo de rutas UNC, se aplico solo a los
-  tres primeros. El cuarto se quedo sin el y permitia que las copias
-  descargadas de Drive acabaran en un recurso SMB remoto.
-- **Estado:** el agujero concreto esta **cerrado** (se anadio `IsUncPath` a
-  `GoogleDriveBackupService` el 2026-07-31). Lo que queda abierto es la causa
-  raiz: mientras la funcion siga copiada cuatro veces, el proximo cambio en la
-  politica de rutas se volvera a olvidar de alguna.
-- **Resolucion (2026-07-31): se intento la unificacion y se descarto.** Se
-  extrajo un `Validation/PathPolicy.cs` comun y se reescribieron los cuatro
-  lectores contra el. El resultado dejo claro que **las cuatro copias no eran
-  duplicados**: para no cambiar comportamiento, el helper acabo necesitando
-  cinco parametros booleanos (32 combinaciones posibles, 4 usadas) mas un valor
-  de enum dedicado exclusivamente a preservar una tilde que difiere entre dos
-  mensajes de `BackupService`. Cada llamador seguia necesitando ademas su propio
-  `switch` para recuperar sus textos. Mas dificil de leer que la duplicacion que
-  venia a resolver, o sea justo lo que prohibe AGENTS.md seccion 2.2. Revertido.
-- **Diferencias reales entre las cuatro** (por eso no se unifican): mensajes
-  distintos, `try/catch` alrededor de `Path.GetFullPath` en tres de ellas y no en
-  la cuarta, una recomprobacion de raiz posterior a canonicalizar solo en dos, y
-  un criterio de raiz mas laxo en `GoogleDriveBackupService`
-  (`Path.IsPathRooted` O `LooksLikeWindowsRootedPath`, no solo la segunda).
-  `ConfiguracionController` ademas devuelve `bool` en vez de lanzar.
-- **Lo que si cierra el riesgo:** `UncPathRejectionTests`, que comprueba el
-  rechazo de UNC (en las dos formas, `\\` y `//`) en los **cuatro** puntos, mas
-  una contraprueba de que una ruta local normal sigue pasando en los cuatro. Se
-  verifico que el test falla de verdad quitando el chequeo a proposito. Un
-  refactor no habria impedido que alguien olvide *llamar* a la validacion; este
-  test si.
-- **Detalle completo:** `Documentacion/DOCUMENTACION_CAMBIOS.md`
-  (entrada del 2026-07-31).
-
-### 2026-07-24 - V-02.07 - Cerrado - CodeQL #18 cs/log-forging en WatchdogOperationsService:181
-
-- **Contexto:** CodeQL re-scan posterior al merge de V-02.06 reabre la
-  alerta #18 `cs/log-forging` (CWE-117, severity medium) en
-  `Atlas Balance/backend/src/AtlasBalance.Watchdog/Services/WatchdogOperationsService.cs:181`,
-  ignorando el `LogScrubber.Scrub` introducido en V-02.06.
-- **Estado:** cerrado en codigo en `V-02.07` (commit pendiente). La
-  alerta en GitHub pasa a `state=fixed` en el siguiente re-scan
-  automatico tras el push a `main`.
-- **Solucion:** sustitucion del helper externo por el patron inline
-  `Replace("\r", "").Replace("\n", "")` que la regla cs/log-forging de
-  CodeQL acepta como sanitizer. Defense-in-depth: mismo patron en
-  `WatchdogOperationsService.cs:310, 901, 955, 959, 1096`. Regresion
-  `StartUpdateAsync_Should_Log_Rejection_Without_CrLf` cubre el
-  refactor involuntario.
-- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
-  (entrada `LB-CODEQL-018`) y `Documentacion/Versiones/v-02.07.md`.
-
-### 2026-07-24 - V-02.06 - Cerrado - Secreto ATLAS_RELEASE_SIGNING_PRIVATE_KEY_PEM ausente en GitHub, release bloqueada en el job de firma
-
-- **Contexto:** con el `verify` de `release.yml` en verde (397/397 tests,
-  npm audit en `high`, lint/build limpios), el cuarto
-  `workflow_dispatch` (run `30116776847`) llego al job `package` y fallo
-  en el primer paso, `Ensure signing key exists`:
-  `ATLAS_RELEASE_SIGNING_PRIVATE_KEY_PEM secret is required for a
-  public release.` El secreto llega vacio desde el entorno
-  `release-signing` de GitHub Actions.
-- **Causa raiz:** el par RSA de firma se roto en V-01.09
-  (`REGISTRO_BUGS.md:629-638`, 2026-06-01) y quedo como "pendiente
-  operativo" cargar la clave privada nueva como GitHub Secret y guardar
-  copia segura fuera del repo. La clave publica correspondiente si esta
-  en el repo (`appsettings.json`, `ActualizacionService.cs`,
-  `WatchdogOperationsService.cs`, scripts de instalador/actualizador),
-  pero el secreto de CI nunca quedo configurado (o se perdio/roto desde
-  entonces).
-- **Actualizacion 2026-07-24 (misma sesion):** el operador confirmo que
-  no conserva la clave privada anterior. Se genero un par RSA 4096
-  nuevo (`openssl genpkey`) fuera del repositorio; la clave publica se
-  actualizo en `appsettings.Production.json.template` e
-  `Instalar-AtlasBalance.ps1` (ver `DOCUMENTACION_CAMBIOS.md`,
-  2026-07-24, "Rotacion del par de firma de release") y se verifico con
-  un round-trip real de firma/verificacion usando las mismas APIs .NET
-  que produccion. La clave privada nunca se escribio en el repo ni se
-  imprimio en el chat.
-- **Por que la carga del secreto no se hizo aqui:** gestionar el
-  secreto `ATLAS_RELEASE_SIGNING_PRIVATE_KEY_PEM` en GitHub es una
-  accion de credenciales que corresponde al operador con acceso al
-  repositorio, no a un agente, aunque este haya generado la clave.
-- **Accion pendiente del operador:**
-  1. Guardar la clave privada (entregada fuera del repo) en un
-     gestor de contrasenas o vault seguro.
-  2. Cargarla en GitHub -> repo `AtlasLabs797/AtlasBalance` -> Settings
-     -> Environments -> `release-signing` -> Secrets ->
-     `ATLAS_RELEASE_SIGNING_PRIVATE_KEY_PEM`.
-  3. Re-disparar `workflow_dispatch` de `Release` (version `V-02.06`,
-     runtime `win-x64`, ref `V-02.06`) una vez cargado el secreto.
-  4. Actualizar `appsettings.Production.json` con la clave publica
-     nueva en cualquier instalacion existente (V-02-05 o anterior)
-     antes de que pueda verificar el `.sig` de este release.
-- **Cierre 2026-07-24:** el operador cargo el secreto en GitHub. Quinto
-  `workflow_dispatch` (run `30118432377`): `verify` y `package` en
-  verde completo, incluidos `Ensure signing key exists`, `Build signed
-  package` y `Publish GitHub Release`. Release publicado en
-  `https://github.com/AtlasLabs797/AtlasBalance/releases/tag/V-02.06-win-x64`
-  con `AtlasBalance-V-02.06-win-x64.zip` y `.zip.sig` firmados con la
-  clave nueva.
-- **Estado:** cerrado. Release V-02.06-win-x64 publicado.
-
-### 2026-07-24 - V-02.06 - Cerrado - react-router-dom 6.30.4 con 2 CVEs moderados, migracion a v7.x completada en V-02.07
-
-- **Contexto:** el tercer `workflow_dispatch` de `release.yml` (run
-  `30115851973`) paso el job de tests (397/397) pero fallo en
-  `Audit npm vulnerabilities` (`npm audit --audit-level=moderate`).
-  Tres hallazgos high (axios, brace-expansion, postcss) ya se habian
-  resuelto localmente por commits/instalaciones previas sin llegar a
-  commitear el `package-lock.json` actualizado; quedan 2 moderados en
-  `react-router-dom@6.30.4`:
-  - `GHSA-wrjc-x8rr-h8h6`: open redirect via backslash en `<Link>` y
-    `useNavigate`.
-  - `GHSA-337j-9hxr-rhxg`: inyeccion de constructor arbitraria via
-    `deserializeErrors()` en hidratacion SSR de React Router.
-- **Causa raiz:** no existe fix en la serie 6.x (ultima version
-  `6.30.4`); el unico paquete que resuelve ambos CVEs es
-  `react-router-dom@7.18.1`, un salto de version mayor (v6 -> v7).
-- **Solucion (V-02.07, 2026-07-24):** migracion minima a
-  `react-router-dom@7.18.1` (que arrastra `react-router@7.18.1`).
-  - API declarativa 100% compatible con nuestro uso:
-    `BrowserRouter`, `Routes`, `Route`, `Link`, `NavLink`, `Navigate`,
-    `useLocation`, `useNavigate`, `useParams`, `useSearchParams`,
-    `Outlet` siguen existiendo con la misma firma desde
-    `react-router-dom`. No hubo que tocar `App.tsx`, las paginas,
-    los guards ni los hooks.
-  - Cierra `GHSA-wrjc-x8rr-h8h6` (open redirect) y
-    `GHSA-337j-9hxr-rhxg` (SSR constructor injection) sin necesidad
-    de reescribir rutas al data router.
-  - La mitigacion de open redirect en `LoginPage.tsx:31-38` y
-    `ImportacionPage.tsx:72-79` (`normalizeReturnTo` inline) introducida
-    en V-02.06 se conserva como segunda capa: aunque `react-router-dom`
-    ya parchea el vector upstream, el filtro local impide que un
-    eventual regression futuro exponga el salto de host via
-    `returnTo`.
-  - `package-lock.json` regenerado tras apartar `node_modules` al
-    scratchpad (`C:\Users\usuario\AppData\Local\Temp\2\opencode\
-    node-modules-blocked-2026-07-24-v0207`) para esquivar el `EPERM`
-    conocido al hacer `npm install` sobre el `node_modules` existente.
-- **Nuevo advisory HIGH no aplicable (V-02.07):**
-  `react-router-dom@7.18.1` arrastra `react-router@7.18.1`, que entra
-  en el rango `>=7.12.0 <8.3.0` del advisory `GHSA-qwww-vcr4-c8h2`
-  ("RSC Mode CSRF Bypass Allows Action Execution Before 400 Response",
-  HIGH). **No aplica a Atlas Balance**: la app usa el router
-  Declarativo (`<BrowserRouter>` + `<Routes>` + `<Route>`) servido
-  como estaticos por Kestrel, sin RSC, sin Framework Mode ni Data
-  Mode. El vector solo existe en apps queusen `createBrowserRouter`
-  + actions + RSC, que no es nuestro caso. La unica forma de cerrar
-  tambien este advisory seria subir a `react-router@8.3.0`, que
-  requiere React 19.2.7+ (React Router v8 elimino `react-router-dom`
-  y lo fusiono en `react-router`). Migracion a React 19 queda fuera
-  del alcance de V-02.07.
-- **CERRADO el 2026-08-03.** Se hizo la migracion completa del stack:
-  React 18.3.1 -> 19.2.8, `react-router-dom@7.18.2` -> `react-router@8.3.0`
-  (cambio de paquete en 22 ficheros, porque v8 elimina `react-router-dom`),
-  recharts 2.15.4 -> 3.10.1 y zustand 4.5.7 -> 5.0.14. `npm audit` pasa de
-  2 HIGH a **0 vulnerabilidades**. El gate de CI ya no lleva lista de
-  excepciones: `$allowed` esta vacio. Detalle completo en
-  `DOCUMENTACION_CAMBIOS.md`, entrada del 2026-08-03.
-- **Gate actualizado:** `--audit-level=high` (V-02.06) ->
-  `--audit-level=critical` en `release.yml` y `ci.yml`, con
-  comentario inline que apunta a esta entrada y a `v-02.07.md`. Es
-  el nivel maximo posible manteniendo `react-router-dom@7.18.1`
-  sobre React 18.
-- **Verificacion local:**
-  - `npm audit --audit-level=critical` -> 0 hallazgos aplicables.
-  - `npm run lint` -> 0 errores, 0 warnings.
-  - `tsc --noEmit` -> 0 errores.
-  - `npm run build` -> OK (build Vite 8 con `VITE_BUILD_OUT_DIR`
-    apuntando a `.test-dist-build-v0207` dentro del workspace para
-    esquivar el `EPERM` de `C:\tmp` documentado en
-    `LOG_ERRORES_INCIDENCIAS.md`; limpio tras validar).
-  - `npm run test:unit` -> 3/3 PASS (`importacionRequest.test.js`).
-  - `npm run test:e2e` -> requiere `E2E_ADMIN_PASSWORD`; no se
-    ejecuta en local sin credenciales reales, igual que en
-    `LOG_ERRORES_INCIDENCIAS.md` para cualquier sesion que no tenga
-    backend con admin valido.
-- **Estado:** cerrado. Los 2 CVEs moderados que motivaron el
-  aplazamiento en V-02.06 ya no aparecen en `npm audit` para nuestro
-  codigo, y el unico HIGH que queda (RSC CSRF) no es explotable en
-  esta arquitectura.
 
 ### 2026-07-16 - V-02.06 - RLS en identidad/configuracion pospuesto a V-02.07
 
@@ -917,6 +283,81 @@
   backstop en las tablas financieras y mejora el backup/restore; el
   alcance de identidad se difiere explicitamente para evitar romper
   autenticacion.
+
+### 2026-07-28 - V-02.07 - Rate limiting de login/MFA en `IMemoryCache` de proceso (severidad BAJA)
+
+- **Contexto:** auditoria de autenticacion y sesion.
+- **Hallazgo:** el rate limiting de login y MFA vive en `IMemoryCache`
+  de proceso: si algun dia se escala a varias instancias, los
+  contadores no se comparten entre ellas.
+- **Riesgo:** irrelevante hoy (instancia unica on-premise). Pasaria a
+  ser explotable (bypass de rate limit repartiendo requests entre
+  instancias) si se escala horizontalmente.
+- **Estado:** abierto, severidad BAJA. Revisado en la segunda tanda
+  (2026-07-28) y dejado abierto por decision deliberada: instancia
+  unica on-premise, anadir estado distribuido seria complejidad
+  especulativa sin caso de uso actual. Misma familia de deuda que la
+  migracion a Redis/`IDistributedCache` ya documentada para la capa de
+  cache (`Archivo/SEGURIDAD_AUDITORIA_V-01.03.md:85`).
+
+### 2026-07-28 - V-02.07 - Sin tests de frontend para auth (severidad BAJA)
+
+- **Contexto:** auditoria de autenticacion y sesion.
+- **Hallazgo:** no existe ningun `*.test.tsx` ni `*.spec.tsx` en
+  `Atlas Balance/frontend/src`. El flujo de login/MFA/cambio de
+  password del frontend no tiene cobertura automatizada propia.
+- **Riesgo:** regresiones de UI/UX en el flujo de auth solo se
+  detectan por QA manual.
+- **Estado:** abierto, severidad BAJA. Revisado en la segunda tanda
+  (2026-07-28) y dejado abierto por decision deliberada: el runner
+  actual es `tsc + node --test`, sin jsdom ni testing-library; cubrir
+  componentes React exige infraestructura de testing nueva, que es
+  trabajo aparte de esta auditoria.
+
+### 2026-07-28 - V-02.07 - Asimetria residual de escrituras a BD en el login (severidad BAJA)
+
+- **Contexto:** revision adversarial durante la segunda tanda de la
+  auditoria de autenticacion, tras cerrar la enumeracion de usuarios
+  por latencia (ver arriba).
+- **Hallazgo:** en `LoginAsync`, la rama de password incorrecta hace
+  un `SaveChangesAsync` extra para persistir `FailedLoginAttempts`,
+  mas su registro de auditoria; las ramas de email inexistente y
+  cuenta bloqueada no tocan la BD (no hay contador que actualizar).
+  Tras igualar el coste de BCrypt entre las tres ramas, queda esta
+  diferencia de round-trips a BD, del orden de milisegundos o menos.
+- **Riesgo:** teorico. La senal es mucho mas pequena que la de
+  latencia de BCrypt (~250 ms) que ya se corrigio, y queda sepultada
+  bajo el jitter de red normal de cualquier despliegue real.
+- **Decision:** no se persigue. Igualarla exigiria anadir escrituras
+  ficticias a BD en las ramas que no las necesitan, complejidad que no
+  se justifica frente a una senal indetectable en la practica.
+- **Estado:** abierto, severidad BAJA.
+
+### 2026-07-16 - V-02.06 - IMPORTACION_LOTES sin soft-delete
+
+- **Contexto:** la entidad `IMPORTACION_LOTES` no implementa `ISoftDelete`
+  en el modelo y no tiene columnas `deleted_at`/`deleted_by_id`.
+- **Causa raiz:** se creo en la migracion V-02.02 sin columnas de
+  soft-delete, y nadie ha anadido esa capacidad todavia.
+- **Pendiente para V-02.07:**
+  - Anadir `deleted_at`/`deleted_by_id` con migracion que respete el
+    snapshot EF ya reconciliado.
+  - Aplicar `ISoftDelete` en `ImportacionLote.cs` (heredar de entidad base
+    o aplicar el filtro global via `AppDbContext`).
+  - Extender la policy SELECT de la tabla con `deleted_at IS NULL`.
+- **Estado:** abierto. En V-02.06 la policy nueva solo separa
+  SELECT/INSERT/UPDATE/DELETE con `can_read_cuenta_by_id` /
+  `can_write_cuenta_by_id`, sin filtro soft-delete (que requiere la
+  columna).
+
+### 2026-05-22 - V-01.09 - Bootstrap desde Watchdog antiguo pendiente
+
+- Contexto: tras implementar el update online de paquete completo, quedan dos bloqueos fuera del codigo nuevo.
+- Pendientes:
+  - Una instalacion que todavia ejecuta un Watchdog anterior al fix no puede usar ese Watchdog viejo para actualizarse de forma completa; puede requerir un primer `update.cmd` manual o una ruta puente.
+  - Falta validacion real en Windows instalacion reemplazando el Watchdog vivo mediante el helper externo.
+- Estado: abierto. GitHub `latest` ya apunta a `V-01.09-win-x64`; esto solo bloquea vender el upgrade desde cualquier version antigua como 100% one-click.
+
 
 ## Cerrados en codigo con gate externo
 
@@ -1180,224 +621,6 @@
   Comprobado ademas que el frontend nunca envia estas peticiones sin
   cuenta: `ImportacionPage.tsx` condiciona `canValidate` y
   `canSubmitPlazoFijo` a que `cuentaId` tenga valor.
-
-## Abiertos
-
-### 2026-10-05 - V-03.02 - Cerrado - `PlazoFijoVencimientoJob` falla al consultar notificaciones JSONB
-
-- **Sintoma:** durante el arranque del backend de desarrollo, Hangfire reintenta
-  `PlazoFijoVencimientoJob` tras recibir PostgreSQL `42883: operator does not
-  exist: jsonb ~~ jsonb` desde `PlazoFijoService.TryAddAdminNotificationAsync`.
-- **Causa comprobada:** la consulta usaba `Contains` (de string) sobre
-  `DetallesJson`, mapeado como `jsonb`; EF lo traducía a la operación LIKE
-  (`jsonb ~~ jsonb`), que PostgreSQL no define. El job reventaba siempre que
-  llegaba a esa comprobación, antes incluso de intentar enviar el aviso.
-- **Impacto:** el job de vencimientos no pudo comprobar/crear notificaciones en
-  los casos ejecutados. El health HTTP de la API sigue respondiendo 200.
-- **Solucion (LOTE 5, 2026-11-17):** la comprobación pasa a
-  `EF.Functions.JsonContains(x.DetallesJson, duplicadoJson)`, que traduce a
-  `detalles_json @> @duplicadoJson` (contencion jsonb por clave/valor: cuenta,
-  estado y fecha de vencimiento van en un solo objeto). El provider InMemory
-  de EF no puede traducir `JsonContains`, asi que hay una rama equivalente
-  sobre el JSON ya materializado para los tests unitarios.
-- **Verificacion:** test contra PostgreSQL real (Testcontainers) que falla con
-  el 42883 antes del arreglo y pasa despues; SQL generado comprobado sin
-  ninguna aparicion de `~~`. `PlazoFijoServiceTests` + test de PostgreSQL:
-  9/9. El reintento del aviso tras un fallo de SMTP (J-3) se conserva
-  intacto.
-
-
-### 2026-07-28 - V-02.07 - Cerrado - Lista de contrasenas comunes 93% inefectiva (severidad BAJA)
-
-- **Contexto:** auditoria de autenticacion y sesion sobre
-  `Constants/SecurityPolicy.cs`.
-- **Hallazgo:** la lista de contrasenas comunes tiene 105 entradas,
-  pero el chequeo de longitud minima (12 caracteres) se ejecuta antes
-  y rechaza las cortas, asi que solo 7 entradas son alcanzables:
-  `administrator`, `micontrasena`, `atlasbalance`,
-  `atlasbalance2024`, `atlasbalance2025`, `atlasbalance2026`,
-  `tesoreria123`.
-- **Riesgo:** no es una vulnerabilidad porque la longitud minima ya
-  bloquea a las demas, pero la lista da una falsa sensacion de
-  cobertura frente a las 98 entradas restantes que nunca se llegan a
-  evaluar.
-- **Opciones:** rellenarla con entradas de 12+ caracteres reales,
-  integrar HIBP k-anonymity, o recortarla a las 7 entradas utiles.
-- **Solucion aplicada (2026-07-28, segunda tanda):** lista reescrita
-  con 154 entradas, todas de 12+ caracteres, sin duplicados. Vista
-  `internal static IReadOnlySet<string> CommonPasswordsView` para
-  tests, `HashSet` sigue `private`. Test
-  `CommonPasswords_AllEntries_MeetMinimumLength` recorre la lista
-  entera contra el gate de longitud para que no vuelva a degradarse
-  en silencio.
-- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
-  (entrada "Blocklist de contrasenas comunes 93% inefectiva") y
-  `Documentacion/Versiones/v-02.07.md`.
-- **Estado:** cerrado.
-
-### 2026-07-28 - V-02.07 - Cerrado - Enumeracion de usuarios por latencia en login (severidad BAJA)
-
-- **Contexto:** auditoria de autenticacion y sesion sobre el flujo de
-  login.
-- **Hallazgo:** si el email no existe o la cuenta esta bloqueada,
-  `BCrypt.Verify` no llega a ejecutarse (~250 ms de diferencia
-  medible). Los mensajes de error si son identicos.
-- **Riesgo:** un atacante puede diferenciar "usuario no existe /
-  bloqueado" de "password incorrecta" midiendo latencia, aunque el
-  mensaje de error no cambie.
-- **Opciones:** anadir un hash dummy (`BCrypt.Verify` contra un hash
-  fijo) en la rama de usuario inexistente para igualar el tiempo de
-  respuesta.
-- **Solucion aplicada (2026-07-28, segunda tanda):** `DummyPasswordHash`
-  (hash BCrypt sobre bytes aleatorios, generado una vez al arrancar)
-  se verifica en la rama de email inexistente y en la de cuenta
-  bloqueada de `LoginAsync`. Revision adversarial encontro la misma
-  falta en la rama de cuenta bloqueada de `ChangePasswordAsync`;
-  tambien corregida.
-- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
-  (entrada "Enumeracion de usuarios por latencia en login y en
-  cambiar-password") y `Documentacion/Versiones/v-02.07.md`.
-- **Estado:** cerrado.
-
-### 2026-07-28 - V-02.07 - Cerrado - Sin rehash automatico de BCrypt (severidad BAJA)
-
-- **Contexto:** auditoria de autenticacion y sesion sobre el
-  almacenamiento de contrasenas.
-- **Hallazgo:** no existe `PasswordNeedsRehash`, asi que subir el
-  `workFactor` de BCrypt en el futuro no migraria los hashes
-  existentes; se quedarian en el factor con el que se crearon.
-- **Riesgo:** bajo hoy (no hay plan de subir el work factor), pero es
-  deuda que hay que resolver antes de cualquier cambio de politica de
-  hashing.
-- **Solucion aplicada (2026-07-28, segunda tanda):** rehash oportunista
-  tras login correcto con `BCrypt.PasswordNeedsRehash`. Constante
-  `PasswordWorkFactor = 12` en `AuthService`, reusada tambien en
-  `ChangePasswordAsync` (antes tenia el 12 como literal suelto).
-- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
-  (entrada "Sin rehash automatico de BCrypt") y
-  `Documentacion/Versiones/v-02.07.md`.
-- **Estado:** cerrado.
-
-### 2026-07-28 - V-02.07 - Rate limiting de login/MFA en `IMemoryCache` de proceso (severidad BAJA)
-
-- **Contexto:** auditoria de autenticacion y sesion.
-- **Hallazgo:** el rate limiting de login y MFA vive en `IMemoryCache`
-  de proceso: si algun dia se escala a varias instancias, los
-  contadores no se comparten entre ellas.
-- **Riesgo:** irrelevante hoy (instancia unica on-premise). Pasaria a
-  ser explotable (bypass de rate limit repartiendo requests entre
-  instancias) si se escala horizontalmente.
-- **Estado:** abierto, severidad BAJA. Revisado en la segunda tanda
-  (2026-07-28) y dejado abierto por decision deliberada: instancia
-  unica on-premise, anadir estado distribuido seria complejidad
-  especulativa sin caso de uso actual. Misma familia de deuda que la
-  migracion a Redis/`IDistributedCache` ya documentada para la capa de
-  cache (`Archivo/SEGURIDAD_AUDITORIA_V-01.03.md:85`).
-
-### 2026-07-28 - V-02.07 - Cerrado con matiz - Sesiones no ancladas a IP ni User-Agent (severidad BAJA)
-
-- **Contexto:** auditoria de autenticacion y sesion.
-- **Hallazgo:** solo el challenge MFA compara IP/UA, y unicamente
-  durante los 5 minutos que dura ese challenge. `IpAddress` y
-  `UserAgentSummary` se guardan en el refresh token pero nunca se
-  comparan en el resto del ciclo de vida de la sesion.
-- **Riesgo:** un access/refresh token robado sigue siendo valido
-  desde cualquier IP o dispositivo hasta que expire o se cierre
-  sesion.
-- **Solucion aplicada (2026-07-28, segunda tanda), con matiz:**
-  `RefreshTokenAsync` audita el evento `SESSION_IP_CHANGED` cuando la
-  IP del refresh token difiere de la actual (normalizando IPv4
-  mapeada a IPv6 antes de comparar). Decision explicita: **no se
-  invalida la sesion ni se ancla al User-Agent.** Anclar por IP
-  expulsaria a usuarios legitimos con VPN/DHCP/salto de red; anclar
-  por User-Agent romperia con cada auto-actualizacion del navegador.
-  El rastro de auditoria es lo que aporta valor de investigacion sin
-  romper el uso legitimo. Anclar tambien el User-Agent exigiria una
-  columna nueva en `REFRESH_TOKENS` y su migracion; queda fuera de
-  este alcance.
-- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
-  (entrada "Sesiones sin rastro de cambio de IP") y
-  `Documentacion/Versiones/v-02.07.md`.
-- **Estado:** cerrado con el matiz de que la sesion sigue sin
-  invalidarse por cambio de IP/UA; es la mitigacion decidida, no una
-  correccion pendiente.
-
-### 2026-07-28 - V-02.07 - No es bug (diagnostico erroneo) - `MaxAge` de la cookie `csrf_token` inconsistente con el access token (severidad BAJA)
-
-- **Contexto:** auditoria de autenticacion y sesion.
-- **Hallazgo original:** la cookie `csrf_token` tiene `MaxAge` de 7
-  dias mientras el access token dura 1h.
-- **Riesgo original estimado:** inconsistencia cosmetica, no
-  explotable con `SameSite=Strict`.
-- **Revision 2026-07-28 (segunda tanda):** el fallo de CSRF devuelve
-  **403**, y el interceptor de `frontend/src/services/api.ts` solo
-  auto-recupera en 401, 419 y 440. Si se acortara la cookie CSRF a 1h
-  para igualarla al access token, un usuario inactivo mas de 1h con
-  el refresh token todavia vivo fallaria con 403 sin recuperacion
-  automatica en su siguiente operacion. Los 7 dias actuales coinciden
-  con la vida del refresh token, que es la vida real de la sesion:
-  el comportamiento actual es correcto por diseno, no una
-  inconsistencia.
-- **Estado:** cerrado como diagnostico erroneo. No se cambia nada en
-  el codigo.
-
-### 2026-07-28 - V-02.07 - Sin tests de frontend para auth (severidad BAJA)
-
-- **Contexto:** auditoria de autenticacion y sesion.
-- **Hallazgo:** no existe ningun `*.test.tsx` ni `*.spec.tsx` en
-  `Atlas Balance/frontend/src`. El flujo de login/MFA/cambio de
-  password del frontend no tiene cobertura automatizada propia.
-- **Riesgo:** regresiones de UI/UX en el flujo de auth solo se
-  detectan por QA manual.
-- **Estado:** abierto, severidad BAJA. Revisado en la segunda tanda
-  (2026-07-28) y dejado abierto por decision deliberada: el runner
-  actual es `tsc + node --test`, sin jsdom ni testing-library; cubrir
-  componentes React exige infraestructura de testing nueva, que es
-  trabajo aparte de esta auditoria.
-
-### 2026-07-28 - V-02.07 - Asimetria residual de escrituras a BD en el login (severidad BAJA)
-
-- **Contexto:** revision adversarial durante la segunda tanda de la
-  auditoria de autenticacion, tras cerrar la enumeracion de usuarios
-  por latencia (ver arriba).
-- **Hallazgo:** en `LoginAsync`, la rama de password incorrecta hace
-  un `SaveChangesAsync` extra para persistir `FailedLoginAttempts`,
-  mas su registro de auditoria; las ramas de email inexistente y
-  cuenta bloqueada no tocan la BD (no hay contador que actualizar).
-  Tras igualar el coste de BCrypt entre las tres ramas, queda esta
-  diferencia de round-trips a BD, del orden de milisegundos o menos.
-- **Riesgo:** teorico. La senal es mucho mas pequena que la de
-  latencia de BCrypt (~250 ms) que ya se corrigio, y queda sepultada
-  bajo el jitter de red normal de cualquier despliegue real.
-- **Decision:** no se persigue. Igualarla exigiria anadir escrituras
-  ficticias a BD en las ramas que no las necesitan, complejidad que no
-  se justifica frente a una senal indetectable en la practica.
-- **Estado:** abierto, severidad BAJA.
-
-### 2026-07-16 - V-02.06 - IMPORTACION_LOTES sin soft-delete
-
-- **Contexto:** la entidad `IMPORTACION_LOTES` no implementa `ISoftDelete`
-  en el modelo y no tiene columnas `deleted_at`/`deleted_by_id`.
-- **Causa raiz:** se creo en la migracion V-02.02 sin columnas de
-  soft-delete, y nadie ha anadido esa capacidad todavia.
-- **Pendiente para V-02.07:**
-  - Anadir `deleted_at`/`deleted_by_id` con migracion que respete el
-    snapshot EF ya reconciliado.
-  - Aplicar `ISoftDelete` en `ImportacionLote.cs` (heredar de entidad base
-    o aplicar el filtro global via `AppDbContext`).
-  - Extender la policy SELECT de la tabla con `deleted_at IS NULL`.
-- **Estado:** abierto. En V-02.06 la policy nueva solo separa
-  SELECT/INSERT/UPDATE/DELETE con `can_read_cuenta_by_id` /
-  `can_write_cuenta_by_id`, sin filtro soft-delete (que requiere la
-  columna).
-
-### 2026-05-22 - V-01.09 - Bootstrap desde Watchdog antiguo pendiente
-
-- Contexto: tras implementar el update online de paquete completo, quedan dos bloqueos fuera del codigo nuevo.
-- Pendientes:
-  - Una instalacion que todavia ejecuta un Watchdog anterior al fix no puede usar ese Watchdog viejo para actualizarse de forma completa; puede requerir un primer `update.cmd` manual o una ruta puente.
-  - Falta validacion real en Windows instalacion reemplazando el Watchdog vivo mediante el helper externo.
-- Estado: abierto. GitHub `latest` ya apunta a `V-01.09-win-x64`; esto solo bloquea vender el upgrade desde cualquier version antigua como 100% one-click.
 
 ## Auditoria F1-F5 de V-02.06
 
@@ -1663,6 +886,782 @@ un gate externo pendiente. Se conservan juntos para trazabilidad del plan.
 - Estado: solo queda abierta la validacion visual con datos de volumen (sesion de navegador real con 50k filas en el grid). Los otros dos pendientes estan cerrados con evidencia.
 
 ## Cerrados
+
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H1 Sin comprobacion de continuidad del saldo al importar
+
+- **Sintoma:** si falta una linea en el fichero, o entre dos importaciones, nadie avisa: el extracto se importa con el saldo roto.
+- **Causa:** `ImportacionService` no comprueba que `saldo[i] == saldo[i+1] + monto[i]` ni el encaje de la primera linea nueva con el ultimo saldo de la cuenta.
+- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ValidarAsync`, `BuildLoteDetalleAsync`).
+- **Plan:** fase 2 del plan H1-H7 de V-03.03, ya implementado (el fichero del plan se borro en la limpieza de V-03.03; queda en el historial de Git). Aviso a nivel de fichero, no bloqueante.
+- **Solucion:** `DetectarDescuadresInternos` (funcion pura) comprueba la cadena del saldo con tolerancia de 0,005 tras redondear a dos decimales, saltando las filas informativas y rompiendo la cadena en las invalidas. `DetectarDescuadreConCuentaAsync` comprueba la primera linea nueva contra el ultimo extracto vivo de la cuenta, con guardia de fecha. Los avisos van a nivel de fichero (`Advertencias`), no bloquean la confirmacion y no se persisten; `ValidarAsync` y `BuildLoteDetalleAsync` los calculan con el mismo `ConstruirAdvertenciasFicheroAsync`.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
+
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H2 Las lineas sin huella se duplican al reimportar
+
+- **Sintoma:** una linea creada a mano o importada antes de la migracion `20260510120740` se inserta de nuevo al reimportar el mismo fichero.
+- **Causa:** la consulta de duplicados de `ConfirmarCoreAsync` exige `ImportacionFingerprint != null` y la migracion no relleno las huellas antiguas.
+- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarCoreAsync`).
+- **Plan:** fase 4, comparacion por contenido (fecha, monto, saldo y concepto) contra las lineas vivas con huella nula. Sin backfill en BD.
+- **Solucion:** `DetectarIndicesDuplicadosAsync` llama a `DetectarDuplicadosPorContenidoAsync`, que compara por contenido (fecha, monto, saldo y concepto normalizado) las filas del fichero que no coincidieron por huella contra las lineas vivas de la cuenta que tampoco tienen huella. El saldo forma parte de la clave y las ocurrencias se consumen de una en una con un contador, para que un fichero con dos filas iguales solo marque la primera. No se hace backfill de huellas en la base de datos y la linea manual conserva su huella nula.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
+
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H3 Restaurar devuelve 500 cuando la huella ya existe
+
+- **Sintoma:** si la linea se reimporto mientras estaba en la papelera, `Restaurar` devuelve 500 en vez de un conflicto explicable.
+- **Causa:** `ExtractosController.Restaurar` no captura la violacion del indice unico de huella (`ix_extractos_cuenta_id_importacion_fingerprint`).
+- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Controllers/ExtractosController.cs` (`Restaurar`).
+- **Plan:** fase 1, `catch (DbUpdateException)` con `SqlState` de violacion unica y respuesta 409.
+- **Solucion:** `Restaurar` captura el `DbUpdateException` y comprueba el `SqlState` 23505 de PostgreSQL, que cubre tanto el indice de huella como el de `fila_numero`. En ese camino desvincula la entidad para no dejar el `DbContext` sucio y devuelve 409 con un mensaje que explica que ya existe un movimiento igual en la cuenta. No se audita, porque no hubo cambio.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
+
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H4 Los duplicados solo se ven despues de confirmar
+
+- **Sintoma:** el 409 de confirmacion dice "vuelve a validar para ver los duplicados", pero validar no los muestra.
+- **Causa:** `ImportacionValidarResponse` no expone que filas ya estan en la cuenta; la deteccion solo vive en `ConfirmarCoreAsync`.
+- **Archivos:** `ImportacionService.cs`, `DTOs/ImportacionDtos.cs`, `frontend/src/pages/ImportacionPage.tsx`.
+- **Plan:** fase 3, helper `DetectarIndicesDuplicadosAsync` compartido por vista previa y confirmacion, `indices_duplicados` en el DTO y etiqueta "Ya importada".
+- **Solucion:** la deteccion de duplicados se extrajo de `ConfirmarCoreAsync` al helper `DetectarIndicesDuplicadosAsync`, que usan `ValidarAsync`, `BuildLoteDetalleAsync` y la propia confirmacion, para que la vista previa y la confirmacion no puedan discrepar. `ImportacionValidarResponse` gana `indices_duplicados` (snake_case) y la tabla de validacion marca esas filas con la etiqueta "Ya importada". El 409 de huella unica dice ahora que las filas ya importadas apareceran marcadas.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
+
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H5 El concepto solo normaliza espacios
+
+- **Sintoma:** un cambio de mayusculas o acentos en el banco ("Comision" frente a "COMISION") duplica el movimiento.
+- **Causa:** `NormalizeTextForFingerprint` solo hace trim y colapsa espacios.
+- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs`.
+- **Plan:** fase 6, normalizacion v3 (mayusculas + sin diacriticos) con doble comparacion v2/v3 y huella insertada con prefijo `v3`.
+- **Solucion:** `NormalizeConceptoForFingerprintV3` normaliza el concepto con mayusculas y sin diacriticos, y `BuildImportFingerprint` pasa al prefijo `v3|`. Durante la transicion se comparan las dos huellas, la v3 y la v2 historica (`BuildLegacyImportFingerprintsV2`), de modo que las filas ya guardadas se reconocen igual; la huella que se inserta es siempre la v3 y las v2 guardadas no se reescriben.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
+
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H6 El contador de ocurrencia depende de la seleccion
+
+- **Sintoma:** si se deselecciona la primera de dos filas identicas, las huellas cambian y una importacion posterior duplica o falla.
+- **Causa:** `ConfirmarCoreAsync` calcula la ocurrencia sobre las filas seleccionadas y `CrearLoteAsync` sobre las validas.
+- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarCoreAsync`, `CrearLoteAsync`).
+- **Plan:** fase 5, calcular `BuildImportFingerprints` sobre todas las filas validas y filtrar despues.
+- **Solucion:** `ConfirmarCoreAsync` calcula `BuildImportFingerprints` sobre `validationRows.Where(r => r.Valida)` y despues se queda con las seleccionadas, igual que `CrearLoteAsync`. El hash de lote (`BuildImportBatchHash`) sigue cubriendo solo las seleccionadas. Con todas las filas seleccionadas, el caso normal, las huellas no cambian: solo cambian en importaciones parciales con filas repetidas, que es el riesgo asumido de esta fase.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
+
+### 2026-12-04 - V-03.03 - Cerrado en codigo - H7 Los lotes no toman el lock por cuenta
+
+- **Sintoma:** dos lotes solapados de la misma cuenta no se duplican, pero el segundo falla con un 409 confuso en vez de omitir los duplicados.
+- **Causa:** `ConfirmarLoteAsync` abre su propia transaccion, asi que `ConfirmarCoreAsync` ve `ownsTransaction = false` y no toma el advisory lock por cuenta.
+- **Archivo:** `Atlas Balance/backend/src/AtlasBalance.API/Services/ImportacionService.cs` (`ConfirmarLoteAsync`, `ConfirmarCoreAsync`).
+- **Plan:** fase 7, separar la transaccion del lock para que el lock por cuenta viva dentro de la transaccion externa del lote.
+- **Solucion:** el lock por cuenta se separa de la transaccion: `ConfirmarCoreAsync` toma el `pg_advisory_xact_lock` siempre que la base de datos sea relacional, no solo cuando abre su propia transaccion. Como el lock es scoped a la transaccion en curso, dentro de la transaccion del lote se libera con su commit o su rollback. El orden de locks es siempre lote y despues cuenta (`ConfirmarLoteAsync` toma primero el del lote), asi que no hay ciclo de deadlock. Con el lock, el segundo lote espera al primero, lee las huellas ya insertadas y omite los duplicados en vez de fallar con un 409.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-12-04, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - Actualizacion desde la UI rechazada con 502 por clave de firma vacia en el Watchdog
+
+- **Sintoma:** en produccion, la actualizacion a V-03.02 desde la UI termina en 502 "Watchdog rechazo la actualizacion".
+- **Causa comprobada:** `UpdateSecurity:ReleaseSigningPublicKeyPem` vacia en el Watchdog. El actualizador buscaba la clave en una plantilla que `dotnet publish` no publica. El rechazo llegaba sin codigo.
+- **Solucion:** codigos de rechazo y `update_readiness` en el Watchdog; preflight y mensajes en la API; clave oficial embebida como respaldo en los scripts.
+- **Pendiente:** verificacion end-to-end desde la UI con la siguiente release.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - `update.ps1` pasaba `-InstallPath` como valor posicional
+
+- **Sintoma:** el actualizador manual fallaba al recibir la ruta de instalacion.
+- **Causa comprobada:** splatting de array; `-InstallPath` llegaba como valor posicional.
+- **Solucion:** `Get-UpdaterArguments` construye una hashtable y se hace splatting por nombre.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - Cuenta de servicio del Watchdog por defecto de 23 caracteres
+
+- **Sintoma:** la migracion de cuentas no podia crear `AtlasBalanceWatchdogSvc`.
+- **Causa comprobada:** Windows admite nombres de cuenta de hasta 20 caracteres.
+- **Solucion:** nombre por defecto `AtlasBalanceWdogSvc` (19 caracteres) en Actualizar, Instalar, ServiceSecurity, install-services y pruebas. `Actualizar` reutiliza la cuenta con la que ya corren los servicios salvo que se pase el parametro.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - ACL con principal vacio por `"${ApiAccount.ComputerPrincipal}"`
+
+- **Sintoma:** permisos de servicio sin principal al aplicar las ACL.
+- **Causa comprobada:** `"${ApiAccount.ComputerPrincipal}"` no expande la propiedad y produce un principal vacio.
+- **Solucion:** `$($ApiAccount.ComputerPrincipal)` en todo el codigo y prueba estatica que prohibe el patron.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - `secedit` perdia entradas de `SeServiceLogonRight`
+
+- **Sintoma:** al reescribir el derecho de inicio de sesion como servicio, se perdian cuentas ya concedidas.
+- **Causa comprobada:** `secedit /export` lista cuentas por nombre y el parser las trataba como SIDs.
+- **Solucion:** resolucion de nombres a SIDs; las entradas existentes se conservan literalmente (tambien las no resolubles) y la linea se inserta bajo `[Privilege Rights]`.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+### 2026-11-23 - V-03.03 - Cerrado en codigo - Colision de variable con el parametro `ApiServiceAccount` en el ajuste manual de produccion
+
+- **Sintoma:** el principal de la API quedaba vacio tras el ajuste manual del 2026-09-26.
+- **Causa comprobada:** se asignaba un objeto a `$apiServiceAccount`, que colisiona sin distinguir mayusculas con `[string]$ApiServiceAccount`.
+- **Solucion:** variables renombradas a `$apiServicePrincipal` y `$watchdogServicePrincipal`, con test AST que lo verifica.
+- **Detalle:** `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25, V-03.03).
+
+
+### 2026-10-05 - V-03.02 - Cerrado - `PlazoFijoVencimientoJob` falla al consultar notificaciones JSONB
+
+- **Sintoma:** durante el arranque del backend de desarrollo, Hangfire reintenta
+  `PlazoFijoVencimientoJob` tras recibir PostgreSQL `42883: operator does not
+  exist: jsonb ~~ jsonb` desde `PlazoFijoService.TryAddAdminNotificationAsync`.
+- **Causa comprobada:** la consulta usaba `Contains` (de string) sobre
+  `DetallesJson`, mapeado como `jsonb`; EF lo traducía a la operación LIKE
+  (`jsonb ~~ jsonb`), que PostgreSQL no define. El job reventaba siempre que
+  llegaba a esa comprobación, antes incluso de intentar enviar el aviso.
+- **Impacto:** el job de vencimientos no pudo comprobar/crear notificaciones en
+  los casos ejecutados. El health HTTP de la API sigue respondiendo 200.
+- **Solucion (LOTE 5, 2026-11-17):** la comprobación pasa a
+  `EF.Functions.JsonContains(x.DetallesJson, duplicadoJson)`, que traduce a
+  `detalles_json @> @duplicadoJson` (contencion jsonb por clave/valor: cuenta,
+  estado y fecha de vencimiento van en un solo objeto). El provider InMemory
+  de EF no puede traducir `JsonContains`, asi que hay una rama equivalente
+  sobre el JSON ya materializado para los tests unitarios.
+- **Verificacion:** test contra PostgreSQL real (Testcontainers) que falla con
+  el 42883 antes del arreglo y pasa despues; SQL generado comprobado sin
+  ninguna aparicion de `~~`. `PlazoFijoServiceTests` + test de PostgreSQL:
+  9/9. El reintento del aviso tras un fallo de SMTP (J-3) se conserva
+  intacto.
+
+
+### 2026-10-05 - V-03.02 - Cerrado en codigo - Permisos globales o parciales bloqueados por ids omitidos en auth
+
+- **Causa comprobada:** API omite `null` con `WhenWritingNull`; `permisosStore.getMatchingPermisos` requiere `=== null` como comodin y `setPermisos` no normaliza campos ausentes.
+- **Impacto:** GERENTE/EMPLEADO pueden recibir «Sin acceso» en cuentas y detalle aunque el backend reconozca lectura. ADMIN evita la comprobacion. Afecta tambien a filas por pais/titular con otra dimension omitida.
+- **Solucion y verificacion:** normalizacion aplicada en `setPermisos`; detalle en `LOG_ERRORES_INCIDENCIAS.md`. Las 16 regresiones nuevas pasan con store/Zustand reales y auth aislado; suite 92/92, lint y build OK.
+- **Pendiente de instalacion:** desplegar el frontend corregido y comprobar la sesion del gerente afectado. Sin cambios de permisos persistidos ni backend/RLS.
+- **Detalle:** `Documentacion/DIAGNOSTICO_PERMISOS_CUENTAS_2026-10-05.md`.
+
+### 2026-09-26 - V-03.01 - Cerrado - `FinancialToolsServiceTests.DetectAnomalies_Debe_Detectar_Saldo_En_Caida` falla en fechas concretas
+
+- **Contexto:** detectado al verificar la migracion a .NET 10 (no lo causa
+  la migracion: falla igual en `main`, commit `ce020c5`, con el codigo sin
+  tocar).
+- **Causa comprobada:** el test construia fechas con
+  `hoy.AddMonths(-k).AddDays(5)`; en dias como 2026-09-26 dos extractos caian
+  en el mismo mes y la logica de deteccion de anomalias (caida de saldo) no
+  podia dispararse. Era aritmetica de fechas del propio test, no un fallo del
+  codigo de produccion migrado.
+- **Solucion (LOTE 5, 2026-11-17):** las fechas de entrada se anclan al dia 1
+  del mes en curso (`new DateOnly(hoy.Year, hoy.Month, 1)`) y los tres
+  extractos se siembran en `inicioMes.AddMonths(-3|-2|-1).AddDays(4)`, de modo
+  que cada uno cae siempre en un mes distinto
+  (`FinancialToolsServiceTests.cs:398-411`).
+- **Verificacion:** `FinancialToolsServiceTests` pasa 18/18 y el test aislado
+  `DetectAnomalies_Debe_Detectar_Saldo_En_Caida` pasa (1/1): el resultado ya no
+  depende del dia en que se ejecute.
+
+### 2026-09-26 - V-03.01 - Cerrado (2026-11-22, V-03.02) - Snapshot de EF desalineado con el modelo (falta `PLAZOS_FIJOS` con `xmin`)
+
+- **Contexto:** detectado al migrar a EF Core 10 (Npgsql EF 10 elimino
+  `UseXminAsConcurrencyToken()`, ver `DOCUMENTACION_CAMBIOS.md` y
+  `DOCUMENTACION_TECNICA.md`). El drift es preexistente, no lo introduce la
+  migracion.
+- **Descripcion:** `AppDbContextModelSnapshot` tiene el mapeo de `xmin` como
+  token de concurrencia en 4 tablas; el modelo C# actual lo tiene en 5 (falta
+  `PLAZOS_FIJOS` en el snapshot). Viene de migraciones anteriores escritas a
+  mano con SQL `IF NOT EXISTS` que nunca actualizaron el snapshot. Por esto
+  `AppDbContext.OnConfiguring` ignora explicitamente
+  `RelationalEventId.PendingModelChangesWarning` (EF Core 9+ lo convierte en
+  excepcion al llamar `Migrate()`).
+- **Intento descartado:** generar la migracion pendiente con scaffold de EF y
+  aplicarla contra un Postgres real fallo 24 de 25 tests de la suite
+  Postgres (intentaba recrear columnas existentes y tocar indices con
+  nombres que ya no existen).
+- **Avance (LOTE 5, 2026-11-17):** el bloque de `xmin` de `PLAZOS_FIJOS` se
+  escribio a mano en el snapshot, con el mismo estilo que las otras cuatro
+  tablas. Con ello la parte "solo snapshot" queda hecha.
+- **Lo que sigue abierto:** la deriva **no es solo del snapshot**. Con el
+  metodo de comparacion que usa EF por dentro (`IMigrationsAssembly.ModelSnapshot.Model`
+  + `IDesignTimeModel.Model` + `IModelRuntimeInitializer` +
+  `IMigrationsModelDiffer`) salen **27 diferencias** entre modelo y snapshot,
+  y ademas la base real difiere del modelo en el esquema:
+  `REVISION_EXTRACTO_ESTADOS`, `IMPORTACION_LOTE_FILAS` y
+  `EXTRACTOS_COLUMNAS_EXTRA` tienen `deleted_at` como `timestamp without time
+  zone` y el modelo pide `timestamp with time zone` (cambiarlo exige recrear
+  las policies RLS, como hizo `20260720090000` para CONCILIACIONES); faltan
+  3 indices `*_deleted_by_id` y 4 FK `deleted_by_id -> USUARIOS`; y hay
+  diferencias de filtro en tres indices unicos y de nombre en una FK.
+  Cerrarlo exige una migracion de esquema nueva y actualizar el snapshot al
+  mismo tiempo: es trabajo de un lote propio, no de este.
+- **Comprobacion (2026-11-22):** `IMPORTACION_LOTES.notas` existe en la base de desarrollo (la crea `20260701115326_V0203_Hardening`); solo falta en el snapshot, dentro de esta misma deriva. No hay fallo en runtime.
+- **Por que seguia abierto:** mientras hubiera esa deriva, el `Ignore` de
+  `RelationalEventId.PendingModelChangesWarning` en `AppDbContext.OnConfiguring`
+  era obligatorio; quitarlo habria hecho fallar `Migrate()` contra toda base
+  existente.
+- **Verificacion (LOTE 5):** `SnapshotModelDriftTests` (nuevo) fija la comparacion
+  modelo/snapshot con la receta validada y pasa 1/1.
+- **Solucion (2026-11-22, V-03.02):** migracion
+  `20261122223119_CloseM9SnapshotDrift` con SQL idempotente y snapshot
+  regenerado con `dotnet ef migrations add`. (1) `deleted_at` de las tres tablas
+  pasa a `timestamptz`, retirando y recreando identicas las policies RLS
+  dependientes (leidas de `pg_depend`) y convirtiendo con la zona de la sesion
+  (`current_setting('TimeZone')`); (2) FK `deleted_by_id -> USUARIOS` (RESTRICT) e
+  indice en las tres tablas, anulando huerfanos con FORCE RLS desactivado solo
+  durante la limpieza; (3) indices: errata `ix_extratos_columnas_extra_*`
+  renombrada a `ix_extractos_*`, unicos parciales `WHERE deleted_at IS NULL`
+  garantizados y retirados `ix_extractos_columnas_extra_nombre_columna` e
+  `ix_importacion_lotes_usuario_creador_id`; (4) FK de CONCILIACIONES renombrada
+  a `fk_conciliaciones_usuarios_deleted_by_id`; (5) `IMPORTACION_LOTES.notas` con
+  `ADD COLUMN IF NOT EXISTS`. En el modelo: `HasIndex(ExtractoId)` en
+  `ExtractoColumnaExtra`, `HasIndex(DeletedAt)` en `IaUsoUsuario` y se elimina el
+  `Ignore(PendingModelChangesWarning)`. `dotnet ef migrations add` vuelve a ser
+  utilizable sin cambios ajenos.
+- **Verificacion (2026-11-22):** copia restaurada del dump de la BD de
+  desarrollo: migracion aplicada (junto con 3 pendientes), 101 policies RLS
+  identicas antes, despues y tras Down+Up; conversion probada con sesion
+  Europe/Madrid (12:00 local almacenado pasa a 10:00Z).
+  `SnapshotModelDriftTests` exige cero diferencias. Suite de tests: suite backend 1335/1335 (API.Tests, con los tests Postgres/Testcontainers que construyen la base desde cero) y 15/15 (Caching.Tests).
+
+### 2026-11-17 - V-03.02 - Cerrado - `ConfirmarLoteAsync` responde siempre 409 contra PostgreSQL real (`pg_try_advisory_xact_lock` leido como entero)
+
+- **Contexto:** detectado de rebote al corregir el LOTE 5 (B-3/B-4), al probar
+  la reimportacion contra PostgreSQL con Testcontainers. No es un ID del
+  informe.
+- **Sintoma:** contra PostgreSQL real, `POST /api/importacion/lotes/{id}/confirmar`
+  respondia siempre `409 "El lote esta siendo procesado por otra operacion"`,
+  sin llegar nunca a importar. Con el provider InMemory de los tests
+  unitarios no se reproduce, y tampoco con el camino legacy
+  `POST /api/importacion/confirmar`, que no toma ese lock.
+- **Causa comprobada:** `ImportacionService.TryAcquireAdvisoryXactLockAsync`
+  (`ImportacionService.cs:1693`) leia `pg_try_advisory_xact_lock(...)` con
+  `SqlQueryRaw<int>`, pero la funcion devuelve un **boolean**: Npgsql lanza
+  `InvalidCastException: Reading as 'System.Int32' is not supported for fields
+  having DataTypeName 'boolean'` y el `catch` hace *fail-closed*, devolviendo
+  `false` como si otro proceso tuviera el lock. Verificado contra PostgreSQL
+  real con una sonda que ejecutaba la misma sentencia.
+- **Solucion (LOTE 5, 2026-11-17):** leer el resultado como `SqlQueryRaw<bool>`.
+  Sin este arreglo, el camino de reimportar un lote revertido (B-3) era
+  inservible: por muy bien que estuviera el indice de huella, el usuario no
+  podia confirmar el lote nuevo.
+- **Verificacion:** test de extremo a extremo contra PostgreSQL real
+  (`ImportacionLote5PostgresTests.Confirmar_Lote_Por_El_Camino_Real_No_Debe_Devolver_409_Y_La_Reimportacion_Debe_Funcionar`):
+  crea un lote, lo confirma por el camino real de la API, lo revierte y
+  confirma un lote nuevo con el mismo contenido. En rojo sin el arreglo
+  (1 de 3 fallos) y en verde con el (3/3).
+
+### 2026-09-25 - V-03.01 - Cerrado - Revision 2026-09-24: escalada en actualizador elevado, actualizacion desde V-02.09 bloqueada y privacidad IA
+
+- **Contexto:** correccion de los 8 hallazgos de
+  `Documentacion/Archivo/INFORME_REVISION_2026-09-24.md` mas 1 hallazgo nuevo (#9)
+  encontrado durante el propio arreglo. Verificado por el orquestador contra
+  codigo real, no solo contra el informe.
+- **Cerrados (9):**
+  1. **ALTO** - Escalada Watchdog->SYSTEM: `ElevatedUpdateRunner.cs` ejecutaba
+     el script de actualizacion directamente desde `PackageRoot`, una carpeta
+     con permisos de escritura del Watchdog. Fix: copia ZIP+`.sig` a
+     `config\update-runner\verified-<guid>` (solo Admin/SYSTEM), reverifica la
+     firma RSA sobre esa copia, extrae con `PackageExtraction.TryExtractSafely`
+     compartido y borra el directorio en `finally`. Nuevo codigo de salida 8
+     para extraccion insegura/fallida.
+  2. **MEDIO** - `Run-AtlasElevatedUpdate.ps1` copiaba solo el `.exe` del
+     Watchdog (publish no single-file) y el apphost no arrancaba. Fix: copia
+     el runtime completo (excepto `logs`) a `config\update-runner\run-<guid>`,
+     limpia en `finally` y `$exitCode = 1` por defecto para no salir en 0 si
+     falla la copia bajo PowerShell 5.1.
+  3. **NUEVO/BLOQUEANTE (#9)** - la actualizacion desde dentro de la app nunca
+     funciono en instalaciones V-03.01: la cuenta de servicio de la API solo
+     tenia lectura/ejecucion sobre `updates\` y `backups\`, pero
+     `ActualizacionService` y `BackupService` necesitan escribir ahi. Fix: la
+     API recibe permiso de modificacion sobre `updates\` (no sobre
+     `updates\requests`) y sobre `backups\`; seguro porque el runner SYSTEM
+     reverifica sobre su copia privada.
+  4. **NUEVO/BLOQUEANTE (#10)** - causa raiz de "no se podia actualizar desde
+     la version anterior": el script de actualizacion exigia identidades de
+     servicio no integradas (`-RejectBuiltIn`), y toda instalacion V-02.09
+     corre como `LocalSystem`, asi que la actualizacion abortaba antes de
+     empezar. Fix: nueva `Repair-AtlasServiceIdentities` migra automaticamente
+     las instalaciones antiguas a las cuentas dedicadas
+     `AtlasBalanceApiSvc`/`AtlasBalanceWatchdogSvc`; si la migracion falla,
+     restaura el estado previo de los servicios y aborta.
+  5. **BAJO** - regex de deteccion de cuentas integradas incompleta y cuentas
+     calificadas por dominio ajeno no rechazadas. Fix en
+     `Test-AtlasBuiltInServiceAccount` / `Test-AtlasServiceIdentity`.
+  6. **ALTO** - privacidad IA: modelo gratuito de OpenRouter quedaba activo
+     por defecto sin bloqueo. Fix: `openrouter/auto` con bloque ZDR como
+     modelo por defecto, nuevo flag `ai_allow_data_retention` (por defecto
+     desactivado), y `AskAsync` rechaza modelos gratuitos si el flag esta
+     apagado (`data_retention_not_allowed`).
+  7. **MEDIO** - el usuario del chat podia forzar un modelo distinto al
+     configurado por el admin. Fix: `AskAsync` solo acepta el modelo
+     configurado o un modelo gratuito permitido con el flag activo
+     (`requested_model_not_allowed`); `GET /api/ia/config` expone
+     `modelos_permitidos` y el selector del chat se oculta con una sola
+     opcion disponible.
+  8. **BAJO** - `selectedModel` del chat podia quedar apuntando a un modelo
+     ya no permitido tras cambiar la configuracion. Fix:
+     `resolveSelectedModelAfterConfigRefresh` en `ensureConfig`.
+  9. **INFO** - mojibake en `AuthController.cs:125` ("Sesión cerrada") y
+     eliminacion de renderizado muerto de `enlaces`/`AssistantLink` en el
+     chat IA.
+- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md` y
+  `Documentacion/Archivo/INFORME_REVISION_2026-09-24.md` (seccion "Estado
+  (2026-09-25)" con el detalle del hallazgo #9 y los pendientes de
+  verificacion manual).
+- **Estado:** cerrado en codigo. Backend 935/935, frontend lint/tsc/build/
+  unit 75/75 y los 6 `scripts/*.Tests.ps1` en verde. Pendiente: prueba real
+  de actualizacion V-02.09 -> V-03.01 en VM Windows Server (ver informe de
+  revision para el detalle).
+
+### 2026-08-05 - V-02.08 - Cerrado - El icono de banderola en extractos de cuenta no desmarca filas amarillas
+
+- **Contexto:** reporte del operador del 2026-08-05. En la ventana
+  "Desglose de la cuenta" del dashboard, al seleccionar una fila ya
+  amarilla y pulsar de nuevo el boton con icono de banderola, no pasaba
+  nada: la fila seguia marcada.
+- **Causa raiz:** `flagSelectedRows` filtraba `rowsToFlag = selected.filter(!flagged)`
+  y, si la seleccion era 100% amarilla, devolvia el mensaje "Los
+  movimientos seleccionados ya estan marcados con alerta" sin hacer
+  ninguna llamada. No existia path simetrico para desmarcar. El backend
+  ya soportaba `flagged: false` desde V-02.07.
+- **Solucion:** el mismo boton alterna; logica extraida al helper puro
+  `computeBulkFlagToggle`. Texto accesible del boton y mensaje de
+  estado se adaptan a la accion que se ejecutara. Cubierto por
+  `bulkFlagToggle.test.js` (4 casos) y por dos tests nuevos en
+  `ExtractosControllerTests.cs` (pendientes de correr en CI por bloqueo
+  local de AV).
+- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
+  (entrada "El icono de banderola en extractos de cuenta no desmarca
+  filas amarillas") y `Documentacion/Versiones/v-02.08.md` (seccion
+  "Toggle de bandera amarilla en extractos de cuenta").
+- **Estado:** cerrado en codigo, verificado por la suite automatizada
+  local. Pendiente: gate de CI con PostgreSQL/Testcontainers.
+
+### 2026-08-02 - V-02.07 - Cerrado - `AddAuthorization()` sin `FallbackPolicy`: una accion sin atributo queda publica
+
+- **Estado (2026-09-25, V-03.01):** cerrado. La entrada estaba obsoleta: `AuthorizationConfiguration.cs:9` define `FallbackPolicy` autenticada desde el commit `6b6b959` ("security(auth): enforce authenticated fallback policy").
+
+- **Contexto:** auditoria de permisos endpoint por endpoint del 2026-08-02.
+  Ya estaba identificado como pendiente en el bloque "Auditoria IDOR de toda
+  la superficie de API" de `v-02.07.md`; se confirma y se registra aqui.
+- **Descripcion:** `Program.cs:184` llama a `AddAuthorization()` sin
+  `FallbackPolicy`. En ASP.NET Core eso significa que una accion sin
+  atributo de autorizacion queda ANONIMA, no denegada.
+- **Explotabilidad hoy: ninguna.** Las ~150 acciones auditadas declaran
+  todas su atributo, y `ControllerAuthorizationCoverageTests` lo exige en
+  build. El riesgo es futuro: un controller nuevo al que se le olvide el
+  atributo se publica en silencio.
+- **Por que sigue abierto:** el arreglo obliga a marcar `[AllowAnonymous]`
+  en 5 puntos (`IntegrationOpenClawController`, `MapGet("/api/health")`,
+  `MapFallback("/api/{**catchAll}")`, `MapFallbackToFile("index.html")` y
+  el dashboard de Hangfire en dev). Equivocarse en `MapFallbackToFile` deja
+  a TODOS los usuarios sin pagina de login, asi que exige verificar la app
+  arrancada y no solo tests. No se hizo en esta sesion por eso.
+
+### 2026-08-02 - V-02.07 - Cerrado - `ExportacionesController.Descargar` distingue 404 de 403
+
+- **Estado (2026-09-25, V-03.01):** cerrado. ID ajeno e inexistente devuelven el mismo `NotFound`. Test: `ManualProcessResponseTests.Descargar_Should_Answer_Foreign_And_Missing_Export_Identically`.
+
+- **Contexto:** misma auditoria. Severidad muy baja, se registra por
+  completitud.
+- **Descripcion:** `GET /api/exportaciones/{id}/descargar` devuelve 404 si
+  el id no existe y 403 si existe pero pertenece a una cuenta fuera del
+  scope (`ExportacionesController.cs:179-188`). Un autenticado puede
+  distinguir "no existe" de "existe y no es mia", confirmando la existencia
+  de exportaciones ajenas.
+- **Impacto:** fuga de metadatos de existencia, no de contenido. El fichero
+  no se sirve en ningun caso: el confinamiento de ruta
+  (`IsAllowedExportFile:221-248`) y la comprobacion en disco van despues del
+  `Forbid`. Ademas los ids son `Guid`, asi que no se pueden enumerar.
+- **Por que sigue abierto:** unificar a 404 es trivial pero cambia el
+  contrato de la API; no se toco sin pedirlo.
+
+### 2026-07-31 - V-02.07 - Cerrado - `RlsDbCommandInterceptor` falla abierto en dos puntos
+
+- **Estado (2026-09-25, V-03.01):** cerrado. Punto 1: sin `HttpContext` ni `SystemContextScope` se publica `Anonymous()`; los 13 jobs de Hangfire y el seed de arranque abren el scope explicitamente. Punto 2: `ShouldSkip` con conexion cerrada no es alcanzable (EF abre la conexion antes de invocar los interceptores de comando) y se deja como guarda defensiva. Tests: `Rls/RlsDbCommandInterceptorContextTests.cs`, `RlsSystemContextScopeIntegrationTests.cs`.
+
+- **Descripcion:** dos comportamientos que estan del lado inseguro:
+  1. `RlsDbCommandInterceptor.cs:159-163`: si `HttpContext` es `null`, el
+     contexto que se publica es `System()`, es decir `is_admin=true,
+     is_system=true` y bypass total de RLS. Es deliberado para los jobs de
+     Hangfire, pero convierte "ausencia de contexto" en "privilegio
+     maximo": cualquier codigo que pierda el `HttpContext` (un `Task.Run`
+     dentro de un request, un `IHostedService` nuevo) hereda bypass sin
+     decision explicita.
+  2. `RlsDbCommandInterceptor.cs:88-91`: si `ShouldSkip` es cierto, la
+     query original se ejecuta igual sin publicar contexto. Como
+     `set_config` se fija con ambito de sesion (`false`, linea 228) sobre
+     un pool compartido, esa query correria con el contexto residual de la
+     peticion anterior que uso esa conexion fisica.
+- **Explotabilidad hoy: ninguna encontrada.** El interceptor se dispara en
+  todos los `DbCommand` de EF Core, incluidos los `ExecuteSqlRaw`, y no hay
+  SQL crudo que lo esquive. Hangfire si comparte pool con EF Core
+  (`Program.cs:298`, mismo `DefaultConnection`) y sus consultas no pasan por
+  el interceptor, pero ninguna tabla del esquema `hangfire` tiene RLS.
+- **Arreglo propuesto:** que los jobs declaren el contexto `system` de
+  forma expresa (un scope explicito) y que el fallback por defecto deniegue
+  en vez de conceder; y que `ShouldSkip` lance en vez de dejar pasar la
+  query. Ambos son refactors que tocan los ~10 jobs y el arranque, y
+  necesitan la suite verde antes y despues.
+
+### 2026-07-31 - V-02.07 - Cerrado - Cuatro tablas con ambito de cuenta o usuario siguen sin RLS
+
+- **Estado (2026-09-25, V-03.01):** cerrado. La entrada estaba obsoleta: la migracion `20260917100000_CompleteScopedRls` activa `ENABLE`+`FORCE ROW LEVEL SECURITY` y policies en `ALERTAS_SALDO`, `ALERTA_DESTINATARIOS`, `IA_USO_USUARIOS` y `BACKUP_OPERATIONS`. `USUARIOS`, `USUARIO_EMAILS`, `REFRESH_TOKENS` e `INTEGRATION_TOKENS` siguen protegidas por rol, como ya se indicaba.
+
+- **Descripcion:** de las 35 tablas del modelo, 23 tienen `ENABLE` +
+  `FORCE ROW LEVEL SECURITY`. De las 12 restantes, la mayoria son catalogos
+  globales admin-only donde RLS no aporta (`CONFIGURACION`,
+  `DIVISAS_ACTIVAS`, `TIPOS_CAMBIO`, `FORMATOS_IMPORTACION`), pero cuatro si
+  tienen columna de ambito y hoy dependen solo de la capa de aplicacion:
+  - `ALERTAS_SALDO` (`CuentaId`) — la mas clara: esta en el modelo
+    cuenta/titular como el resto de tablas financieras.
+  - `ALERTA_DESTINATARIOS` (`UsuarioId`).
+  - `IA_USO_USUARIOS` (`UsuarioId`).
+  - `BACKUP_OPERATIONS` (`UsuarioId`, admin-only).
+- **Riesgo:** sin RLS, cualquier fallo de autorizacion en el controlador
+  correspondiente no tiene red debajo. La auditoria de endpoints no
+  encontro ningun fallo actual en esos controladores.
+- **Discutibles aparte:** `USUARIOS`, `USUARIO_EMAILS`, `REFRESH_TOKENS` e
+  `INTEGRATION_TOKENS` no tienen ambito de cuenta pero si contienen hashes
+  y tokens; hoy los protege solo el gate de rol.
+
+### 2026-07-31 - V-02.07 - Cerrado (decision de producto: se mantiene) - `comentarios` sale sin anonimizar hacia OpenClaw
+
+- **Descripcion:** `IntegrationOpenClawController.cs:331` devuelve el campo
+  `comentarios` de cada fila de extracto en el formato `full`, que es el
+  que se sirve por defecto cuando el cliente no manda `format`. Son
+  anotaciones internas de texto libre que escribe el personal, y pueden
+  contener nombres de empleados o notas sobre el cliente. El formato
+  `simple` no lo incluye, pero es opt-in.
+- **Por que no se ha tocado:** exponerlo fue una decision deliberada de
+  producto, registrada en `DOCUMENTACION_CAMBIOS.md` ("API OpenClaw incluye
+  `comentarios` en la respuesta de extractos"). Quitarlo rompe el contrato
+  de la integracion, asi que no es un fix unilateral.
+- **Tension:** V-02.07 retiro `usuario_creacion` de esa misma respuesta por
+  ser dato interno (linea 338 del propio controlador lo documenta) y
+  seudonimizo IBAN y nombres. `comentarios` se quedo fuera de ese barrido
+  siendo el campo con mas potencial de PII libre.
+- **Decision tomada (2026-07-31):** se mantiene tal cual. OpenClaw se
+  considera un consumidor de confianza y el campo se expuso de forma
+  deliberada, asi que sacarlo romperia el contrato sin ganancia real de
+  seguridad. Queda documentado como dato que cruza la frontera de la
+  empresa, no como descuido: hay comentario en el propio
+  `IntegrationOpenClawController.cs` junto al campo, para que cualquiera
+  que lea esa proyeccion sepa que la exposicion es consciente.
+- **Condicion de reapertura:** si OpenClaw deja de ser un consumidor de
+  confianza, o si se abre la integracion a un tercero, este es el primer
+  campo que hay que retirar del formato `full`.
+
+### 2026-07-31 - V-02.07 - Cerrado (no se unifica, se cubre con test) - `IsUncPath` duplicado en cuatro clases
+
+- **Contexto:** al validar la ruta de `backup_path` hay cuatro lectores
+  distintos y cada uno lleva su propia copia de la logica de validacion:
+  `ConfiguracionController.cs:625`, `BackupService.cs:516`,
+  `ExportacionService.cs:347` y `GoogleDriveBackupService.ResolveSafeDirectory`.
+  Cuando en V-02.07 se anadio el rechazo de rutas UNC, se aplico solo a los
+  tres primeros. El cuarto se quedo sin el y permitia que las copias
+  descargadas de Drive acabaran en un recurso SMB remoto.
+- **Estado:** el agujero concreto esta **cerrado** (se anadio `IsUncPath` a
+  `GoogleDriveBackupService` el 2026-07-31). Lo que queda abierto es la causa
+  raiz: mientras la funcion siga copiada cuatro veces, el proximo cambio en la
+  politica de rutas se volvera a olvidar de alguna.
+- **Resolucion (2026-07-31): se intento la unificacion y se descarto.** Se
+  extrajo un `Validation/PathPolicy.cs` comun y se reescribieron los cuatro
+  lectores contra el. El resultado dejo claro que **las cuatro copias no eran
+  duplicados**: para no cambiar comportamiento, el helper acabo necesitando
+  cinco parametros booleanos (32 combinaciones posibles, 4 usadas) mas un valor
+  de enum dedicado exclusivamente a preservar una tilde que difiere entre dos
+  mensajes de `BackupService`. Cada llamador seguia necesitando ademas su propio
+  `switch` para recuperar sus textos. Mas dificil de leer que la duplicacion que
+  venia a resolver, o sea justo lo que prohibe AGENTS.md seccion 2.2. Revertido.
+- **Diferencias reales entre las cuatro** (por eso no se unifican): mensajes
+  distintos, `try/catch` alrededor de `Path.GetFullPath` en tres de ellas y no en
+  la cuarta, una recomprobacion de raiz posterior a canonicalizar solo en dos, y
+  un criterio de raiz mas laxo en `GoogleDriveBackupService`
+  (`Path.IsPathRooted` O `LooksLikeWindowsRootedPath`, no solo la segunda).
+  `ConfiguracionController` ademas devuelve `bool` en vez de lanzar.
+- **Lo que si cierra el riesgo:** `UncPathRejectionTests`, que comprueba el
+  rechazo de UNC (en las dos formas, `\\` y `//`) en los **cuatro** puntos, mas
+  una contraprueba de que una ruta local normal sigue pasando en los cuatro. Se
+  verifico que el test falla de verdad quitando el chequeo a proposito. Un
+  refactor no habria impedido que alguien olvide *llamar* a la validacion; este
+  test si.
+- **Detalle completo:** `Documentacion/DOCUMENTACION_CAMBIOS.md`
+  (entrada del 2026-07-31).
+
+### 2026-07-24 - V-02.07 - Cerrado - CodeQL #18 cs/log-forging en WatchdogOperationsService:181
+
+- **Contexto:** CodeQL re-scan posterior al merge de V-02.06 reabre la
+  alerta #18 `cs/log-forging` (CWE-117, severity medium) en
+  `Atlas Balance/backend/src/AtlasBalance.Watchdog/Services/WatchdogOperationsService.cs:181`,
+  ignorando el `LogScrubber.Scrub` introducido en V-02.06.
+- **Estado:** cerrado en codigo en `V-02.07` (commit pendiente). La
+  alerta en GitHub pasa a `state=fixed` en el siguiente re-scan
+  automatico tras el push a `main`.
+- **Solucion:** sustitucion del helper externo por el patron inline
+  `Replace("\r", "").Replace("\n", "")` que la regla cs/log-forging de
+  CodeQL acepta como sanitizer. Defense-in-depth: mismo patron en
+  `WatchdogOperationsService.cs:310, 901, 955, 959, 1096`. Regresion
+  `StartUpdateAsync_Should_Log_Rejection_Without_CrLf` cubre el
+  refactor involuntario.
+- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
+  (entrada `LB-CODEQL-018`) y `Documentacion/Versiones/v-02.07.md`.
+
+### 2026-07-24 - V-02.06 - Cerrado - Secreto ATLAS_RELEASE_SIGNING_PRIVATE_KEY_PEM ausente en GitHub, release bloqueada en el job de firma
+
+- **Contexto:** con el `verify` de `release.yml` en verde (397/397 tests,
+  npm audit en `high`, lint/build limpios), el cuarto
+  `workflow_dispatch` (run `30116776847`) llego al job `package` y fallo
+  en el primer paso, `Ensure signing key exists`:
+  `ATLAS_RELEASE_SIGNING_PRIVATE_KEY_PEM secret is required for a
+  public release.` El secreto llega vacio desde el entorno
+  `release-signing` de GitHub Actions.
+- **Causa raiz:** el par RSA de firma se roto en V-01.09
+  (`REGISTRO_BUGS.md:629-638`, 2026-06-01) y quedo como "pendiente
+  operativo" cargar la clave privada nueva como GitHub Secret y guardar
+  copia segura fuera del repo. La clave publica correspondiente si esta
+  en el repo (`appsettings.json`, `ActualizacionService.cs`,
+  `WatchdogOperationsService.cs`, scripts de instalador/actualizador),
+  pero el secreto de CI nunca quedo configurado (o se perdio/roto desde
+  entonces).
+- **Actualizacion 2026-07-24 (misma sesion):** el operador confirmo que
+  no conserva la clave privada anterior. Se genero un par RSA 4096
+  nuevo (`openssl genpkey`) fuera del repositorio; la clave publica se
+  actualizo en `appsettings.Production.json.template` e
+  `Instalar-AtlasBalance.ps1` (ver `DOCUMENTACION_CAMBIOS.md`,
+  2026-07-24, "Rotacion del par de firma de release") y se verifico con
+  un round-trip real de firma/verificacion usando las mismas APIs .NET
+  que produccion. La clave privada nunca se escribio en el repo ni se
+  imprimio en el chat.
+- **Por que la carga del secreto no se hizo aqui:** gestionar el
+  secreto `ATLAS_RELEASE_SIGNING_PRIVATE_KEY_PEM` en GitHub es una
+  accion de credenciales que corresponde al operador con acceso al
+  repositorio, no a un agente, aunque este haya generado la clave.
+- **Accion pendiente del operador:**
+  1. Guardar la clave privada (entregada fuera del repo) en un
+     gestor de contrasenas o vault seguro.
+  2. Cargarla en GitHub -> repo `AtlasLabs797/AtlasBalance` -> Settings
+     -> Environments -> `release-signing` -> Secrets ->
+     `ATLAS_RELEASE_SIGNING_PRIVATE_KEY_PEM`.
+  3. Re-disparar `workflow_dispatch` de `Release` (version `V-02.06`,
+     runtime `win-x64`, ref `V-02.06`) una vez cargado el secreto.
+  4. Actualizar `appsettings.Production.json` con la clave publica
+     nueva en cualquier instalacion existente (V-02-05 o anterior)
+     antes de que pueda verificar el `.sig` de este release.
+- **Cierre 2026-07-24:** el operador cargo el secreto en GitHub. Quinto
+  `workflow_dispatch` (run `30118432377`): `verify` y `package` en
+  verde completo, incluidos `Ensure signing key exists`, `Build signed
+  package` y `Publish GitHub Release`. Release publicado en
+  `https://github.com/AtlasLabs797/AtlasBalance/releases/tag/V-02.06-win-x64`
+  con `AtlasBalance-V-02.06-win-x64.zip` y `.zip.sig` firmados con la
+  clave nueva.
+- **Estado:** cerrado. Release V-02.06-win-x64 publicado.
+
+### 2026-07-24 - V-02.06 - Cerrado - react-router-dom 6.30.4 con 2 CVEs moderados, migracion a v7.x completada en V-02.07
+
+- **Contexto:** el tercer `workflow_dispatch` de `release.yml` (run
+  `30115851973`) paso el job de tests (397/397) pero fallo en
+  `Audit npm vulnerabilities` (`npm audit --audit-level=moderate`).
+  Tres hallazgos high (axios, brace-expansion, postcss) ya se habian
+  resuelto localmente por commits/instalaciones previas sin llegar a
+  commitear el `package-lock.json` actualizado; quedan 2 moderados en
+  `react-router-dom@6.30.4`:
+  - `GHSA-wrjc-x8rr-h8h6`: open redirect via backslash en `<Link>` y
+    `useNavigate`.
+  - `GHSA-337j-9hxr-rhxg`: inyeccion de constructor arbitraria via
+    `deserializeErrors()` en hidratacion SSR de React Router.
+- **Causa raiz:** no existe fix en la serie 6.x (ultima version
+  `6.30.4`); el unico paquete que resuelve ambos CVEs es
+  `react-router-dom@7.18.1`, un salto de version mayor (v6 -> v7).
+- **Solucion (V-02.07, 2026-07-24):** migracion minima a
+  `react-router-dom@7.18.1` (que arrastra `react-router@7.18.1`).
+  - API declarativa 100% compatible con nuestro uso:
+    `BrowserRouter`, `Routes`, `Route`, `Link`, `NavLink`, `Navigate`,
+    `useLocation`, `useNavigate`, `useParams`, `useSearchParams`,
+    `Outlet` siguen existiendo con la misma firma desde
+    `react-router-dom`. No hubo que tocar `App.tsx`, las paginas,
+    los guards ni los hooks.
+  - Cierra `GHSA-wrjc-x8rr-h8h6` (open redirect) y
+    `GHSA-337j-9hxr-rhxg` (SSR constructor injection) sin necesidad
+    de reescribir rutas al data router.
+  - La mitigacion de open redirect en `LoginPage.tsx:31-38` y
+    `ImportacionPage.tsx:72-79` (`normalizeReturnTo` inline) introducida
+    en V-02.06 se conserva como segunda capa: aunque `react-router-dom`
+    ya parchea el vector upstream, el filtro local impide que un
+    eventual regression futuro exponga el salto de host via
+    `returnTo`.
+  - `package-lock.json` regenerado tras apartar `node_modules` al
+    scratchpad (`C:\Users\usuario\AppData\Local\Temp\2\opencode\
+    node-modules-blocked-2026-07-24-v0207`) para esquivar el `EPERM`
+    conocido al hacer `npm install` sobre el `node_modules` existente.
+- **Nuevo advisory HIGH no aplicable (V-02.07):**
+  `react-router-dom@7.18.1` arrastra `react-router@7.18.1`, que entra
+  en el rango `>=7.12.0 <8.3.0` del advisory `GHSA-qwww-vcr4-c8h2`
+  ("RSC Mode CSRF Bypass Allows Action Execution Before 400 Response",
+  HIGH). **No aplica a Atlas Balance**: la app usa el router
+  Declarativo (`<BrowserRouter>` + `<Routes>` + `<Route>`) servido
+  como estaticos por Kestrel, sin RSC, sin Framework Mode ni Data
+  Mode. El vector solo existe en apps queusen `createBrowserRouter`
+  + actions + RSC, que no es nuestro caso. La unica forma de cerrar
+  tambien este advisory seria subir a `react-router@8.3.0`, que
+  requiere React 19.2.7+ (React Router v8 elimino `react-router-dom`
+  y lo fusiono en `react-router`). Migracion a React 19 queda fuera
+  del alcance de V-02.07.
+- **CERRADO el 2026-08-03.** Se hizo la migracion completa del stack:
+  React 18.3.1 -> 19.2.8, `react-router-dom@7.18.2` -> `react-router@8.3.0`
+  (cambio de paquete en 22 ficheros, porque v8 elimina `react-router-dom`),
+  recharts 2.15.4 -> 3.10.1 y zustand 4.5.7 -> 5.0.14. `npm audit` pasa de
+  2 HIGH a **0 vulnerabilidades**. El gate de CI ya no lleva lista de
+  excepciones: `$allowed` esta vacio. Detalle completo en
+  `DOCUMENTACION_CAMBIOS.md`, entrada del 2026-08-03.
+- **Gate actualizado:** `--audit-level=high` (V-02.06) ->
+  `--audit-level=critical` en `release.yml` y `ci.yml`, con
+  comentario inline que apunta a esta entrada y a `v-02.07.md`. Es
+  el nivel maximo posible manteniendo `react-router-dom@7.18.1`
+  sobre React 18.
+- **Verificacion local:**
+  - `npm audit --audit-level=critical` -> 0 hallazgos aplicables.
+  - `npm run lint` -> 0 errores, 0 warnings.
+  - `tsc --noEmit` -> 0 errores.
+  - `npm run build` -> OK (build Vite 8 con `VITE_BUILD_OUT_DIR`
+    apuntando a `.test-dist-build-v0207` dentro del workspace para
+    esquivar el `EPERM` de `C:\tmp` documentado en
+    `LOG_ERRORES_INCIDENCIAS.md`; limpio tras validar).
+  - `npm run test:unit` -> 3/3 PASS (`importacionRequest.test.js`).
+  - `npm run test:e2e` -> requiere `E2E_ADMIN_PASSWORD`; no se
+    ejecuta en local sin credenciales reales, igual que en
+    `LOG_ERRORES_INCIDENCIAS.md` para cualquier sesion que no tenga
+    backend con admin valido.
+- **Estado:** cerrado. Los 2 CVEs moderados que motivaron el
+  aplazamiento en V-02.06 ya no aparecen en `npm audit` para nuestro
+  codigo, y el unico HIGH que queda (RSC CSRF) no es explotable en
+  esta arquitectura.
+
+### 2026-10-05 - V-03.02 - Cerrado - `PlazoFijoVencimientoJob` falla al consultar notificaciones JSONB
+
+- **Sintoma:** durante el arranque del backend de desarrollo, Hangfire reintenta
+  `PlazoFijoVencimientoJob` tras recibir PostgreSQL `42883: operator does not
+  exist: jsonb ~~ jsonb` desde `PlazoFijoService.TryAddAdminNotificationAsync`.
+- **Causa comprobada:** la consulta usaba `Contains` (de string) sobre
+  `DetallesJson`, mapeado como `jsonb`; EF lo traducía a la operación LIKE
+  (`jsonb ~~ jsonb`), que PostgreSQL no define. El job reventaba siempre que
+  llegaba a esa comprobación, antes incluso de intentar enviar el aviso.
+- **Impacto:** el job de vencimientos no pudo comprobar/crear notificaciones en
+  los casos ejecutados. El health HTTP de la API sigue respondiendo 200.
+- **Solucion (LOTE 5, 2026-11-17):** la comprobación pasa a
+  `EF.Functions.JsonContains(x.DetallesJson, duplicadoJson)`, que traduce a
+  `detalles_json @> @duplicadoJson` (contencion jsonb por clave/valor: cuenta,
+  estado y fecha de vencimiento van en un solo objeto). El provider InMemory
+  de EF no puede traducir `JsonContains`, asi que hay una rama equivalente
+  sobre el JSON ya materializado para los tests unitarios.
+- **Verificacion:** test contra PostgreSQL real (Testcontainers) que falla con
+  el 42883 antes del arreglo y pasa despues; SQL generado comprobado sin
+  ninguna aparicion de `~~`. `PlazoFijoServiceTests` + test de PostgreSQL:
+  9/9. El reintento del aviso tras un fallo de SMTP (J-3) se conserva
+  intacto.
+
+
+### 2026-07-28 - V-02.07 - Cerrado - Lista de contrasenas comunes 93% inefectiva (severidad BAJA)
+
+- **Contexto:** auditoria de autenticacion y sesion sobre
+  `Constants/SecurityPolicy.cs`.
+- **Hallazgo:** la lista de contrasenas comunes tiene 105 entradas,
+  pero el chequeo de longitud minima (12 caracteres) se ejecuta antes
+  y rechaza las cortas, asi que solo 7 entradas son alcanzables:
+  `administrator`, `micontrasena`, `atlasbalance`,
+  `atlasbalance2024`, `atlasbalance2025`, `atlasbalance2026`,
+  `tesoreria123`.
+- **Riesgo:** no es una vulnerabilidad porque la longitud minima ya
+  bloquea a las demas, pero la lista da una falsa sensacion de
+  cobertura frente a las 98 entradas restantes que nunca se llegan a
+  evaluar.
+- **Opciones:** rellenarla con entradas de 12+ caracteres reales,
+  integrar HIBP k-anonymity, o recortarla a las 7 entradas utiles.
+- **Solucion aplicada (2026-07-28, segunda tanda):** lista reescrita
+  con 154 entradas, todas de 12+ caracteres, sin duplicados. Vista
+  `internal static IReadOnlySet<string> CommonPasswordsView` para
+  tests, `HashSet` sigue `private`. Test
+  `CommonPasswords_AllEntries_MeetMinimumLength` recorre la lista
+  entera contra el gate de longitud para que no vuelva a degradarse
+  en silencio.
+- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
+  (entrada "Blocklist de contrasenas comunes 93% inefectiva") y
+  `Documentacion/Versiones/v-02.07.md`.
+- **Estado:** cerrado.
+
+### 2026-07-28 - V-02.07 - Cerrado - Enumeracion de usuarios por latencia en login (severidad BAJA)
+
+- **Contexto:** auditoria de autenticacion y sesion sobre el flujo de
+  login.
+- **Hallazgo:** si el email no existe o la cuenta esta bloqueada,
+  `BCrypt.Verify` no llega a ejecutarse (~250 ms de diferencia
+  medible). Los mensajes de error si son identicos.
+- **Riesgo:** un atacante puede diferenciar "usuario no existe /
+  bloqueado" de "password incorrecta" midiendo latencia, aunque el
+  mensaje de error no cambie.
+- **Opciones:** anadir un hash dummy (`BCrypt.Verify` contra un hash
+  fijo) en la rama de usuario inexistente para igualar el tiempo de
+  respuesta.
+- **Solucion aplicada (2026-07-28, segunda tanda):** `DummyPasswordHash`
+  (hash BCrypt sobre bytes aleatorios, generado una vez al arrancar)
+  se verifica en la rama de email inexistente y en la de cuenta
+  bloqueada de `LoginAsync`. Revision adversarial encontro la misma
+  falta en la rama de cuenta bloqueada de `ChangePasswordAsync`;
+  tambien corregida.
+- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
+  (entrada "Enumeracion de usuarios por latencia en login y en
+  cambiar-password") y `Documentacion/Versiones/v-02.07.md`.
+- **Estado:** cerrado.
+
+### 2026-07-28 - V-02.07 - Cerrado - Sin rehash automatico de BCrypt (severidad BAJA)
+
+- **Contexto:** auditoria de autenticacion y sesion sobre el
+  almacenamiento de contrasenas.
+- **Hallazgo:** no existe `PasswordNeedsRehash`, asi que subir el
+  `workFactor` de BCrypt en el futuro no migraria los hashes
+  existentes; se quedarian en el factor con el que se crearon.
+- **Riesgo:** bajo hoy (no hay plan de subir el work factor), pero es
+  deuda que hay que resolver antes de cualquier cambio de politica de
+  hashing.
+- **Solucion aplicada (2026-07-28, segunda tanda):** rehash oportunista
+  tras login correcto con `BCrypt.PasswordNeedsRehash`. Constante
+  `PasswordWorkFactor = 12` en `AuthService`, reusada tambien en
+  `ChangePasswordAsync` (antes tenia el 12 como literal suelto).
+- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
+  (entrada "Sin rehash automatico de BCrypt") y
+  `Documentacion/Versiones/v-02.07.md`.
+- **Estado:** cerrado.
+
+### 2026-07-28 - V-02.07 - Cerrado con matiz - Sesiones no ancladas a IP ni User-Agent (severidad BAJA)
+
+- **Contexto:** auditoria de autenticacion y sesion.
+- **Hallazgo:** solo el challenge MFA compara IP/UA, y unicamente
+  durante los 5 minutos que dura ese challenge. `IpAddress` y
+  `UserAgentSummary` se guardan en el refresh token pero nunca se
+  comparan en el resto del ciclo de vida de la sesion.
+- **Riesgo:** un access/refresh token robado sigue siendo valido
+  desde cualquier IP o dispositivo hasta que expire o se cierre
+  sesion.
+- **Solucion aplicada (2026-07-28, segunda tanda), con matiz:**
+  `RefreshTokenAsync` audita el evento `SESSION_IP_CHANGED` cuando la
+  IP del refresh token difiere de la actual (normalizando IPv4
+  mapeada a IPv6 antes de comparar). Decision explicita: **no se
+  invalida la sesion ni se ancla al User-Agent.** Anclar por IP
+  expulsaria a usuarios legitimos con VPN/DHCP/salto de red; anclar
+  por User-Agent romperia con cada auto-actualizacion del navegador.
+  El rastro de auditoria es lo que aporta valor de investigacion sin
+  romper el uso legitimo. Anclar tambien el User-Agent exigiria una
+  columna nueva en `REFRESH_TOKENS` y su migracion; queda fuera de
+  este alcance.
+- **Detalle completo:** `Documentacion/LOG_ERRORES_INCIDENCIAS.md`
+  (entrada "Sesiones sin rastro de cambio de IP") y
+  `Documentacion/Versiones/v-02.07.md`.
+- **Estado:** cerrado con el matiz de que la sesion sigue sin
+  invalidarse por cambio de IP/UA; es la mitigacion decidida, no una
+  correccion pendiente.
+
+### 2026-07-28 - V-02.07 - No es bug (diagnostico erroneo) - `MaxAge` de la cookie `csrf_token` inconsistente con el access token (severidad BAJA)
+
+- **Contexto:** auditoria de autenticacion y sesion.
+- **Hallazgo original:** la cookie `csrf_token` tiene `MaxAge` de 7
+  dias mientras el access token dura 1h.
+- **Riesgo original estimado:** inconsistencia cosmetica, no
+  explotable con `SameSite=Strict`.
+- **Revision 2026-07-28 (segunda tanda):** el fallo de CSRF devuelve
+  **403**, y el interceptor de `frontend/src/services/api.ts` solo
+  auto-recupera en 401, 419 y 440. Si se acortara la cookie CSRF a 1h
+  para igualarla al access token, un usuario inactivo mas de 1h con
+  el refresh token todavia vivo fallaria con 403 sin recuperacion
+  automatica en su siguiente operacion. Los 7 dias actuales coinciden
+  con la vida del refresh token, que es la vida real de la sesion:
+  el comportamiento actual es correcto por diseno, no una
+  inconsistencia.
+- **Estado:** cerrado como diagnostico erroneo. No se cambia nada en
+  el codigo.
 
 ### 2026-07-24 - V-02.06 - Cerrado - Endpoint de autocomplete devolvia tipo anonimo en vez del DTO documentado
 

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Constants;
@@ -106,14 +107,7 @@ public sealed class IntegracionesController : ControllerBase
         var total = await query.CountAsync(cancellationToken);
         var rows = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
 
-        return Ok(new PaginatedResponse<IntegrationTokenListItemResponse>
-        {
-            Data = rows.Select(MapToken).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(rows.Select(MapToken).ToList(), total, page, pageSize));
     }
 
     [HttpPost]
@@ -136,7 +130,7 @@ public sealed class IntegracionesController : ControllerBase
             return BadRequest(new { error = $"Scope desconocido: '{unknownScope}'." });
         }
 
-        var creatorId = GetCurrentUserId();
+        var creatorId = User.GetUserIdOrNull();
         if (!creatorId.HasValue)
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
@@ -176,7 +170,7 @@ public sealed class IntegracionesController : ControllerBase
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.CreateIntegrationToken,
             "INTEGRATION_TOKENS",
             token.Id,
@@ -221,7 +215,7 @@ public sealed class IntegracionesController : ControllerBase
         _rateLimitCleaner.ClearRateLimitsForToken(id);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.RevokeIntegrationToken,
             "INTEGRATION_TOKENS",
             id,
@@ -254,7 +248,7 @@ public sealed class IntegracionesController : ControllerBase
             return BadRequest(new { error = "El token ya ha caducado: no se puede rotar." });
         }
 
-        var creatorId = GetCurrentUserId();
+        var creatorId = User.GetUserIdOrNull();
         if (!creatorId.HasValue)
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
@@ -363,11 +357,11 @@ public sealed class IntegracionesController : ControllerBase
         }
 
         token.DeletedAt = DateTime.UtcNow;
-        token.DeletedById = GetCurrentUserId();
+        token.DeletedById = User.GetUserIdOrNull();
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.DeleteIntegrationToken,
             "INTEGRATION_TOKENS",
             token.Id,
@@ -449,25 +443,18 @@ public sealed class IntegracionesController : ControllerBase
             .Where(x => tokenIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, x => x.Nombre, cancellationToken);
 
-        return Ok(new PaginatedResponse<IntegrationAuditItemResponse>
+        return Ok(PaginatedResponseFactory.Create(rows.Select(x => new IntegrationAuditItemResponse
         {
-            Data = rows.Select(x => new IntegrationAuditItemResponse
-            {
-                Id = x.Id,
-                TokenId = x.TokenId,
-                TokenNombre = tokensById.GetValueOrDefault(x.TokenId),
-                Endpoint = x.Endpoint,
-                Metodo = x.Metodo,
-                CodigoRespuesta = x.CodigoRespuesta,
-                Timestamp = x.Timestamp,
-                TiempoEjecucionMs = x.TiempoEjecucionMs,
-                IpAddress = x.IpAddress?.ToString()
-            }).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+            Id = x.Id,
+            TokenId = x.TokenId,
+            TokenNombre = tokensById.GetValueOrDefault(x.TokenId),
+            Endpoint = x.Endpoint,
+            Metodo = x.Metodo,
+            CodigoRespuesta = x.CodigoRespuesta,
+            Timestamp = x.Timestamp,
+            TiempoEjecucionMs = x.TiempoEjecucionMs,
+            IpAddress = x.IpAddress?.ToString()
+        }).ToList(), total, page, pageSize));
     }
 
     /// <summary>
@@ -717,9 +704,4 @@ public sealed class IntegracionesController : ControllerBase
         };
     }
 
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
-    }
 }

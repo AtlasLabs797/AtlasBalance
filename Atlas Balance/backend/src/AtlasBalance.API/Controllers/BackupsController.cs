@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Jobs;
@@ -109,14 +110,7 @@ public sealed class BackupsController : ControllerBase
             CloudErrorMessage = latestCloudCopies.GetValueOrDefault(x.Id)?.ErrorMessage
         }).ToList();
 
-        return Ok(new PaginatedResponse<BackupListItemResponse>
-        {
-            Data = items,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(items, total, page, pageSize));
     }
 
     [HttpGet("config")]
@@ -129,7 +123,7 @@ public sealed class BackupsController : ControllerBase
     [HttpPut("config")]
     public async Task<IActionResult> UpdateConfig([FromBody] UpdateBackupConfigRequest request, CancellationToken cancellationToken)
     {
-        var result = await _backupConfigurationService.UpdateAsync(request, GetCurrentUserId(), HttpContext, cancellationToken);
+        var result = await _backupConfigurationService.UpdateAsync(request, User.GetUserIdOrNull(), HttpContext, cancellationToken);
         if (!result.Success)
         {
             return BadRequest(new { error = result.Error });
@@ -215,14 +209,14 @@ public sealed class BackupsController : ControllerBase
     [HttpGet("google-drive/link/{sessionId:guid}")]
     public async Task<IActionResult> PollGoogleDriveLink(Guid sessionId, CancellationToken cancellationToken)
     {
-        var response = await _googleDriveBackupService.PollLinkAsync(sessionId, GetCurrentUserId(), HttpContext, cancellationToken);
+        var response = await _googleDriveBackupService.PollLinkAsync(sessionId, User.GetUserIdOrNull(), HttpContext, cancellationToken);
         return Ok(response);
     }
 
     [HttpPost("google-drive/disconnect")]
     public async Task<IActionResult> DisconnectGoogleDrive(CancellationToken cancellationToken)
     {
-        await _googleDriveBackupService.DisconnectAsync(GetCurrentUserId(), HttpContext, cancellationToken);
+        await _googleDriveBackupService.DisconnectAsync(User.GetUserIdOrNull(), HttpContext, cancellationToken);
         return Ok(new { message = "Google Drive desvinculado." });
     }
 
@@ -385,7 +379,7 @@ public sealed class BackupsController : ControllerBase
             Id = Guid.NewGuid(),
             Tipo = type,
             Estado = "PENDING",
-            UsuarioId = GetCurrentUserId(),
+            UsuarioId = User.GetUserIdOrNull(),
             BackupId = backupId,
             Parametro = parameter,
             FechaCreacion = DateTime.UtcNow
@@ -401,12 +395,6 @@ public sealed class BackupsController : ControllerBase
         operation.Error = error;
         operation.FechaFin = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync(cancellationToken);
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
     }
 
     private static bool IsAllowedBackupFile(string filePath, string backupRoot)

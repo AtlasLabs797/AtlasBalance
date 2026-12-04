@@ -382,16 +382,6 @@ public sealed class LimpiezaExportacionesJobTests
         return new AppDbContext(options);
     }
 
-    private sealed class FakeClock : IClock
-    {
-        public FakeClock(DateTime utcNow)
-        {
-            UtcNow = utcNow;
-        }
-
-        public DateTime UtcNow { get; }
-    }
-
     private sealed class CapturingLogger<T> : ILogger<T>
     {
         public List<string> Warnings { get; } = new();

@@ -36,11 +36,33 @@ public sealed class ControllerAuthorizationCoverageTests
     {
         var programPath = TestSourceLocator.Find("AtlasBalance.API", "Program.cs");
         var program = File.ReadAllText(programPath);
-        var dashboardDeclaration = program
+        var lineas = program
             .Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries)
-            .Single(line => line.Contains("MapHangfireDashboard(\"/hangfire\")", StringComparison.Ordinal));
+            .Select(line => line.Trim())
+            .ToList();
 
-        dashboardDeclaration.Should().NotContain("AllowAnonymous");
+        var llamadas = lineas
+            .Select((line, index) => (Linea: line, Index: index))
+            .Where(x => x.Linea.Contains("MapHangfireDashboard", StringComparison.Ordinal))
+            .ToList();
+
+        llamadas.Should().NotBeEmpty("Program.cs debe mapear el dashboard de Hangfire");
+
+        // La llamada puede partirse en varias lineas al reformatear: se comprueba
+        // la sentencia completa, desde la linea que la abre hasta su ';'.
+        foreach (var (_, index) in llamadas)
+        {
+            var sentencia = lineas[index];
+            var i = index;
+            while (!sentencia.EndsWith(';') && ++i < lineas.Count)
+            {
+                sentencia += " " + lineas[i];
+            }
+
+            sentencia.Should().NotContain(
+                "AllowAnonymous",
+                "el dashboard de Hangfire no debe quedar accesible sin autenticacion");
+        }
     }
 
     [Fact]

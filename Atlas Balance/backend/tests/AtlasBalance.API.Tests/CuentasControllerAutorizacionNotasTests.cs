@@ -197,13 +197,4 @@ public sealed class CuentasControllerAutorizacionNotasTests
 
         return controller;
     }
-
-    private sealed class NoOpPlazoFijoService : IPlazoFijoService
-    {
-        public Task<int> ProcesarVencimientosAsync(DateOnly hoy, CancellationToken cancellationToken)
-            => Task.FromResult(0);
-
-        public Task<PlazoFijoResponse> RenovarAsync(Guid cuentaId, RenovarPlazoFijoRequest request, Guid? actorUserId, HttpContext httpContext, CancellationToken cancellationToken)
-            => Task.FromResult(new PlazoFijoResponse { CuentaId = cuentaId });
-    }
 }

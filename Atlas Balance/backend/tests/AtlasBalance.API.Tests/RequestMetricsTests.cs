@@ -108,11 +108,6 @@ public sealed class RequestMetricsTests
         metrics.Ventana(60).Peticiones.Should().Be(1);
     }
 
-    private sealed class FakeClock(DateTime utcNow) : IClock
-    {
-        public DateTime UtcNow { get; } = utcNow;
-    }
-
     private sealed class FakeClockMutable(DateTime utcNow) : IClock
     {
         public DateTime UtcNow { get; set; } = utcNow;

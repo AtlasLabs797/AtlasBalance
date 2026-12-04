@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Models;
@@ -124,14 +125,7 @@ public sealed class TitularesController : ControllerBase
             DeletedAt = t.DeletedAt
         }).ToList();
 
-        return Ok(new PaginatedResponse<TitularListItemResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(data, total, page, pageSize));
     }
 
     [HttpGet("{id:guid}")]
@@ -205,7 +199,7 @@ public sealed class TitularesController : ControllerBase
         _dbContext.Titulares.Add(titular);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "titular_creado", "TITULARES", titular.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "titular_creado", "TITULARES", titular.Id, HttpContext,
             JsonSerializer.Serialize(new { titular.Nombre, titular.Tipo }), cancellationToken);
 
         return CreatedAtAction(nameof(Obtener), new { id = titular.Id }, new { id = titular.Id });
@@ -232,7 +226,7 @@ public sealed class TitularesController : ControllerBase
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "titular_actualizado", "TITULARES", titular.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "titular_actualizado", "TITULARES", titular.Id, HttpContext,
             JsonSerializer.Serialize(new { titular.Nombre, titular.Tipo }), cancellationToken);
 
         return Ok(new { message = "Titular actualizado" });
@@ -249,10 +243,10 @@ public sealed class TitularesController : ControllerBase
         }
 
         titular.DeletedAt = DateTime.UtcNow;
-        titular.DeletedById = GetCurrentUserId();
+        titular.DeletedById = User.GetUserIdOrNull();
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "titular_eliminado", "TITULARES", titular.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "titular_eliminado", "TITULARES", titular.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Titular eliminado" });
     }
@@ -271,7 +265,7 @@ public sealed class TitularesController : ControllerBase
         titular.DeletedById = null;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "titular_restaurado", "TITULARES", titular.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "titular_restaurado", "TITULARES", titular.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Titular restaurado" });
     }
@@ -298,9 +292,4 @@ public sealed class TitularesController : ControllerBase
         return ((IOrderedQueryable<Titular>)ordered).ThenBy(t => t.Id);
     }
 
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
-    }
 }

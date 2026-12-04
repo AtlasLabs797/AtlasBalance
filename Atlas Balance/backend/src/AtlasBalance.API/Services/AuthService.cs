@@ -1075,8 +1075,8 @@ _secretProtector = secretProtector;
                 // REGLA que fija el administrador (ColumnasVisiblesAdmin). La
                 // PREFERENCIA del usuario vive en ColumnasVisibles y la lee
                 // PUT/GET /api/extractos/columnas-visibles.
-                ColumnasVisibles = ParseJsonArray(preferencia?.ColumnasVisiblesAdmin),
-                ColumnasEditables = ParseJsonArray(preferencia?.ColumnasEditables)
+                ColumnasVisibles = JsonArrayParser.ParseStringArray(preferencia?.ColumnasVisiblesAdmin),
+                ColumnasEditables = JsonArrayParser.ParseStringArray(preferencia?.ColumnasEditables)
             };
         }).ToList();
 
@@ -1795,23 +1795,6 @@ _secretProtector = secretProtector;
         }
 
         return normalized.Length <= maxLength ? normalized : normalized[..maxLength];
-    }
-
-    private static IReadOnlyList<string>? ParseJsonArray(string? rawJson)
-    {
-        if (string.IsNullOrWhiteSpace(rawJson))
-        {
-            return null;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<string>>(rawJson);
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     /// <summary>

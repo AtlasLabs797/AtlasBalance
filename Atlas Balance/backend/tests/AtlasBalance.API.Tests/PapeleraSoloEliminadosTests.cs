@@ -262,22 +262,4 @@ public sealed class PapeleraSoloEliminadosTests
         SetUser(controller, userId, RolUsuario.ADMIN);
         return controller;
     }
-
-    private sealed class NoOpPlazoFijoService : IPlazoFijoService
-    {
-        public Task<int> ProcesarVencimientosAsync(DateOnly hoy, CancellationToken cancellationToken)
-            => Task.FromResult(0);
-
-        public Task<PlazoFijoResponse> RenovarAsync(Guid cuentaId, RenovarPlazoFijoRequest request, Guid? actorUserId, HttpContext httpContext, CancellationToken cancellationToken)
-            => Task.FromResult(new PlazoFijoResponse { CuentaId = cuentaId });
-    }
-
-    private sealed class NoOpAlertaService : IAlertaService
-    {
-        public Task EvaluateSaldoPostAsync(Guid cuentaId, Guid? actorUserId, CancellationToken cancellationToken)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<AlertaActivaItemResponse>> GetAlertasActivasAsync(UserAccessScope scope, Guid? paisId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<AlertaActivaItemResponse>>([]);
-    }
 }

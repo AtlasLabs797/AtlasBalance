@@ -1,5 +1,6 @@
 ﻿using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Constants;
@@ -128,14 +129,7 @@ public sealed class UsuariosController : ControllerBase
 
         await AplicaPoliticaMfaAsync(data, cancellationToken);
 
-        return Ok(new PaginatedResponse<UsuarioListItemResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(data, total, page, pageSize));
     }
 
     [HttpGet("{id:guid}")]
@@ -294,7 +288,7 @@ public sealed class UsuariosController : ControllerBase
         await UpsertPermisosAsync(usuario.Id, request.Permisos, cancellationToken);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), AuditActions.CreateUsuario, "USUARIOS", usuario.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), AuditActions.CreateUsuario, "USUARIOS", usuario.Id, HttpContext,
             JsonSerializer.Serialize(new
             {
                 nuevo = new
@@ -313,7 +307,7 @@ public sealed class UsuariosController : ControllerBase
         if (request.Permisos.Count > 0)
         {
             await _auditService.LogAsync(
-                GetCurrentUserId(),
+                User.GetUserIdOrNull(),
                 AuditActions.CambioPermisos,
                 "USUARIOS",
                 usuario.Id,
@@ -401,7 +395,7 @@ public sealed class UsuariosController : ControllerBase
             return Conflict(new { error = "Ya existe un usuario con ese email" });
         }
 
-        var actorId = GetCurrentUserId();
+        var actorId = User.GetUserIdOrNull();
         var removesAdminAccess = usuario.Rol == RolUsuario.ADMIN &&
             (!activo || rol != RolUsuario.ADMIN);
         if (removesAdminAccess && !await HasAnotherActiveAdminAsync(usuario.Id, cancellationToken))
@@ -485,13 +479,13 @@ public sealed class UsuariosController : ControllerBase
             permisos = permisos
         };
 
-        await _auditService.LogAsync(GetCurrentUserId(), AuditActions.UpdateUsuario, "USUARIOS", usuario.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), AuditActions.UpdateUsuario, "USUARIOS", usuario.Id, HttpContext,
             JsonSerializer.Serialize(new { before, after, refresh_tokens_revocados = revokedRefreshTokens }), cancellationToken);
 
         if (passwordChanged)
         {
             await _auditService.LogAsync(
-                GetCurrentUserId(),
+                User.GetUserIdOrNull(),
                 AuditActions.LoginAccessReset,
                 "USUARIOS",
                 usuario.Id,
@@ -503,7 +497,7 @@ public sealed class UsuariosController : ControllerBase
         if (JsonSerializer.Serialize(before.permisos) != JsonSerializer.Serialize(after.permisos))
         {
             await _auditService.LogAsync(
-                GetCurrentUserId(),
+                User.GetUserIdOrNull(),
                 AuditActions.CambioPermisos,
                 "USUARIOS",
                 usuario.Id,
@@ -529,7 +523,7 @@ public sealed class UsuariosController : ControllerBase
             return NotFound(new { error = "Usuario no encontrado" });
         }
 
-        var actorId = GetCurrentUserId();
+        var actorId = User.GetUserIdOrNull();
         if (actorId == id)
         {
             return BadRequest(new { error = "No puedes eliminar tu propio usuario" });
@@ -598,7 +592,7 @@ public sealed class UsuariosController : ControllerBase
             usuario.DeletedById
         };
 
-        await _auditService.LogAsync(GetCurrentUserId(), AuditActions.RestoreUsuario, "USUARIOS", usuario.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), AuditActions.RestoreUsuario, "USUARIOS", usuario.Id, HttpContext,
             JsonSerializer.Serialize(new { before, after, refresh_tokens_revocados = revokedRefreshTokens }), cancellationToken);
 
         return Ok(new { message = "Usuario restaurado" });
@@ -632,7 +626,7 @@ public sealed class UsuariosController : ControllerBase
         usuario.LockedUntil = null;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), AuditActions.AccountUnlocked, "USUARIOS", usuario.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), AuditActions.AccountUnlocked, "USUARIOS", usuario.Id, HttpContext,
             JsonSerializer.Serialize(new { before, after = new { failed_login_attempts = 0, locked_until = (DateTime?)null } }), cancellationToken);
 
         return Ok(new { message = "Usuario desbloqueado" });
@@ -680,7 +674,7 @@ public sealed class UsuariosController : ControllerBase
         };
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.MfaRevoked,
             "USUARIOS",
             usuario.Id,
@@ -886,7 +880,7 @@ public sealed class UsuariosController : ControllerBase
 
         return permisos.Select(permiso =>
         {
-            var preferencia = preferencias.FirstOrDefault(pref => SameScope(pref, permiso));
+            var preferencia = preferencias.FirstOrDefault(pref => pref.SameScope(permiso));
             return MapPermiso(permiso, preferencia);
         }).ToList();
     }
@@ -905,7 +899,7 @@ public sealed class UsuariosController : ControllerBase
 
         var snapshot = permisos.Select(permiso =>
         {
-            var preferencia = preferencias.FirstOrDefault(pref => SameScope(pref, permiso));
+            var preferencia = preferencias.FirstOrDefault(pref => pref.SameScope(permiso));
             return new
             {
                 permiso.CuentaId,
@@ -1115,30 +1109,6 @@ public sealed class UsuariosController : ControllerBase
         });
     }
 
-    private static bool SameScope(PreferenciaUsuarioCuenta preferencia, PermisoUsuario permiso)
-    {
-        return preferencia.PaisId == permiso.PaisId &&
-               preferencia.TitularId == permiso.TitularId &&
-               preferencia.CuentaId == permiso.CuentaId;
-    }
-
-    private static IReadOnlyList<string>? ParseJsonArray(string? rawJson)
-    {
-        if (string.IsNullOrWhiteSpace(rawJson))
-        {
-            return null;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<string>>(rawJson);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     private static PermisoUsuarioResponse MapPermiso(PermisoUsuario permiso, PreferenciaUsuarioCuenta? preferencia)
     {
         return new PermisoUsuarioResponse
@@ -1160,8 +1130,8 @@ public sealed class UsuariosController : ControllerBase
             PuedeCerrarConciliacion = permiso.PuedeCerrarConciliacion,
             // S-2: el DTO que edita el modal del admin lleva la REGLA del admin
             // (ColumnasVisiblesAdmin). El nombre del campo JSON no cambia.
-            ColumnasVisibles = ParseJsonArray(preferencia?.ColumnasVisiblesAdmin),
-            ColumnasEditables = ParseJsonArray(preferencia?.ColumnasEditables)
+            ColumnasVisibles = JsonArrayParser.ParseStringArray(preferencia?.ColumnasVisiblesAdmin),
+            ColumnasEditables = JsonArrayParser.ParseStringArray(preferencia?.ColumnasEditables)
         };
     }
 
@@ -1187,12 +1157,6 @@ public sealed class UsuariosController : ControllerBase
                 ? query.OrderByDescending(u => u.FechaCreacion)
                 : query.OrderBy(u => u.FechaCreacion)
         };
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
     }
 
     private Task<bool> HasAnotherActiveAdminAsync(Guid excludedUserId, CancellationToken cancellationToken)

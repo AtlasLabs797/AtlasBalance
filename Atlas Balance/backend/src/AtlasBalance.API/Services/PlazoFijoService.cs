@@ -182,7 +182,7 @@ public sealed class PlazoFijoService : IPlazoFijoService
         plazo.FechaVencimiento = request.NuevaFechaVencimiento;
         plazo.InteresPrevisto = request.InteresPrevisto;
         plazo.Renovable = request.Renovable;
-        plazo.Notas = NormalizeOptionalText(request.Notas);
+        plazo.Notas = TextNormalization.NormalizeOptionalText(request.Notas);
         plazo.Estado = EstadoPlazoFijo.ACTIVO;
         plazo.FechaUltimaNotificacion = null;
         plazo.FechaRenovacion = DateOnly.FromDateTime(DateTime.UtcNow.Date);
@@ -376,9 +376,4 @@ public sealed class PlazoFijoService : IPlazoFijoService
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    private static string? NormalizeOptionalText(string? value)
-    {
-        var normalized = value?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
-    }
 }

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -152,7 +153,6 @@ public sealed class ConciliacionController : ControllerBase
     private bool TryGetActor(out Guid userId, out string rol)
     {
         rol = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out userId);
+        return User.TryGetUserId(out userId);
     }
 }

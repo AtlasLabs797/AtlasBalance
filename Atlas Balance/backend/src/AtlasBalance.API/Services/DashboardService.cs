@@ -225,7 +225,7 @@ public sealed class DashboardService : IDashboardService
 
     public async Task<DashboardEvolucionResponse> GetEvolucionAsync(Guid userId, string periodo, string? divisaPrincipal, Guid? titularId, Guid? paisId, CancellationToken cancellationToken)
     {
-        var normalizedPeriodo = NormalizePeriodo(periodo);
+        var normalizedPeriodo = PeriodoHelper.Normalize(periodo, "1m")!;
         var scope = await GetAuthorizedScopeAsync(userId, cancellationToken);
 
         if (titularId.HasValue && !await CanAccessTitularAsync(scope, titularId.Value, cancellationToken))
@@ -249,7 +249,7 @@ public sealed class DashboardService : IDashboardService
         }
 
         var now = DateOnly.FromDateTime(DateTime.UtcNow.Date);
-        var start = GetPeriodStart(normalizedPeriodo, now);
+        var start = PeriodoHelper.GetStart(normalizedPeriodo, now);
         var buckets = BuildBuckets(start, now, normalizedPeriodo == "1m");
 
         var accountCurrency = cuentas.ToDictionary(x => x.CuentaId, x => x.Divisa);
@@ -318,7 +318,7 @@ public sealed class DashboardService : IDashboardService
             }
         }
 
-        var prevStart = GetPeriodStart(normalizedPeriodo, start);
+        var prevStart = PeriodoHelper.GetStart(normalizedPeriodo, start);
         var prevExtractos = await _dbContext.Extractos
             .AsNoTracking()
             .Where(x => cuentaIds.Contains(x.CuentaId) && x.Fecha >= prevStart && x.Fecha < start)
@@ -954,39 +954,6 @@ public sealed class DashboardService : IDashboardService
             .AnyAsync(
                 x => x.TitularId == titularId && scope.CuentaIds.Contains(x.Id),
                 cancellationToken);
-    }
-
-    private static string NormalizePeriodo(string? periodo)
-    {
-        var normalized = (periodo ?? "1m").Trim().ToLowerInvariant();
-        return normalized switch
-        {
-            "1m" => "1m",
-            "3m" => "3m",
-            "6m" => "6m",
-            "9m" => "9m",
-            "12m" => "12m",
-            "18m" => "18m",
-            "24m" => "24m",
-            _ => "1m"
-        };
-    }
-
-    private static DateOnly GetPeriodStart(string periodo, DateOnly now)
-    {
-        var months = periodo switch
-        {
-            "1m" => 1,
-            "3m" => 3,
-            "6m" => 6,
-            "9m" => 9,
-            "12m" => 12,
-            "18m" => 18,
-            "24m" => 24,
-            _ => 1
-        };
-
-        return now.AddMonths(-months);
     }
 
     private static List<DateRange> BuildBuckets(DateOnly start, DateOnly end, bool daily)

@@ -170,9 +170,4 @@ public class IntegrationTokenServiceTests
         token.Should().StartWith("sk_atlas_balance_");
         Regex.IsMatch(token, "^sk_atlas_balance_[A-Za-z0-9_-]{32}$").Should().BeTrue();
     }
-
-    private sealed class FakeClock(DateTime utcNow) : IClock
-    {
-        public DateTime UtcNow { get; } = utcNow;
-    }
 }

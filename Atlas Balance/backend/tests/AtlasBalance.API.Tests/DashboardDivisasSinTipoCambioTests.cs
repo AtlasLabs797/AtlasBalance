@@ -41,7 +41,7 @@ public sealed class DashboardDivisasSinTipoCambioTests
         var tiposCambioService = new TiposCambioService(
             db,
             cacheService,
-            new StaticHttpClientFactory(),
+            new StaticHttpClientFactory(new Uri("https://example.invalid/")),
             NullLogger<TiposCambioService>.Instance,
             new PlainTextSecretProtector(),
             cachingOptions);
@@ -282,16 +282,6 @@ public sealed class DashboardDivisasSinTipoCambioTests
             .Should().BeEquivalentTo(["USD"]);
         // El total no cambia: USD no aporta porque no hay tipo de cambio.
         datos.GetProperty("total_convertido").GetProperty("monto").GetDecimal().Should().Be(100m);
-    }
-
-    private sealed class StaticHttpClientFactory : IHttpClientFactory
-    {
-        private readonly HttpClient _client = new()
-        {
-            BaseAddress = new Uri("https://example.invalid/")
-        };
-
-        public HttpClient CreateClient(string name) => _client;
     }
 
     /// <summary>

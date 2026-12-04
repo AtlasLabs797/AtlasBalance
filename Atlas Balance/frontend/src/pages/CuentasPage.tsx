@@ -8,8 +8,10 @@ import { DatePickerField } from '@/components/common/DatePickerField';
 import { EmptyState } from '@/components/common/EmptyState';
 import Modal from '@/components/common/Modal';
 import { PageSizeSelect } from '@/components/common/PageSizeSelect';
+import { Pagination } from '@/components/common/Pagination';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { SignedAmount } from '@/components/common/SignedAmount';
+import { EvolucionCard } from '@/components/dashboard/EvolucionCard';
 import { DivisaSelector } from '@/components/dashboard/DivisaSelector';
 import { DivisasSinTipoCambioAviso } from '@/components/dashboard/DivisasSinTipoCambioAviso';
 import { PeriodoSelector } from '@/components/dashboard/PeriodoSelector';
@@ -38,9 +40,6 @@ import { extractErrorMessage } from '@/utils/errorMessage';
 import { formatCurrency, formatDate, parseStrictDecimal } from '@/utils/formatters';
 import '@/styles/layout/routes/cuentas.css';
 
-const EvolucionChart = lazy(() =>
-  import('@/components/dashboard/EvolucionChart').then((module) => ({ default: module.EvolucionChart }))
-);
 const TitularSaldoBarChart = lazy(() => import('@/components/dashboard/TitularSaldoBarChart'));
 
 interface CuentaRow extends Cuenta {
@@ -647,19 +646,11 @@ export default function CuentasPage() {
               </div>
 
               {evolucion ? (
-                <section className="dashboard-card titulares-evolucion-card">
-                  <header className="dashboard-card-header">
-                    <h3>Evolución</h3>
-                    <span className="dashboard-subtitle">Último punto: {evolucion.puntos.length ? formatDate(evolucion.puntos[evolucion.puntos.length - 1].fecha) : 'Sin dato'}</span>
-                  </header>
-                  <Suspense fallback={<PageSkeleton variant="inline" label="Cargando evolución..." />}>
-                    <EvolucionChart
-                      points={evolucion.puntos}
-                      divisa={principal.divisa_principal}
-                      colors={principal.chart_colors}
-                    />
-                  </Suspense>
-                </section>
+                <EvolucionCard
+                  puntos={evolucion.puntos}
+                  divisa={principal.divisa_principal}
+                  colors={principal.chart_colors}
+                />
               ) : null}
 
               {principal.saldos_por_pais?.length ? (
@@ -939,11 +930,13 @@ export default function CuentasPage() {
               </article>
             );
           })}
-          <div className="users-pagination">
-            <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>Anterior</button>
-            <span>Página {page} / {totalPages}</span>
-            <button type="button" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>Siguiente</button>
-          </div>
+          <Pagination
+            label={<>Página {page} / {totalPages}</>}
+            onPrev={() => setPage((p) => Math.max(1, p - 1))}
+            onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+            prevDisabled={page <= 1}
+            nextDisabled={page >= totalPages}
+          />
         </div>
       </div>
 

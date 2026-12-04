@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Constants;
 using AtlasBalance.API.Logging;
 using AtlasBalance.API.Services;
@@ -195,7 +196,6 @@ public sealed class SecurityAuditMiddleware
             return null;
         }
 
-        var raw = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var parsed) ? parsed : null;
+        return user!.GetUserIdOrNull();
     }
 }

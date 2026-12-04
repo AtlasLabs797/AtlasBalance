@@ -14,21 +14,26 @@ import ts from 'typescript';
 
 const pagePath = new URL('../../src/pages/ImportacionPage.tsx', import.meta.url);
 const source = readFileSync(pagePath, 'utf8');
-const sourceFile = ts.createSourceFile('ImportacionPage.tsx', source, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TSX);
+
+// Los helpers se extrajeron de la pagina a src/utils/importacion.ts: se siguen
+// EJECUTANDO de verdad, solo cambia el fichero del que se leen.
+const helpersPath = new URL('../../src/utils/importacion.ts', import.meta.url);
+const helpersSource = readFileSync(helpersPath, 'utf8');
+const helpersSourceFile = ts.createSourceFile('importacion.ts', helpersSource, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TS);
 
 const cssPath = new URL('../../src/styles/layout/importacion.css', import.meta.url);
 const css = readFileSync(cssPath, 'utf8');
 
 function findFunction(name: string): ts.FunctionDeclaration {
-  const fn = sourceFile.statements.find(
+  const fn = helpersSourceFile.statements.find(
     (stmt): stmt is ts.FunctionDeclaration => ts.isFunctionDeclaration(stmt) && stmt.name?.text === name,
   );
-  assert.ok(fn, `No se encuentra el helper ${name} en ImportacionPage.tsx.`);
+  assert.ok(fn, `No se encuentra el helper ${name} en src/utils/importacion.ts.`);
   return fn;
 }
 
 function findConst(name: string): ts.VariableDeclaration {
-  for (const stmt of sourceFile.statements) {
+  for (const stmt of helpersSourceFile.statements) {
     if (!ts.isVariableStatement(stmt)) {
       continue;
     }
@@ -38,7 +43,7 @@ function findConst(name: string): ts.VariableDeclaration {
       }
     }
   }
-  throw new Error(`No se encuentra la constante ${name} en ImportacionPage.tsx.`);
+  throw new Error(`No se encuentra la constante ${name} en src/utils/importacion.ts.`);
 }
 
 interface ValidationRow {
@@ -54,11 +59,14 @@ interface Helpers {
 }
 
 function loadHelpers(): Helpers {
+  // Los helpers se exportan desde el util: se quita el `export` para poder
+  // evaluarlos como script suelto dentro del contexto de vm.
+  const sinExport = (nodo: ts.Node) => nodo.getText(helpersSourceFile).replace(/^export\s+/, '');
   const snippet = [
-    findConst('ETIQUETA_YA_IMPORTADA').getText(sourceFile),
-    findFunction('getValidationStatusLabel').getText(sourceFile),
-    findFunction('getValidationRowClassName').getText(sourceFile),
-    findFunction('contarFilasAImportar').getText(sourceFile),
+    sinExport(findConst('ETIQUETA_YA_IMPORTADA')),
+    sinExport(findFunction('getValidationStatusLabel')),
+    sinExport(findFunction('getValidationRowClassName')),
+    sinExport(findFunction('contarFilasAImportar')),
     'globalThis.__helpers = { getValidationStatusLabel, getValidationRowClassName, contarFilasAImportar };',
   ].join('\n');
 

@@ -1,3 +1,16 @@
+# 2026-12-04 - V-03.03 - Limpieza (D): duplicacion unificada y documentacion al dia
+
+- Trabajo: simplificacion sin cambio funcional, salvo `totalPages = 0` con `total = 0` en `/api/paises` (antes 1), alineado con el resto de endpoints.
+  1. Backend: helpers comunes para el usuario de los claims (`ClaimsPrincipalExtensions`, sustituye 17 copias en controllers, `RlsDbCommandInterceptor`, `UserStateMiddleware` y `UserAccessService`), `NormalizeOptionalText` (5 copias), `ParseStringArray` (3), `SameScope` (2), periodos (`PeriodoHelper`, 3 copias con su fallback propio) y respuesta paginada (`PaginatedResponseFactory`, 16 sitios). Test nuevo de `totalPages` con `total = 0`.
+  2. Tests backend: fakes repetidos movidos a `tests/AtlasBalance.API.Tests/Fakes/` (`NoOpAlertaService`, `NoOpPlazoFijoService`, `NoOpAuditService`, `FakeClock`, `StaticHttpClientFactory`, `StaticAiHttpClientFactory`, `StubHttpMessageHandler`, `StubSemanticPlannerClient`, `CapturingLogger`); se dejan los que difieren en comportamiento. `ControllerAuthorizationCoverageTests` deja de depender de que `MapHangfireDashboard` este en una sola linea.
+  3. Frontend: `Pagination` comun (14 sitios, mismo marcado), `EvolucionCard`, campos de Configuracion en `components/configuracion/`, helpers de `ImportacionPage` en `utils/importacion.ts`, `parseDecimalInput` y `UpdateExtractoPayload` compartidos. Tests de texto/AST adaptados a la nueva ubicacion sin relajar asertos.
+  4. Documentacion: README (.NET 10, V-03.03), `SPEC.md` (cabecera veraz, seccion 10 remite a `README_RELEASE.md` y al runbook, seccion 11 de fases borrada), `REGISTRO_BUGS.md` (una sola seccion "Abiertos"; las entradas cerradas pasan a "Cerrados" sin perder lineas), `DOCUMENTACION_TECNICA.md` y `Versiones/v-03.03.md`.
+- Decision visual: ninguna; el marcado de paginacion, tarjetas y campos es identico.
+- Verificacion: suite backend 1403 + 13 tests comparada por nombre con la linea base: sin fallos nuevos. Frontend lint, 322/322 y build. No hay validacion visual en navegador.
+- Pendientes (no se hicieron por riesgo o por no ser equivalentes): dividir metodos de 150-420 lineas (`AtlasAiService.AskAsync`, `ConfirmarCoreAsync`, `LoginAsync`...) y paginas grandes mas alla de lo extraido; unificar `LogScrubber` API/Watchdog (no equivalentes con `
+`); simplificar la cadena de lanzadores `.cmd` del paquete; recortar las secciones V-01/V-02 de `DOCUMENTACION_TECNICA.md` (se mantiene `LOG_ERRORES_INCIDENCIAS.md` entero porque es la base de soluciones conocidas).
+- Entorno: el `obj/` del repo tiene un ACL que impide a `dotnet` escribir `*.nuget.g.props`; se compilo y probo con `-p:UseArtifactsOutput=true -p:ArtifactsPath=<scratch>`. Con ese layout fallan 13-14 tests que localizan el codigo fuente desde el bin (`TestSourceLocator`), `IaFechasOperativas` y `WatchdogLogConfiguration`; fallaban igual antes de la limpieza.
+
 # 2026-12-04 - V-03.03 - Limpieza (B): documentacion, scripts, endpoints y tokens sin uso
 
 - Trabajo: segunda pasada de limpieza; se borra lo obsoleto o lo que nadie usa.

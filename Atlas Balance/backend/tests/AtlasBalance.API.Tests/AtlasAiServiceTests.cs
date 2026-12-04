@@ -2068,11 +2068,6 @@ public class AtlasAiServiceTests
         result.Respuesta.Should().NotContain("[TITULAR_1]");
     }
 
-    private sealed class StaticHttpClientFactory : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => new();
-    }
-
     private static UserAccessScope AdminScope(Guid userId) => new()
     {
         UserId = userId,

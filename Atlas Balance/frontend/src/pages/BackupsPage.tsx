@@ -4,7 +4,7 @@ import { AppSelect } from '@/components/common/AppSelect';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import Modal from '@/components/common/Modal';
-import { PageSizeSelect } from '@/components/common/PageSizeSelect';
+import { Pagination } from '@/components/common/Pagination';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
 import api from '@/services/api';
@@ -792,25 +792,21 @@ export default function BackupsPage() {
               </table>
             </div>
 
-            <div className="users-pagination">
-              <button type="button" onClick={() => setPage((prev) => Math.max(1, prev - 1))} disabled={page <= 1}>
-                Anterior
-              </button>
-              <span>
-                Página {page} / {totalPages} - {totalRowsText}
-              </span>
-              <button type="button" onClick={() => setPage((prev) => Math.min(totalPages, prev + 1))} disabled={page >= totalPages}>
-                Siguiente
-              </button>
-              <PageSizeSelect
-                value={pageSize}
-                options={pageSizeOptions}
-                onChange={(next) => {
+            <Pagination
+              label={<>Página {page} / {totalPages} - {totalRowsText}</>}
+              onPrev={() => setPage((prev) => Math.max(1, prev - 1))}
+              onNext={() => setPage((prev) => Math.min(totalPages, prev + 1))}
+              prevDisabled={page <= 1}
+              nextDisabled={page >= totalPages}
+              pageSize={{
+                value: pageSize,
+                options: pageSizeOptions,
+                onChange: (next) => {
                   setPageSize(next);
                   setPage(1);
-                }}
-              />
-            </div>
+                },
+              }}
+            />
           </>
         ) : null}
       </div>

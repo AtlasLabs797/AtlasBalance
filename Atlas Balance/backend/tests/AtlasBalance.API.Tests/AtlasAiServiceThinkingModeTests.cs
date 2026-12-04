@@ -40,7 +40,7 @@ public class AtlasAiServiceThinkingModeTests
     {
         return new AtlasAiService(
             db,
-            httpFactory ?? new StaticHttpClientFactory(),
+            httpFactory ?? new StaticAiHttpClientFactory(),
             new PlainTextSecretProtector(),
             new UserAccessService(db, new CacheService(new MemoryCache(new MemoryCacheOptions()), NullLogger<CacheService>.Instance), Options.Create(new CachingOptions())),
             TestAuditService.Create(db),
