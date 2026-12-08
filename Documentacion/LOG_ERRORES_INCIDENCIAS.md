@@ -1,3 +1,24 @@
+## 2026-12-08 - V-03.03 - Revision final antes del PR
+
+### Test RLS de avisos de admin dependiente del orden
+
+- **Sintoma:** `AdminNotifications_Should_Allow_Only_Whitelisted_Unread_Inserts_And_No_Reads_Or_Writes_For_Users` falla a veces con "Expected 5L, but found 6L".
+- **Causa:** los tests de `RowLevelSecurityTests` comparten la BD del fixture de Postgres y el test contaba `mensaje = 'test'` en toda la tabla; `Integration_Context_Should_Save_NewOrigin_Notification` inserta otro aviso con ese mismo mensaje.
+- **Solucion:** mensaje unico por ejecucion (`test-<guid>`) y conteo por ese valor.
+- **Verificacion:** `RowLevelSecurityTests` + `WatchdogOperationsServiceTests` 38/38 OK.
+
+### Fuga del objeto RSA al validar la firma del paquete
+
+- **Sintoma:** con `UpdateSecurity:ReleaseSigningPublicKeyPem` invalida, cada intento de actualizacion dejaba un `RSA` sin liberar.
+- **Causa:** el `RSA` se creaba en un `try` y solo se liberaba en el `using` del bloque siguiente, al que no se llega si `ImportFromPem` lanza.
+- **Solucion:** `rsa.Dispose()` en el `catch`.
+
+### Inyeccion de PowerShell en el workflow de release
+
+- **Sintoma:** un `version` de `workflow_dispatch` con comillas (`V-03.03" + $(cmd) + "`) pasaba la validacion y ejecutaba codigo en el job con la clave de firma.
+- **Causa:** `${{ inputs.* }}` y `${{ github.ref }}` se interpolaban dentro del texto del script `pwsh`.
+- **Solucion:** los valores pasan por `env:` (`RELEASE_VERSION`, `RELEASE_RUNTIME`, `RELEASE_REF`, `RELEASE_SHA`) y el job `package` revalida antes de compilar y firmar.
+
 ## 2026-12-08 - V-03.03 - Alertas de GitHub: segunda pasada
 
 ### Proxies de confianza: loopback podia falsear la IP del cliente

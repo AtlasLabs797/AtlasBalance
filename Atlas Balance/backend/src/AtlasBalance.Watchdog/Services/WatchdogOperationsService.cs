@@ -1283,14 +1283,14 @@ public sealed class WatchdogOperationsService : IWatchdogOperationsService
                 $"Firma RSA no encontrada: '{signaturePath}'");
         }
 
-        System.Security.Cryptography.RSA rsa;
+        var rsa = System.Security.Cryptography.RSA.Create();
         try
         {
-            rsa = System.Security.Cryptography.RSA.Create();
             rsa.ImportFromPem(publicKeyPem);
         }
         catch (Exception ex) when (ex is ArgumentException or System.Security.Cryptography.CryptographicException)
         {
+            rsa.Dispose();
             return new(WatchdogUpdateCodes.SigningKeyInvalid,
                 "UpdateSecurity:ReleaseSigningPublicKeyPem del Watchdog no es una clave publica RSA valida.",
                 "UpdateSecurity:ReleaseSigningPublicKeyPem no se pudo importar como clave RSA: " + ex.GetType().Name);

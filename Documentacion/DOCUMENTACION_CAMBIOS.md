@@ -1,3 +1,20 @@
+# 2026-12-08 - V-03.03 - Revision final antes del PR
+
+- Trabajo: revision final de la rama `V-03.03` frente a `main` antes de abrir el PR. Revision de bugs y seguridad delegada en MiniMax (M4 para el backend; M3.1 Flash para frontend, scripts y workflows); cada hallazgo se verifico contra el codigo.
+  1. `RowLevelSecurityAdminNotificationTests.AdminNotifications_Should_Allow_Only_Whitelisted_Unread_Inserts_And_No_Reads_Or_Writes_For_Users` fallaba segun el orden de ejecucion (6 filas en vez de 5): los tests RLS comparten la BD del fixture y `Integration_Context_Should_Save_NewOrigin_Notification` tambien inserta un aviso con `mensaje = 'test'`. El test usa ahora un mensaje unico por ejecucion.
+  2. `WatchdogOperationsService.VerifyPackageZipIntegrity`: si `ImportFromPem` fallaba (clave publica mal configurada), el objeto `RSA` no se liberaba. Ahora se libera en el `catch`.
+  3. `.github/workflows/release.yml`: `inputs.version`, `inputs.runtime`, `github.ref` y `github.sha` se interpolaban dentro de los scripts `pwsh`, y un valor como `V-03.03" + $(cmd) + "` saltaba la validacion y ejecutaba codigo en el job que tiene la clave de firma. Ahora entran por `env:` y el job `package` repite la validacion. Solo afecta a quien puede lanzar el workflow (permiso de escritura en el repo).
+  - Descartados tras verificar: extensionTargets de CodeQL con barra invertida (el fichero usa `codeql/csharp-all`). El resto de la revision de M4 (locks de importacion, RLS de las migraciones nuevas, cache de tokens, rate limit, forwarded headers, `LogScrubber`) sin hallazgos.
+- Archivos: `Atlas Balance/backend/tests/AtlasBalance.API.Tests/RowLevelSecurityAdminNotificationTests.cs`, `Atlas Balance/backend/src/AtlasBalance.Watchdog/Services/WatchdogOperationsService.cs`, `.github/workflows/release.yml`; documentacion `LOG_ERRORES_INCIDENCIAS.md`, `Versiones/v-03.03.md` y esta bitacora.
+- Decision visual: ninguna.
+- Verificacion:
+  - Backend (worktree limpio, con Docker/Testcontainers): suite completa `AtlasBalance.API.Tests` 1443/1444 antes de la correccion (el fallo del punto 1); tras corregir, `RowLevelSecurityTests` y `WatchdogOperationsServiceTests` 38/38 OK.
+  - Frontend: `npm run lint` OK, `npm run test:unit` 322/322 OK, `npm run build` OK, `npm audit` 0 vulnerabilidades.
+  - `Check-VersionAlignment.ps1` OK (V-03.03) y `Test-AtlasSecrets.ps1` sin hallazgos. YAML de `release.yml` valida; el workflow de release no se ha ejecutado.
+  - Sin prueba manual en la aplicacion real.
+- Pendientes: los abiertos de `REGISTRO_BUGS.md` siguen igual (RLS de `REVISION_EXTRACTO_ESTADOS`, violaciones RLS en `AUDITORIAS`, politicas FOR ALL sin `(SELECT ...)`, 409 generico de `ConfirmarLoteAsync`).
+- Entorno: `dotnet test` dentro del repo falla con access denied en `obj/*.nuget.g.props` (ACL del sandbox de otro agente); se ejecuto en un `git worktree` aparte. xUnit v3 no admite `-p:UseAppHost=false`.
+
 # 2026-12-08 - V-03.03 - Alertas de GitHub: segunda pasada y endurecimiento
 
 - Trabajo: revision de los PRs y alertas abiertos en GitHub (sobre `main`) contra V-03.03, y correccion de lo que seguia siendo real. Triaje y cambios de backend delegados en MiniMax (M3.1 Flash para dependencias, M4 para CodeQL y backend) y revisados aqui.

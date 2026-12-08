@@ -213,9 +213,11 @@ public sealed partial class RowLevelSecurityTests
             VALUES ('{existingId}', 'SEGURIDAD', 'existente', false, now())
             """, _ => { });
 
+        // La BD del fixture es compartida: otros tests tambien insertan avisos, asi que se cuenta por un mensaje unico.
+        var mensaje = $"test-{Guid.NewGuid():N}";
         string Insert(string tipo, bool leida = false) => $"""
             INSERT INTO "NOTIFICACIONES_ADMIN" (id, tipo, mensaje, leida, fecha)
-            VALUES (gen_random_uuid(), '{tipo}', 'test', {(leida ? "true" : "false")}, now())
+            VALUES (gen_random_uuid(), '{tipo}', '{mensaje}', {(leida ? "true" : "false")}, now())
             """;
 
         // Modo usuario: tipos permitidos y no leida.
@@ -257,7 +259,7 @@ public sealed partial class RowLevelSecurityTests
 
         // El admin conserva el acceso completo y ve las filas insertadas.
         await SetRlsContextAsync(connection, "user", Guid.NewGuid(), null, true, false, "data");
-        (await ExecuteScalarAsync<long>(connection, "SELECT count(*) FROM \"NOTIFICACIONES_ADMIN\" WHERE mensaje = 'test'")).Should().Be(5);
+        (await ExecuteScalarAsync<long>(connection, $"""SELECT count(*) FROM "NOTIFICACIONES_ADMIN" WHERE mensaje = '{mensaje}'""")).Should().Be(5);
         (await ExecuteNonQueryAsync(connection, $"""UPDATE "NOTIFICACIONES_ADMIN" SET leida = true WHERE id = '{existingId}'""", _ => { })).Should().Be(1);
     }
 
