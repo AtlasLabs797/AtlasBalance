@@ -240,7 +240,7 @@ Arquitectura abierta: el admin puede añadir nuevas divisas desde la UI sin modi
 
 - Sirve archivos estáticos del frontend (build de React)
 
-- Autenticación JWT en httpOnly cookies (access: 1h, refresh: 7 días)
+- Autenticación JWT en httpOnly cookies (access: 1h, refresh: 7 días; inactividad máxima: 120 min sin rotar el refresh token, `JwtSettings:IdleTimeoutMinutes`)
 
 - Autenticación separada por Bearer Token para integración OpenClaw
 
@@ -284,13 +284,15 @@ Arquitectura abierta: el admin puede añadir nuevas divisas desde la UI sin modi
 
 - **Bearer tokens** para integración OpenClaw (hasheados en BD, visibles solo una vez al crear)
 
-- bcrypt con 12 salt rounds para contraseñas
+- bcrypt con 12 salt rounds para contraseñas (límite real de 72 bytes UTF-8 por contraseña)
 
 - Rate limiting: 5 intentos de login fallidos → cuenta bloqueada 30 minutos
 
 - Rate limiting para integración: 100 requests/minuto por token
 
-- Primer login fuerza cambio de contraseña obligatorio
+- Rate limiting por política `atlas-expensive` en los endpoints que llaman a servicios externos (backups, exportaciones, tipos de cambio, modelos de IA y versión disponible)
+
+- Primer login fuerza cambio de contraseña obligatorio (también cuando un administrador fija una contraseña nueva para el usuario)
 
 - CSRF tokens en header `X-CSRF-Token` para todas las mutaciones de usuarios
 
@@ -2486,7 +2488,7 @@ Documentadas desde `Migrations/AppDbContextModelSnapshot.cs` y `Models/Entities.
 
 ### MFA_TRUSTED_DEVICES
 
-Dispositivos de confianza MFA (cookie "recordar este dispositivo"). Solo se guarda el hash del token.
+Dispositivos de confianza MFA (cookie "recordar este dispositivo"). Solo se guarda el hash del token. La confianza dura 60 días (`SecurityConfigurationDefaults.MfaRememberDeviceDays`); los dispositivos ya confiados conservan la caducidad con la que se emitieron.
 
 ```sql
 id                  UUID PK DEFAULT gen_random_uuid()

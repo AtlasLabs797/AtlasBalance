@@ -11,6 +11,78 @@ La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el val
 
 # Documentacion tecnica
 
+## 2026-12-08 - V-03.03 - Alertas de GitHub: segunda pasada
+
+Revision de los PRs y alertas abiertos en GitHub (calculados sobre `main`, que aun no tiene V-03.03). Los PRs de Dependabot #40 (axios 1.20.0) y #41 (source-map-js 1.2.2) quedan obsoletos: `main` ya tiene axios 1.21.1 y source-map-js 1.2.2. Las alertas de react-router (#42-#47) y minimatch #41 se cierran con el bump de V-03.03; CodeQL #44 y los `log-forging` ya estaban resueltos en V-03.03 y #40 (`cleartext-storage`) era un falso positivo por el nombre de las constantes.
+
+- **minimatch y cross-spawn:** `overrides` de `frontend/package.json` fija `minimatch` 11.0.11 (Dependabot #48, rango vulnerable 11.0.6-11.0.9) y `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh y GHSA-w3gc-668g-rf8f, inyeccion de comandos en Windows, que `npm audit` detecto al regenerar el lockfile). Los dos solo se usan en desarrollo (eslint).
+- **Proxies de confianza (`Security/ForwardedHeadersSetup.cs`):** la configuracion de `ForwardedHeadersOptions` sale de `Program.cs` a una clase testeable. Vacia `KnownProxies` y `KnownIPNetworks` antes de cargar la configuracion: los valores por defecto del framework (`::1` y `127.0.0.0/8`) dejaban que cualquier proceso local falseara `X-Forwarded-For`, que alimenta la IP de auditoria y los cubos de rate limit. Como en .NET 10 el middleware con las dos listas vacias acepta las cabeceras de cualquier origen (comprobado con el host real), si no hay proxy ni red declarados se fija `ForwardedHeaders = None`. Con proxy declarado (el instalador lo hace con `-UseReverseProxy` y la plantilla de produccion trae `127.0.0.1`) el comportamiento no cambia.
+- **Rate limit de login con barra final:** `IsAuthPath` comparaba con `PathString.Equals`, asi que `/api/auth/login/` llegaba al mismo endpoint pero caia en el cubo anonimo (60/min) y esquivaba el limite de auth por IP. Ahora quita la barra final antes de comparar. `//api/auth/login` no es un bypass: el enrutado devuelve 404 y no alcanza el endpoint (test con pipeline real).
+- **`LogScrubber`:** helper privado `NeutralizeControlChars` que, ademas de saltos de linea y tabuladores, sustituye por espacio cualquier caracter de control (ESC, NUL, DEL). Lo usan `Scrub` (sin cambiar su firma, que referencia el model pack de CodeQL) y `RedactPii`, que ahora neutraliza antes de truncar con su propio `maxLength`: ningun llamante puede reintroducir log forging olvidando el saneo.
+- **Pruebas:** `ForwardedHeadersSetupTests.cs` nuevo (6 casos, dos con host Kestrel real); `RateLimitingSetupTests` (variantes de ruta de login y doble barra con pipeline real) y `LogScrubberTests` (caracteres de control).
+
+## 2026-12-05 - V-03.03 - Revision de seguridad: 13 hallazgos corregidos
+
+Revision de la aplicacion contra la checklist `Securituy app.txt`. Los 13 hallazgos que salieron estan corregidos en esta sesion. No hay migraciones de esquema: el modelo y el snapshot de EF no cambian.
+
+### Que
+
+1. `DELETE /api/integraciones/tokens/{id}` revoca ademas el token (`Estado = Revocado`, `FechaRevocacion`) e invalida la cache del token activo.
+2. `PUT /api/extractos/{id}/desglose` exige `puede_eliminar_lineas` cuando el envio omite lineas existentes (eso las borra logicamente). Solo altas o cambios siguen con permiso de edicion.
+3. `GET /api/ia/config` exige usuario activo y `PuedeUsarIa` (403 si no), igual que `/api/ia/modelos` y `/api/ia/chat`. En el frontend, `useIaConfigQuery` e `iaAvailabilityStore` usan `skipErrorToast` en su peticion en segundo plano.
+4. Politica de rate limiting `expensive` (`atlas-expensive`) en `GET /api/ia/modelos` y `GET /api/sistema/version-disponible`, que llaman a servicios externos.
+5. `PATCH /api/revision/{tipo}/{extractoId}` rechaza extractos no elegibles para el tipo, con el criterio de los listados y de `VerificarDevolucionAsync` (helper nuevo `EsExtractoElegibleAsync`).
+6. Los listados de conciliacion y el de lotes de importacion sin `cuentaId` excluyen cuentas inactivas y titulares borrados logicamente, igual que el camino con `cuentaId`.
+7. `GET /api/cuentas/{id}` enmascara `numero_cuenta` a los no administradores (`PiiMasking.MaskNumeroCuenta`); `PATCH /api/cuentas/{id}/notas` comprueba el acceso antes que la existencia.
+8. Timeout de inactividad de sesion en el servidor: `JwtSettings:IdleTimeoutMinutes` (120 por defecto).
+9. El dispositivo MFA confiable pasa de 90 a 60 dias (`SecurityConfigurationDefaults.MfaRememberDeviceDays`).
+10. La contrasena se limita a 72 bytes UTF-8 (limite real de bcrypt).
+11. Un administrador que fija una contrasena nueva fuerza siempre `PrimerLogin = true`.
+12. `POST /api/usuarios/{id}/mfa/revocar` no deja revocar el MFA propio ni el del ultimo administrador activo.
+13. `LogScrubber.RedactPii` falla cerrado ante timeout de regex y admite `maxLength`; el endpoint anonimo de telemetria redacta email e IBAN antes de escribir en el log.
+
+Frontend: `react-router` ^8.3.0 -> ^8.5.1 (el lockfile resuelve 8.5.3), con lo que se cierra un aviso alto de npm.
+
+### Por que
+
+- Un token de integracion borrado seguia autenticando hasta que expiraba la cache (20 s) y, una vez borrado, ya no se podia revocar: la revocacion era ineffective.
+- Omitir lineas en el desglose las borra logicamente, y eso solo podia hacerlo quien tuviera permiso de edicion. Un permiso de edicion no debe permitir un borrado encubierto.
+- `GET /api/ia/config` era el unico endpoint de IA sin comprobar `PuedeUsarIa`: exponia la configuracion del proveedor a usuarios sin permiso y sin cuenta activa.
+- Los dos endpoints nuevos bajo `expensive` salen a servicios externos: sin limite propio compartian presupuesto con el resto de la API.
+- El marcado de revision aceptaba extractos que los listados y `VerificarDevolucionAsync` rechazan: la API y la interfaz discrepaban.
+- Los listados sin `cuentaId` no aplicaban los filtros de cuentas inactivas y titulares borrados que si aplica el camino con `cuentaId`.
+- `numero_cuenta` es dato de cuenta y se enmascaraba el IBAN, pero no el numero: el mismo dato con dos criterios de exposicion.
+- El orden de comprobaciones en las notas convertia un 403 en un 404 segun existiera o no el recurso: un oraculo de existencia.
+- Sin timeout de inactividad, una sesion abierta nunca se cerraba sola por inactividad: el limite de 30 dias no cubre el abandono de un puesto.
+- 90 dias de confianza MFA era un plazo largo para un dispositivo con acceso a la aplicacion.
+- bcrypt solo considera los primeros 72 bytes: los bytes siguientes se ignoraban, asi que dos contrasenas distintas con el mismo prefijo eran la misma.
+- Una contrasena fijada por un administrador sin forzar el cambio podia quedarse puesta.
+- Revocar el propio MFA o el del ultimo administrador activo dejaba al usuario sin doble factor.
+- La redaccion de PII podia devolver el valor original si un regex agotaba el tiempo, y la telemetria anonima escribia email e IBAN sin redactar.
+
+### Como
+
+- Revocacion e invalidacion de cache en `IntegracionesController`, sobre la misma operacion que borra el token: revocar y borrar dejan de ser dos caminos con resultados distintos.
+- El permiso de borrado en el desglose se comprueba contra el conjunto de lineas que el envio no incluye, no contra el total de lineas del extracto.
+- La comprobacion de `PuedeUsarIa` en `IaController` reutiliza el criterio de `/api/ia/modelos`: usuario activo y permiso concedido.
+- `System.Threading.RateLimiting` por politica: se reutiliza la politica `expensive` ya existente para backups, exportaciones y tipos de cambio.
+- `EsExtractoElegibleAsync` centraliza el criterio de elegibilidad y lo comparten el listado, el marcado y la devolucion.
+- El filtro de cuentas inactivas y titulares borrados se aplica tambien en las consultas sin `cuentaId`, con el mismo criterio que en las que lo llevan.
+- `PiiMasking.MaskNumeroCuenta` reutiliza el enmascarado del IBAN, con los mismos caracteres visibles.
+- El timeout de inactividad se mide en el servidor sobre la fecha de rotacion del refresh token: `GetIdleTimeout()` acota el valor por abajo a la vida del access token + 5 min, para no cortar a quien solo renueva cuando caduca el access token. El refresh rechazado devuelve 401, revoca la sesion y audita `SessionExpired` con motivo `inactividad`.
+- La vida del dispositivo MFA se define en `SecurityConfigurationDefaults.MfaRememberDeviceDays` (60), que es el unico sitio donde se fija: los dispositivos ya confiados conservan la caducidad con la que se emitieron.
+- El limite de contrasena se mide en bytes UTF-8 (`SecurityPolicy.MaxPasswordBytes = 72`), no en caracteres: un acento o un emoji ocupan mas de un byte. El mensaje de error dice el limite en bytes y recuerda "unos 72 caracteres sin acentos".
+- `PUT /api/usuarios/{id}` con `password_nueva` marca `PrimerLogin = true` siempre, con independencia del resto de campos del formulario.
+- La revocacion de MFA rechaza el caso del propio usuario y el del ultimo administrador activo.
+- `RedactPii` captura `RegexMatchTimeoutException` y devuelve una constante fija (`[REDACTED: timeout de redaccion]`), en vez del valor original. El parametro `maxLength` permite alinear el tope con el que ya aplica el llamante. La telemetria anonima pasa por `RedactPii` los campos `mensaje`, `path`, `timestamp`, `stack` y `componentStack`.
+
+### Limites conocidos
+
+- La actualizacion de `node_modules` no se pudo hacer en la maquina de trabajo: `npm install` falla con `EPERM` al borrar `node_modules/react-router` (bloqueo del sistema de archivos). Se actualizo solo el lockfile con `npm install --package-lock-only` y queda pendiente un `npm ci` en una maquina sin ese bloqueo.
+- El timeout de inactividad no puede bajar de la vida del access token + 5 min: es un suelo deliberado para no cerrar la sesion de quien solo renueva cuando caduca el access token.
+- Los dispositivos MFA confiados antes de este cambio siguen con la caducidad de 90 dias que se les dio.
+- El limite de 72 bytes cambia el tope efectivo en caracteres: con acentos o emojis el maximo es menor que 72.
+
 ## 2026-12-04 - V-03.03 - Limpieza del repositorio (A, B y D)
 
 ### Que

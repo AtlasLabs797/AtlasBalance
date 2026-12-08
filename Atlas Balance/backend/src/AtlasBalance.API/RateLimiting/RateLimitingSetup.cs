@@ -193,9 +193,19 @@ internal static class RateLimitingSetup
 
     private static bool IsAuthPath(PathString path)
     {
+        // V-03.03: una barra final ("/api/auth/login/") llega al mismo endpoint de
+        // login que "/api/auth/login", pero PathString.Equals no las daba por
+        // iguales y la peticion caia en el cubo anonimo (60/min por defecto):
+        // bastaba anadir una barra para esquivar el limite de fuerza bruta por IP.
+        var value = path.Value?.TrimEnd('/');
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
         foreach (var authPath in AuthPaths)
         {
-            if (path.Equals(authPath, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(value, authPath, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

@@ -1,3 +1,84 @@
+## 2026-12-08 - V-03.03 - Alertas de GitHub: segunda pasada
+
+### Proxies de confianza: loopback podia falsear la IP del cliente
+
+- **Sintoma:** con `ForwardedHeaders:KnownProxies` y `KnownNetworks` vacios, una peticion desde la propia maquina con `X-Forwarded-For` cambiaba la IP que ve la aplicacion (auditoria, cubos de rate limit, cuota de telemetria).
+- **Causa:** `ConfigureForwardedHeaders` solo anadia lo configurado sobre los valores por defecto del framework (`::1` y `127.0.0.0/8`). Ademas, en .NET 10 el middleware con las dos listas vacias acepta las cabeceras de cualquier origen, asi que vaciarlas sin mas habria empeorado el problema.
+- **Solucion:** `Security/ForwardedHeadersSetup.cs` vacia las dos listas antes de cargar la configuracion y, si no queda ningun proxy ni red, fija `ForwardedHeaders = None`.
+- **Verificacion:** `ForwardedHeadersSetupTests` con host Kestrel real: sin proxy, la IP sigue siendo 127.0.0.1 aunque llegue `X-Forwarded-For`; con `KnownProxies = ["127.0.0.1"]` se aplica la cabecera.
+
+### Rate limit de login esquivable con una barra final
+
+- **Sintoma:** `POST /api/auth/login/` llegaba al login pero consumia el cubo anonimo (60/min) en lugar del de auth (10/min).
+- **Causa:** `IsAuthPath` comparaba con `PathString.Equals`, que no ignora la barra final.
+- **Solucion:** se quita la barra final antes de comparar (sin distinguir mayusculas). `//api/auth/login` no es un bypass: el enrutado devuelve 404.
+- **Verificacion:** `[Theory]` en `RateLimitingSetupTests` con `/api/auth/login`, `/API/AUTH/LOGIN` y `/api/auth/login/`, y test con pipeline real para la doble barra.
+
+### `node_modules` bloqueado durante `npm install`
+
+- **Sintoma:** `npm install` y `npm ci` fallan con `EPERM: rmdir node_modulescorn` y dejan `node_modules` a medias (sin `.bin`).
+- **Causa:** carpetas de `node_modules` que el sistema no deja borrar (bloqueo ya conocido en esta maquina).
+- **Solucion:** renombrar `node_modules` (el renombrado si se permite), sacarlo del repo y ejecutar `npm ci` sobre una carpeta nueva.
+
+## 2026-12-05 - V-03.03 - Revision de seguridad: 13 hallazgos de la checklist "Securituy app.txt"
+
+Revision de la aplicacion contra la checklist `Securituy app.txt` (2026-12-05). Salieron 13 hallazgos y todos estan corregidos en esta sesion. No hay migraciones de esquema: el modelo y el snapshot de EF no cambian. Ningun hallazgo era una fuga de datos ya explotada; eran superficie de la API y de la sesion que no cumplian el criterio de la lista. Se deja constancia de los que no se cambian por decision ya registrada (asimetria de tiempo en el login, rate limit en memoria, derechos de borrado y exportacion de datos personales, volcados que dependen de BitLocker, duracion de 1 h del access token y los fallos abiertos de RLS del 2026-11-25).
+
+### Tokens de integracion: un token borrado seguia autenticando
+
+- **Sintoma:** al borrar un token de integracion, el token seguia valido hasta que expiraba la cache del token activo (20 s), y despues ya no se podia revocar: el registro borrado no admitia revocacion.
+- **Causa:** `DELETE /api/integraciones/tokens/{id}` solo hacia soft delete del token. La cache de autenticacion de integraciones se invalidaba solo por TTL, y la revocacion era un camino distinto del borrado.
+- **Solucion:** el borrado revoca ademas el token (`Estado = Revocado`, `FechaRevocacion`) e invalida la cache del token activo en la misma operacion. Revocar y borrar dejan de ser dos caminos con resultados distintos.
+- **Verificacion:** `SeguridadV03Tests.cs` y casos nuevos en `IntegracionesControllerTests`.
+
+### Permisos: la superficie de la API era mas ancha que la interfaz
+
+- **Sintoma:** cuatro desviaciones entre lo que la interfaz permite y lo que acepta la API: omitir lineas en el desglose (las borra logicamente) solo con permiso de edicion; `GET /api/ia/config` accesible sin `PuedeUsarIa`; el marcado de Revision aceptaba extractos que los listados rechazan; y los listados sin `cuentaId` mostraban cuentas inactivas y titulares borrados logicamente.
+- **Causa:** los permisos se comprobaban en la interfaz y en el servicio, pero no en todos los caminos del controlador, y cada listado repetia sus criterios de filtro en dos ramas (`cuentaId` y sin `cuentaId`).
+- **Solucion:** el desglose comprueba `puede_eliminar_lineas` contra las lineas que el envio omite; `GET /api/ia/config` exige usuario activo y `PuedeUsarIa` (403 si no); `EsExtractoElegibleAsync` centraliza el criterio de elegibilidad y lo comparten el listado, el marcado y `VerificarDevolucionAsync`; y los listados sin `cuentaId` aplican el mismo filtro de cuentas inactivas y titulares borrados que los que llevan `cuentaId`.
+- **Verificacion:** `SeguridadV03Tests.cs`, `IaControllerConfigPermisosTests.cs` y casos nuevos en `ExtractosControllerTests` y `RevisionServiceTests`. Cambio de comportamiento a tener en cuenta: una comision positiva ya no se puede marcar por API; la interfaz nunca lo permitia.
+
+### Datos de cuenta: numero de cuenta sin enmascarar y oraculo de existencia
+
+- **Sintoma:** `GET /api/cuentas/{id}` devolvia el `numero_cuenta` en claro a cualquier usuario con lectura, mientras el IBAN si se enmascaraba. Y `PATCH /api/cuentas/{id}/notas` devolvia 404 o 403 segun existiera o no el recurso, lo que permite deducir la existencia de una cuenta.
+- **Causa:** el enmascarado de `PiiMasking` se aplicaba solo al IBAN, y en las notas la comprobacion de existencia precedia a la de acceso.
+- **Solucion:** `numero_cuenta` se enmascara con `PiiMasking.MaskNumeroCuenta` para los no administradores, con el mismo criterio que el IBAN; y en las notas la comprobacion de acceso va antes que la de existencia.
+- **Verificacion:** casos nuevos en `CuentasControllerTests` y `CuentasControllerAutorizacionNotasTests`.
+
+### Sesiones: no habia cierre por inactividad
+
+- **Sintoma:** una sesion abandonada no se cerraba nunca por si sola. El limite de 30 dias (`JwtSettings:MaxSessionDays`) es de vida total, no de inactividad, y el access token de 1 h se renovaba sin limite mientras el navegador siguiera abierto.
+- **Causa:** no existia un umbral de inactividad en el servidor: la renovacion del refresh token no miraba cuando se habia rotado por ultima vez.
+- **Solucion:** timeout de inactividad en el servidor con la clave nueva `JwtSettings:IdleTimeoutMinutes` (120 por defecto). Si el refresh token no se rota dentro de ese plazo, el refresh se rechaza con 401, la sesion se revoca y se audita `SessionExpired` con motivo `inactividad`. El valor se acota por abajo a la vida del access token + 5 min (`GetIdleTimeout`), para no cortar a quien solo renueva cuando caduca su access token.
+- **Verificacion:** `SeguridadV03Tests.cs` y `AppsettingsValidezTests`, que comprueba la clave nueva en `appsettings.json`.
+
+### MFA y contrasenas
+
+- **Sintoma:** el dispositivo MFA confiable duraba 90 dias; una contrasena podia pasar de 72 bytes y el exceso se ignoraba en silencio; una contrasena fijada por un administrador no obligaba a cambiarla; y un administrador podia revocar su propio MFA o el del unico administrador activo.
+- **Causa:** el limite de 72 bytes (el real de bcrypt) no se comprobaba en la validacion de contrasenas; la confianza del dispositivo se fijaba a 90 dias; el campo `PrimerLogin` no se forzaba al cambiar la contrasena desde la administracion de usuarios; y la revocacion de MFA no tenia esas dos guardas.
+- **Solucion:** `SecurityConfigurationDefaults.MfaRememberDeviceDays` pasa a 60 (los dispositivos ya confiados conservan su caducidad anterior); `SecurityPolicy.MaxPasswordBytes = 72` con medicion en bytes UTF-8, que es como los cuenta bcrypt, y mensaje de error con el limite en bytes; `PUT /api/usuarios/{id}` con `password_nueva` fuerza siempre `PrimerLogin = true`; y `POST /api/usuarios/{id}/mfa/revocar` rechaza el caso del propio usuario y el del ultimo administrador activo.
+- **Verificacion:** `SeguridadV03Tests.cs`; `AuthServiceTests` actualizado de 90 a 60 dias para el dispositivo confiable.
+
+### Rate limiting y registros
+
+- **Sintoma:** `GET /api/ia/modelos` y `GET /api/sistema/version-disponible` llamaban a servicios externos sin limite propio. Y la redaccion de PII podia devolver el valor original si un regex agotaba su tiempo, mientras el endpoint anonimo de telemetria escribia email e IBAN sin redactar en `mensaje`, `path`, `timestamp`, `stack` y `componentStack`.
+- **Causa:** la politica `expensive` (`atlas-expensive`) existia pero no cubria estos dos endpoints; y `LogScrubber.RedactPii` no capturaba `RegexMatchTimeoutException`, ademas de no poder ajustar el tope de longitud al del llamante.
+- **Solucion:** los dos endpoints quedan bajo la politica `expensive`. `RedactPii` falla cerrado (devuelve `[REDACTED: timeout de redaccion]`) y admite un `maxLength`; la telemetria anonima redacta los cinco campos antes de escribir en el log.
+- **Verificacion:** casos nuevos en `LogScrubberTests` y `TelemetriaControllerTests`.
+
+### Incidencias de entorno de la sesion
+
+- **Sintoma:** `npm install` fallaba con `EPERM` al borrar `node_modules/react-router`; `dotnet restore` fallaba con access denied al escribir `obj/*.nuget.g.props`; `-p:UseAppHost=false` no era valido para el proyecto de tests xunit v3; y `dotnet test --filter` se ignoraba con `MTP0001`.
+- **Causa:** `node_modules` y `obj/` del repo tienen el ACL de otra cuenta y hay bloqueos del sistema de archivos en Windows. El proyecto de tests usa Microsoft Testing Platform, que no entiende `--filter` de VSTest, y `-p:UseAppHost=false` no aplica a un ejecutable de tests que no genera apphost.
+- **Solucion:** la actualizacion de dependencias se hizo solo sobre el lockfile con `npm install --package-lock-only` (falta un `npm ci` en una maquina sin el bloqueo). La compilacion y las pruebas se hicieron con `-p:ArtifactsPath=<scratch>`. Para filtrar pruebas hay que ejecutar el ejecutable de tests con `-class` en vez de `dotnet test --filter`.
+- **Verificacion:** `npm audit` sobre el lockfile: 0 vulnerabilidades. La instalacion real de `node_modules` queda pendiente.
+
+### Pendientes del bloque
+
+- Suite `AtlasBalance.API.Tests` 1431 tests sin fallos reales (14 fallos de entorno por `ArtifactsPath` fuera del repo, repetidos dentro del repo: 27/27 OK); detalle en `DOCUMENTACION_CAMBIOS.md`.
+- `npm ci` pendiente en una maquina sin el bloqueo de `node_modules`.
+- Prueba manual en la aplicacion real: cierre de sesion por inactividad, contrasena fijada por un administrador, IA oculta para un usuario sin permiso, numero de cuenta enmascarado para no administradores y revocacion de un token de integracion ya borrado.
+
 ## 2026-12-04 - V-03.03 - Importacion de extractos: duplicados y continuidad del saldo (H1-H7)
 
 Siete huecos de la importacion cerrados en las fases 1 a 7 del plan H1-H7 de V-03.03 (ya implementado; el fichero del plan se borro en la limpieza de V-03.03 y queda en el historial de Git), entre los commits `a430498` y `7f90a66`. Ninguna fase anadio migraciones: el modelo y el snapshot no cambian. Verificacion del bloque: suite completa `AtlasBalance.API.Tests` con Docker, incluidos los tests `Category=Postgres`, 1416 correctos, 0 errores y 0 omitidos; `SnapshotModelDriftTests` en verde; frontend con `npm run lint` sin avisos, `npm run test:unit` 321/321 y `npm run build` correcto; `Check-VersionAlignment.ps1` correcto en V-03.03 (3.3.0).

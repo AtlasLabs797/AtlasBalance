@@ -3,8 +3,13 @@ using System.Security.Claims;
 using System.Threading.RateLimiting;
 using AtlasBalance.API.RateLimiting;
 using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -362,6 +367,122 @@ public sealed class RateLimitingSetupTests
         {
             using var lease = limiter.AttemptAcquire(context);
             lease.IsAcquired.Should().BeTrue("Enabled=false es el interruptor de emergencia: nada se limita");
+        }
+    }
+
+    /// <summary>
+    /// V-03.03: el cubo de auth debe cubrir tambien las variantes de ruta que
+    /// llegan al mismo endpoint de login (mayusculas y barra final). Si una de
+    /// ellas cae en el cubo anonimo (60/min por defecto) el limite de fuerza
+    /// bruta por IP se puede esquivar cambiando un caracter de la URL.
+    /// </summary>
+    [Theory]
+    [InlineData("/api/auth/login")]
+    [InlineData("/API/AUTH/LOGIN")]
+    [InlineData("/api/auth/login/")]
+    public void GlobalLimiter_Should_Limit_Auth_Path_Variants(string path)
+    {
+        using var provider = BuildProvider(new Dictionary<string, string?>
+        {
+            [$"{RateLimitingOptions.SectionName}:AuthPerMinutePerIp"] = "1"
+        });
+        var limiter = ResolveGlobalLimiter(provider);
+
+        var context = BuildContext(provider, path, "POST", ip: "10.0.0.7");
+
+        using var firstLease = limiter.AttemptAcquire(context);
+        firstLease.IsAcquired.Should().BeTrue();
+
+        using var secondLease = limiter.AttemptAcquire(context);
+        secondLease.IsAcquired.Should().BeFalse(
+            $"la variante {path} de login debe caer en el cubo de auth, no en el anonimo");
+    }
+
+    /// <summary>
+    /// V-03.03: la doble barra inicial ("//api/auth/login") no empieza por el
+    /// segmento "/api" que usa ResolvePartition, asi que queda exenta del limite.
+    /// La pregunta es si eso es un bypass real, y solo lo es si la peticion llega
+    /// al endpoint de login. Este test levanta el pipeline real (UseRouting +
+    /// UseRateLimiter + MapPost) y comprueba que NO llega: el enrutado de ASP.NET
+    /// Core no casa "//api/auth/login" con la ruta "/api/auth/login", responde 404
+    /// y por tanto no hay endpoint de login que proteger. Si en el futuro el
+    /// enrutado empezara a tolerar barras repetidas, este test fallaria y habria
+    /// que normalizar la ruta en ResolvePartition.
+    /// </summary>
+    [Fact]
+    public async Task Doble_Barra_Inicial_En_Login_No_Debe_Alcanzar_El_Endpoint()
+    {
+        await using var fixture = await RateLimiterHostFixture.StartAsync();
+
+        var first = await fixture.PostAsync("//api/auth/login");
+        var second = await fixture.PostAsync("//api/auth/login");
+
+        first.StatusCode.Should().Be(HttpStatusCode.NotFound,
+            "el enrutado no casa la doble barra inicial con /api/auth/login: no hay bypass");
+        second.StatusCode.Should().Be(HttpStatusCode.NotFound,
+            "sin endpoint alcanzado, la exencion del limitador es irrelevante");
+    }
+
+    private sealed class RateLimiterHostFixture : IAsyncDisposable
+    {
+        private readonly WebApplication _app;
+
+        private RateLimiterHostFixture(WebApplication app, HttpClient client)
+        {
+            _app = app;
+            Client = client;
+        }
+
+        public HttpClient Client { get; }
+
+        public static async Task<RateLimiterHostFixture> StartAsync()
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [$"{RateLimitingOptions.SectionName}:AuthPerMinutePerIp"] = "1",
+                    [$"{RateLimitingOptions.SectionName}:AnonymousPerMinutePerIp"] = "1"
+                })
+                .Build();
+
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                EnvironmentName = "Testing"
+            });
+
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Configuration["AllowedHosts"] = "*";
+            builder.Logging.ClearProviders();
+            builder.Services.AddAtlasRateLimiting(configuration);
+
+            var app = builder.Build();
+            app.UseRouting();
+            app.UseRateLimiter();
+            app.MapPost("/api/auth/login", () => Results.Ok());
+
+            await app.StartAsync();
+
+            var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
+            var url = addresses!.Addresses.First();
+
+            return new RateLimiterHostFixture(app, new HttpClient { BaseAddress = new Uri(url) });
+        }
+
+        public async Task<HttpResponseMessage> PostAsync(string path)
+        {
+            // Uri absoluta construida a mano: new Uri(base, "//api/auth/login") se
+            // interpretaria como URL relativa al esquema (//host/ruta).
+            var requestUri = new Uri(Client.BaseAddress!.GetLeftPart(UriPartial.Authority) + path);
+            requestUri.AbsolutePath.Should().Be(path, "la doble barra debe llegar intacta al servidor");
+
+            return await Client.PostAsync(requestUri, content: null);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            await _app.StopAsync();
+            await _app.DisposeAsync();
         }
     }
 
