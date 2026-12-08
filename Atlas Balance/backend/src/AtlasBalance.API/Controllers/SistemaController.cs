@@ -30,6 +30,9 @@ public sealed class SistemaController : ControllerBase
         _auditService = auditService;
     }
 
+    // V-03.03: cada llamada sale a Internet a consultar el repositorio de
+    // versiones; entra en el cubo de operaciones caras.
+    [EnableRateLimiting(RateLimitingSetup.PolicyNames.Expensive)]
     [HttpGet("version-disponible")]
     public async Task<IActionResult> VersionDisponible(CancellationToken cancellationToken)
     {

@@ -215,7 +215,11 @@ public sealed class CuentasController : ControllerBase
             TitularNombre = titular?.Nombre ?? string.Empty,
             TitularTipo = titular?.Tipo.ToString() ?? string.Empty,
             Nombre = cuenta.Nombre,
-            NumeroCuenta = cuenta.NumeroCuenta,
+            // V-03.03: el detalle devolvia el numero de cuenta EN CLARO a
+            // cualquier usuario con permiso de lectura, mientras que el listado
+            // ya lo enmascara (y el IBAN se enmascara aqui mismo). Mismo
+            // criterio que el IBAN.
+            NumeroCuenta = scope.IsAdmin ? cuenta.NumeroCuenta : PiiMasking.MaskNumeroCuenta(cuenta.NumeroCuenta),
             Iban = scope.IsAdmin ? cuenta.Iban : PiiMasking.MaskIban(cuenta.Iban),
             BancoNombre = cuenta.BancoNombre,
             Divisa = cuenta.Divisa,
@@ -425,15 +429,20 @@ public sealed class CuentasController : ControllerBase
     public async Task<IActionResult> ActualizarNotas(Guid id, [FromBody] UpdateCuentaNotasRequest request, CancellationToken cancellationToken)
     {
         var scope = await _userAccessService.GetScopeAsync(User, cancellationToken);
+
+        // V-03.03: el 404 antes del chequeo de acceso era un oraculo de
+        // existencia (403 = existe pero no tienes permiso, 404 = no existe).
+        // Se comprueba primero el acceso: para quien no puede ver la cuenta la
+        // respuesta es siempre la misma, exista o no.
+        if (!await _userAccessService.CanAccessCuentaAsync(id, scope, cancellationToken))
+        {
+            return Forbid();
+        }
+
         var cuenta = await _dbContext.Cuentas.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
         if (cuenta is null)
         {
             return NotFound(new { error = "Cuenta no encontrada" });
-        }
-
-        if (!await _userAccessService.CanAccessCuentaAsync(id, scope, cancellationToken))
-        {
-            return Forbid();
         }
 
         if (!await CanEditCuentaAsync(scope, cuenta, cancellationToken))

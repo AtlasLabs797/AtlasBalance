@@ -7,7 +7,8 @@
     "Secret": "<clave-local-minimo-32-caracteres>",
     "AccessTokenExpMinutes": 60,
     "RefreshTokenExpDays": 7,
-    "MaxSessionDays": 30
+    "MaxSessionDays": 30,
+    "IdleTimeoutMinutes": 120
   },
   "SeedAdmin": {
     "Email": "admin@atlasbalance.local",

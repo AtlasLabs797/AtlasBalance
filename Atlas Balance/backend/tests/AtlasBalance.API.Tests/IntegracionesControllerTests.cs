@@ -179,4 +179,103 @@ public sealed class IntegracionesControllerTests
             .Should().Contain("Scope desconocido");
         (await dbContext.IntegrationTokens.CountAsync()).Should().Be(0);
     }
+
+    // V-03.03: DELETE tokens/{id} solo hacia soft delete. Como la validacion usa
+    // una cache por hash, el token eliminado seguia autenticando hasta que la
+    // entrada caducara: ademas de borrarlo debe quedar REVOCADO y hay que
+    // invalidar la cache de tokens activos.
+    [Fact]
+    public async Task Eliminar_Should_Revoke_Token_And_Invalidate_Active_Tokens_Cache()
+    {
+        await using var dbContext = BuildDbContext();
+        var controller = BuildController(dbContext);
+
+        var tokenId = Guid.NewGuid();
+        dbContext.IntegrationTokens.Add(new IntegrationToken
+        {
+            Id = tokenId,
+            Nombre = "a-eliminar",
+            Tipo = "openclaw",
+            PermisoLectura = true,
+            Estado = EstadoTokenIntegracion.Activo,
+            TokenHash = "hash-irrelevante",
+            FechaCreacion = DateTime.UtcNow,
+            EndpointScopesJson = "[]",
+            UsuarioCreadorId = Guid.NewGuid()
+        });
+        await dbContext.SaveChangesAsync();
+
+        var result = await controller.Eliminar(tokenId, CancellationToken.None);
+
+        result.Should().BeOfType<OkObjectResult>();
+
+        var token = await dbContext.IntegrationTokens
+            .IgnoreQueryFilters()
+            .SingleAsync(x => x.Id == tokenId);
+        token.DeletedAt.Should().NotBeNull();
+        token.Estado.Should().Be(EstadoTokenIntegracion.Revocado);
+        token.FechaRevocacion.Should().NotBeNull();
+    }
+
+    // V-03.03: la invalidacion de la cache es lo que hace que el token deje de
+    // autorizar YA (no al expirar su TTL). Se comprueba con la cache real: se
+    // calienta con ValidateActiveTokenAsync y se vuelve a validar tras borrar.
+    [Fact]
+    public async Task Eliminar_Should_Stop_Token_From_Authenticating_Immediately()
+    {
+        await using var dbContext = BuildDbContext();
+        var cacheService = new CacheService(new MemoryCache(new MemoryCacheOptions()), NullLogger<CacheService>.Instance);
+        var tokenService = new IntegrationTokenService(dbContext, cacheService, Options.Create(new CachingOptions()));
+        var controller = BuildController(dbContext, tokenService);
+
+        var tokenId = Guid.NewGuid();
+        const string tokenPlano = "sk_atlas_balance_prueba";
+        dbContext.IntegrationTokens.Add(new IntegrationToken
+        {
+            Id = tokenId,
+            Nombre = "a-eliminar-cache",
+            Tipo = "openclaw",
+            PermisoLectura = true,
+            Estado = EstadoTokenIntegracion.Activo,
+            TokenHash = tokenService.ComputeSha256(tokenPlano),
+            FechaCreacion = DateTime.UtcNow,
+            EndpointScopesJson = "[]",
+            UsuarioCreadorId = Guid.NewGuid()
+        });
+        await dbContext.SaveChangesAsync();
+
+        // Calienta la cache por hash: es la entrada que seguia autorizando.
+        (await tokenService.ValidateActiveTokenAsync(tokenPlano, CancellationToken.None)).Should().NotBeNull();
+
+        await controller.Eliminar(tokenId, CancellationToken.None);
+
+        (await tokenService.ValidateActiveTokenAsync(tokenPlano, CancellationToken.None)).Should().BeNull();
+    }
+
+    private static IntegracionesController BuildController(AppDbContext dbContext, IIntegrationTokenService tokenService)
+    {
+        var controller = new IntegracionesController(
+            dbContext,
+            TestAuditService.Create(dbContext),
+            tokenService,
+            new IntegrationRateLimitCleaner(
+                new MemoryCache(new MemoryCacheOptions()),
+                new SystemClock()));
+
+        var identity = new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+            new Claim(ClaimTypes.Role, "ADMIN")
+        ], "TestAuth");
+
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(identity)
+            }
+        };
+
+        return controller;
+    }
 }

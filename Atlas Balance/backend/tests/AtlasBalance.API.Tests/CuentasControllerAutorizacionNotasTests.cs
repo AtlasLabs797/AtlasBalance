@@ -26,6 +26,10 @@ namespace AtlasBalance.API.Tests;
 /// - GERENTE con permisos, pero solo sobre otro titular: 403 y la nota NO se
 ///   modifica (la cuenta existe, el permiso no).
 /// - ADMIN con un id de cuenta que no existe: 404.
+///
+/// V-03.03: el 404 previo al chequeo de acceso era un oraculo de existencia.
+/// Ahora el acceso se comprueba PRIMERO: para quien no puede ver la cuenta la
+/// respuesta es siempre 403, exista o no.
 /// </summary>
 public sealed class CuentasControllerAutorizacionNotasTests
 {
@@ -169,6 +173,68 @@ public sealed class CuentasControllerAutorizacionNotasTests
             CancellationToken.None);
 
         result.Should().BeOfType<NotFoundObjectResult>();
+    }
+
+    // V-03.03: el 404 antes del chequeo de acceso era un oraculo de existencia
+    // (403 = existe pero sin permiso, 404 = no existe). Para quien no puede ver
+    // la cuenta la respuesta tiene que ser la misma exista o no.
+    [Fact]
+    public async Task ActualizarNotas_Should_Not_Reveal_Whether_Account_Exists_To_User_Without_Access()
+    {
+        await using var db = BuildDbContext();
+        var userId = Guid.NewGuid();
+        var titularPermitidoId = Guid.NewGuid();
+        var titularBloqueadoId = Guid.NewGuid();
+        var cuentaBloqueadaId = Guid.NewGuid();
+
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = "gerente.s8.notas.oraculo@test.local",
+            PasswordHash = "hash",
+            NombreCompleto = "Gerente S8 Notas Oraculo",
+            Rol = RolUsuario.GERENTE,
+            Activo = true,
+            PrimerLogin = false
+        });
+        db.Titulares.AddRange(
+            new Titular { Id = titularPermitidoId, Nombre = "Titular Permitido", Tipo = TipoTitular.EMPRESA },
+            new Titular { Id = titularBloqueadoId, Nombre = "Titular Bloqueado", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta
+        {
+            Id = cuentaBloqueadaId,
+            TitularId = titularBloqueadoId,
+            Nombre = "Cuenta Bloqueada",
+            Divisa = "EUR",
+            Activa = true,
+            Notas = "Notas originales"
+        });
+        db.PermisosUsuario.Add(new PermisoUsuario
+        {
+            Id = Guid.NewGuid(),
+            UsuarioId = userId,
+            TitularId = titularPermitidoId,
+            PuedeVerCuentas = true,
+            PuedeEditarLineas = true
+        });
+        await db.SaveChangesAsync();
+
+        var controller = BuildController(db, userId, RolUsuario.GERENTE);
+
+        var existente = await controller.ActualizarNotas(
+            cuentaBloqueadaId,
+            new UpdateCuentaNotasRequest { Notas = "Nota inyectada" },
+            CancellationToken.None);
+        var inexistente = await controller.ActualizarNotas(
+            Guid.NewGuid(),
+            new UpdateCuentaNotasRequest { Notas = "Nota inyectada" },
+            CancellationToken.None);
+
+        existente.Should().BeOfType<ForbidResult>();
+        inexistente.Should().BeOfType<ForbidResult>();
+
+        var cuenta = await db.Cuentas.SingleAsync(c => c.Id == cuentaBloqueadaId);
+        cuenta.Notas.Should().Be("Notas originales");
     }
 
     private static CuentasController BuildController(AppDbContext db, Guid userId, RolUsuario role)

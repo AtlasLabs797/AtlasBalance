@@ -651,6 +651,37 @@ _secretProtector = secretProtector;
                 throw new AuthException("La sesion ha caducado. Vuelve a iniciar sesion.", StatusCodes.Status401Unauthorized);
             }
 
+            // V-03.03: inactividad. `CreadoEn` de la fila es el momento de la
+            // ultima rotacion, asi que mide el tiempo desde el ultimo refresh
+            // efectivo. Un usuario activo rota al menos una vez por vida del
+            // access token (60 min), por lo que superar el umbral significa que
+            // la sesion esta abandonada y no hay nadie al otro lado.
+            var idleTimeout = GetIdleTimeout();
+            if (now - storedToken.CreadoEn > idleTimeout)
+            {
+                await RevokeSessionTokensAsync(storedToken, now, cancellationToken);
+                await _auditService.LogAsync(
+                    usuario.Id,
+                    AuditActions.SessionExpired,
+                    "USUARIOS",
+                    usuario.Id,
+                    ipAddress,
+                    JsonSerializer.Serialize(new
+                    {
+                        motivo = "inactividad",
+                        refresh_token_id = storedToken.Id,
+                        ultimo_refresh_en = storedToken.CreadoEn,
+                        inactividad_minutos = idleTimeout.TotalMinutes
+                    }),
+                    cancellationToken);
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(cancellationToken);
+                }
+
+                throw new AuthException("La sesion ha caducado por inactividad. Vuelve a iniciar sesion.", StatusCodes.Status401Unauthorized);
+            }
+
             if (await RequiresMfaAsync(usuario, cancellationToken) && storedToken.MfaVerifiedAt is null)
             {
                 storedToken.RevocadoEn = now;
@@ -1684,6 +1715,19 @@ _secretProtector = secretProtector;
     /// iniciar sesion (con MFA).
     /// </summary>
     private TimeSpan GetMaxSessionDuration() => TimeSpan.FromDays(_configuration.GetValue("JwtSettings:MaxSessionDays", 30));
+
+    /// <summary>
+    /// V-03.03: tiempo maximo sin rotar el refresh token antes de dar la sesion por
+    /// abandonada. Se acota por abajo a la vida del access token + 5 minutos: si
+    /// el umbral fuera menor, un usuario legitimo que solo renueva cuando caduca
+    /// su access token caeria por inactividad sin estarlo.
+    /// </summary>
+    private TimeSpan GetIdleTimeout()
+    {
+        var configured = TimeSpan.FromMinutes(_configuration.GetValue("JwtSettings:IdleTimeoutMinutes", 120));
+        var minimo = TimeSpan.FromMinutes(GetAccessTokenExpMinutes() + 5);
+        return configured < minimo ? minimo : configured;
+    }
 
     private async Task<bool> IsMfaRememberDeviceEnabledAsync(CancellationToken cancellationToken)
     {

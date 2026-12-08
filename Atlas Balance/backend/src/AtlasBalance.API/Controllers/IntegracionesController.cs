@@ -356,9 +356,18 @@ public sealed class IntegracionesController : ControllerBase
             return NotFound(new { error = "Token no encontrado" });
         }
 
-        token.DeletedAt = DateTime.UtcNow;
+        // V-03.03: el borrado logico por si solo NO bastaba. La validacion usa
+        // una cache por hash (TTL IntegrationTokenTtl), asi que un token
+        // eliminado seguia autenticando hasta que su entrada caducara. Se deja
+        // ademas REVOCADO (mismo estado y fecha que Revocar/Rotar) y se
+        // invalida la cache de tokens activos para que deje de autorizar ya.
+        var now = DateTime.UtcNow;
+        token.Estado = EstadoTokenIntegracion.Revocado;
+        token.FechaRevocacion = now;
+        token.DeletedAt = now;
         token.DeletedById = User.GetUserIdOrNull();
         await _dbContext.SaveChangesAsync(cancellationToken);
+        _integrationTokenService.InvalidateActiveTokensCache();
 
         await _auditService.LogAsync(
             User.GetUserIdOrNull(),

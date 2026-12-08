@@ -1718,6 +1718,153 @@ public sealed class ExtractosControllerTests
         payload.Estado.Should().Be("cuadrado");
     }
 
+    // V-03.03: omitir lineas en el body las BORRA. Sin PuedeEliminarLineas el
+    // desglose no se puede vaciar, aunque se tenga permiso de edicion.
+    [Fact]
+    public async Task GuardarDesglose_Should_Forbid_When_Deleting_Lines_Without_Delete_Permission()
+    {
+        await using var db = BuildDbContext();
+        var userId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+        var extractoId = Guid.NewGuid();
+        var keptLineId = Guid.NewGuid();
+        var omittedLineId = Guid.NewGuid();
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = "gerente.desglose.no-delete@test.local",
+            PasswordHash = "hash",
+            NombreCompleto = "Gerente Desglose No Delete",
+            Rol = RolUsuario.GERENTE,
+            Activo = true,
+            PrimerLogin = false
+        });
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Desglose", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta { Id = cuentaId, TitularId = titularId, Nombre = "Cuenta Desglose", Divisa = "EUR", Activa = true });
+        db.PermisosUsuario.Add(new PermisoUsuario
+        {
+            Id = Guid.NewGuid(),
+            UsuarioId = userId,
+            CuentaId = cuentaId,
+            PuedeVerCuentas = true,
+            PuedeEditarLineas = true,
+            PuedeEliminarLineas = false
+        });
+        db.Extractos.Add(new Extracto
+        {
+            Id = extractoId,
+            CuentaId = cuentaId,
+            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Concepto = "Recibo domiciliado",
+            Monto = -100m,
+            Saldo = 900m,
+            FilaNumero = 7
+        });
+        db.ExtractosDesgloses.AddRange(
+            new ExtractoDesglose { Id = keptLineId, ExtractoId = extractoId, Orden = 1, TerceroNombre = "Persona A", Importe = -60m },
+            new ExtractoDesglose { Id = omittedLineId, ExtractoId = extractoId, Orden = 2, TerceroNombre = "Persona B", Importe = -40m });
+        await db.SaveChangesAsync();
+
+        var controller = BuildController(db, userId, RolUsuario.GERENTE);
+        var version = await GetDesgloseVersion(controller, extractoId);
+
+        // El body omite la segunda linea: eso es un borrado.
+        var result = await controller.GuardarDesglose(
+            extractoId,
+            new ExtractoDesgloseUpsertRequest
+            {
+                Version = version,
+                Lineas =
+                [
+                    new ExtractoDesgloseLineaRequest { Id = keptLineId, TerceroNombre = "Persona A", Importe = -60m }
+                ]
+            },
+            CancellationToken.None);
+
+        result.Should().BeOfType<ForbidResult>();
+
+        // No se ha tocado nada: la linea omitida sigue viva y con su importe.
+        var allLines = await db.ExtractosDesgloses.IgnoreQueryFilters().Where(x => x.ExtractoId == extractoId).ToListAsync();
+        allLines.Should().HaveCount(2);
+        allLines.Should().OnlyContain(x => x.DeletedAt == null);
+    }
+
+    // V-03.03: un upsert sin bajas NO exige permiso de borrado; sigue valiendo
+    // solo CanEdit + CanEditColumn("desglose").
+    [Fact]
+    public async Task GuardarDesglose_Should_Allow_Upsert_Without_Delete_Permission_When_No_Line_Is_Removed()
+    {
+        await using var db = BuildDbContext();
+        var userId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+        var extractoId = Guid.NewGuid();
+        var existingLineId = Guid.NewGuid();
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = "gerente.desglose.upsert@test.local",
+            PasswordHash = "hash",
+            NombreCompleto = "Gerente Desglose Upsert",
+            Rol = RolUsuario.GERENTE,
+            Activo = true,
+            PrimerLogin = false
+        });
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Desglose", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta { Id = cuentaId, TitularId = titularId, Nombre = "Cuenta Desglose", Divisa = "EUR", Activa = true });
+        db.PermisosUsuario.Add(new PermisoUsuario
+        {
+            Id = Guid.NewGuid(),
+            UsuarioId = userId,
+            CuentaId = cuentaId,
+            PuedeVerCuentas = true,
+            PuedeEditarLineas = true,
+            PuedeEliminarLineas = false
+        });
+        db.Extractos.Add(new Extracto
+        {
+            Id = extractoId,
+            CuentaId = cuentaId,
+            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Concepto = "Recibo domiciliado",
+            Monto = -100m,
+            Saldo = 900m,
+            FilaNumero = 7
+        });
+        db.ExtractosDesgloses.Add(new ExtractoDesglose
+        {
+            Id = existingLineId,
+            ExtractoId = extractoId,
+            Orden = 1,
+            TerceroNombre = "Persona A",
+            Importe = -60m
+        });
+        await db.SaveChangesAsync();
+
+        var controller = BuildController(db, userId, RolUsuario.GERENTE);
+        var version = await GetDesgloseVersion(controller, extractoId);
+
+        // Se mantiene la linea existente y se anade otra: no hay borrados.
+        var result = await controller.GuardarDesglose(
+            extractoId,
+            new ExtractoDesgloseUpsertRequest
+            {
+                Version = version,
+                Lineas =
+                [
+                    new ExtractoDesgloseLineaRequest { Id = existingLineId, TerceroNombre = "Persona A", Importe = -60m },
+                    new ExtractoDesgloseLineaRequest { TerceroNombre = "Persona B", Importe = -40m }
+                ]
+            },
+            CancellationToken.None);
+
+        result.Should().BeOfType<OkObjectResult>();
+        var allLines = await db.ExtractosDesgloses.IgnoreQueryFilters().Where(x => x.ExtractoId == extractoId).ToListAsync();
+        allLines.Should().HaveCount(2);
+        allLines.Should().OnlyContain(x => x.DeletedAt == null);
+    }
+
     private static async Task<string> GetDesgloseVersion(ExtractosController controller, Guid extractoId)
     {
         var result = await controller.GetDesglose(extractoId, CancellationToken.None);

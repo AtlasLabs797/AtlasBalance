@@ -580,6 +580,16 @@ public sealed class ExtractosController : ControllerBase
             }
 
             var keptIds = normalizedLines.Where(x => x.Id.HasValue).Select(x => x.Id!.Value).ToHashSet();
+            // V-03.03: omitir lineas en el body equivale a BORRARLAS (soft
+            // delete). Hasta ahora bastaba con CanEdit + CanEditColumn("desglose"),
+            // asi que un usuario sin PuedeEliminarLineas podia vaciar el
+            // desglose. El permiso de borrado se exige ANTES de tocar nada; los
+            // upserts sin bajas siguen requiriendo solo edicion.
+            if (!p.CanDelete && activeCurrent.Any(x => !keptIds.Contains(x.Id)))
+            {
+                return Forbid();
+            }
+
             foreach (var line in activeCurrent.Where(x => !keptIds.Contains(x.Id)))
             {
                 line.DeletedAt = DateTime.UtcNow;

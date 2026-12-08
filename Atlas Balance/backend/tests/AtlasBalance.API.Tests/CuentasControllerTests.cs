@@ -554,6 +554,56 @@ public sealed class CuentasControllerTests
         item.Iban.Should().Be("********************1332");
     }
 
+    // V-03.03: el detalle devolvia el numero de cuenta EN CLARO a cualquier
+    // usuario con permiso de lectura (el listado ya lo enmascaraba).
+    [Theory]
+    [InlineData(RolUsuario.GERENTE)]
+    [InlineData(RolUsuario.EMPLEADO)]
+    public async Task Obtener_Should_Mask_NumeroCuenta_For_NonAdmin(RolUsuario role)
+    {
+        await using var db = BuildDbContext();
+        var userId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = $"{role}.detalle.numero@test.local".ToLowerInvariant(),
+            PasswordHash = "hash",
+            NombreCompleto = "Usuario Numero Cuenta",
+            Rol = role,
+            Activo = true,
+            PrimerLogin = false
+        });
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Numero", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta
+        {
+            Id = cuentaId,
+            TitularId = titularId,
+            Nombre = "Cuenta Numero",
+            NumeroCuenta = "1234567890",
+            Divisa = "EUR",
+            Activa = true
+        });
+        db.PermisosUsuario.Add(new PermisoUsuario
+        {
+            Id = Guid.NewGuid(),
+            UsuarioId = userId,
+            TitularId = titularId,
+            PuedeVerCuentas = true
+        });
+        await db.SaveChangesAsync();
+
+        var controller = BuildController(db, userId, role);
+
+        var result = await controller.Obtener(cuentaId, false, CancellationToken.None);
+
+        var item = result.Should().BeOfType<OkObjectResult>().Subject.Value
+            .Should().BeOfType<CuentaListItemResponse>().Subject;
+        item.NumeroCuenta.Should().Be("******7890");
+    }
+
     [Fact]
     public async Task Actualizar_Should_Keep_Stored_Iban_When_Request_Iban_Is_Masked()
     {

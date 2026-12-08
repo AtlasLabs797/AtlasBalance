@@ -438,6 +438,12 @@ public sealed class UsuariosController : ControllerBase
                 return BadRequest(new { error = resetPasswordError });
             }
             var now = DateTime.UtcNow;
+            // V-03.03: si el admin fija una contrasena nueva, el usuario tiene que
+            // cambiarla en su proximo acceso. El admin conoce la contrasena que
+            // acaba de elegir y podria seguir entrando con ella; sin esto el
+            // reset dejaba una sesion utilizable por el admin sin pasar por el
+            // cambio de contrasena.
+            usuario.PrimerLogin = true;
             usuario.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.PasswordNueva, workFactor: 12);
             UserSessionState.RotateAfterPasswordChange(usuario, now);
             revokedRefreshTokens = await RevokeActiveRefreshTokensAsync(usuario.Id, now, cancellationToken);
@@ -639,6 +645,24 @@ public sealed class UsuariosController : ControllerBase
         if (usuario is null)
         {
             return NotFound(new { error = "Usuario no encontrado" });
+        }
+
+        // V-03.03: un admin no puede revocarse su propio MFA desde aqui. La via
+        // correcta es deshabilitarlo desde su perfil, que exige confirmar la
+        // contrasena; por este endpoint un admin comprometido (o un token
+        // robado) podria dejar la cuenta sin segundo factor.
+        var actorId = User.GetUserIdOrNull();
+        if (actorId == id)
+        {
+            return BadRequest(new { error = "No puedes revocar tu propio MFA desde aqui. Hazlo desde tu perfil." });
+        }
+
+        // V-03.03: revocar el MFA de un admin activo le deja el acceso con un solo
+        // factor. Si es el ultimo admin activo, la organizacion se queda sin
+        // nadie con MFA verificado.
+        if (usuario.Rol == RolUsuario.ADMIN && usuario.Activo && !await HasAnotherActiveAdminAsync(usuario.Id, cancellationToken))
+        {
+            return BadRequest(new { error = "Debe quedar al menos un administrador activo con MFA." });
         }
 
         var before = new

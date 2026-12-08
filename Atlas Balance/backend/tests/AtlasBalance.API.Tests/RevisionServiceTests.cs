@@ -382,12 +382,71 @@ public class RevisionServiceTests
         var scope = AdminScope();
         var sut = new RevisionService(db, new UserAccessService(db, new CacheService(new MemoryCache(new MemoryCacheOptions()), NullLogger<CacheService>.Instance), Options.Create(new CachingOptions())));
 
-        // El usuario marco el positivo como "no es comision": deja de ser candidato.
-        await sut.SetEstadoAsync(scope, refundId, RevisionService.TipoComision, RevisionService.EstadoDescartada, CancellationToken.None);
+        // El positivo ya estaba marcado como "no es comision": deja de ser
+        // candidato. V-03.03: ese estado ya no se puede crear por la API (el
+        // extracto no es una comision elegible), asi que la fila se inserta
+        // directamente; lo que se prueba aqui es la exclusion del candidato.
+        db.RevisionExtractoEstados.Add(new RevisionExtractoEstado
+        {
+            Id = Guid.NewGuid(),
+            ExtractoId = refundId,
+            Tipo = RevisionService.TipoComision,
+            Estado = RevisionService.EstadoDescartada,
+            FechaModificacion = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
 
         var response = await sut.VerificarDevolucionAsync(scope, commissionId, CancellationToken.None);
 
         response.Encontrada.Should().BeFalse();
+    }
+
+    // V-03.03: SetEstadoAsync aceptaba cualquier extracto de una cuenta revisable.
+    // Ahora exige la misma elegibilidad que el listado (concepto del tipo y
+    // cargo por debajo del umbral en COMISION / negativo en SEGURO).
+    [Fact]
+    public async Task SetEstadoAsync_Should_Reject_Extracto_That_Is_Not_Eligible_For_Tipo()
+    {
+        await using var db = BuildDbContext();
+        var cuentaId = await SeedBaseAsync(db);
+        var refundId = Guid.NewGuid();
+        var otroId = Guid.NewGuid();
+
+        db.Extractos.AddRange(
+            new Extracto
+            {
+                // Concepto de comision pero ABONO: no es una comision elegible.
+                Id = refundId,
+                CuentaId = cuentaId,
+                Fecha = new DateOnly(2026, 6, 25),
+                Concepto = "BONIFIC. COMISION MANT. CUENTA",
+                Monto = 60m,
+                Saldo = 1_000m,
+                FilaNumero = 1
+            },
+            new Extracto
+            {
+                // Cargo que no es ni comision ni seguro.
+                Id = otroId,
+                CuentaId = cuentaId,
+                Fecha = new DateOnly(2026, 6, 26),
+                Concepto = "Pago proveedor",
+                Monto = -60m,
+                Saldo = 940m,
+                FilaNumero = 2
+            });
+        await db.SaveChangesAsync();
+
+        var scope = AdminScope();
+        var sut = new RevisionService(db, new UserAccessService(db, new CacheService(new MemoryCache(new MemoryCacheOptions()), NullLogger<CacheService>.Instance), Options.Create(new CachingOptions())));
+
+        var actComision = () => sut.SetEstadoAsync(scope, refundId, RevisionService.TipoComision, RevisionService.EstadoDescartada, CancellationToken.None);
+        await actComision.Should().ThrowAsync<BusinessRuleException>();
+
+        var actSeguro = () => sut.SetEstadoAsync(scope, otroId, RevisionService.TipoSeguro, RevisionService.EstadoCorrecto, CancellationToken.None);
+        await actSeguro.Should().ThrowAsync<BusinessRuleException>();
+
+        (await db.RevisionExtractoEstados.CountAsync()).Should().Be(0);
     }
 
     [Fact]

@@ -79,6 +79,8 @@ public sealed class ConciliacionService : IConciliacionService
         }
 
         var query = await ApplyCuentaScopeAsync(_dbContext.MovimientosEsperados.AsNoTracking(), usuarioId, rol, cancellationToken: cancellationToken);
+        var cuentasActivas = CuentasActivasIds(rol);
+        query = query.Where(x => cuentasActivas.Contains(x.CuentaId));
         if (cuentaId.HasValue)
         {
             query = query.Where(x => x.CuentaId == cuentaId.Value);
@@ -169,6 +171,8 @@ public sealed class ConciliacionService : IConciliacionService
         }
 
         var query = await ApplyCuentaScopeAsync(_dbContext.Conciliaciones.AsNoTracking(), usuarioId, rol, cancellationToken: cancellationToken);
+        var cuentasActivas = CuentasActivasIds(rol);
+        query = query.Where(x => cuentasActivas.Contains(x.CuentaId));
         if (cuentaId.HasValue)
         {
             query = query.Where(x => x.CuentaId == cuentaId.Value);
@@ -642,6 +646,20 @@ public sealed class ConciliacionService : IConciliacionService
             return (IQueryable<T>)((IQueryable<Conciliacion>)query).Where(m => accessibleCuentas.Contains(m.CuentaId));
         }
         return query;
+    }
+
+    // V-03.03: el listado SIN cuentaId solo aplicaba el scope de permisos, asi
+    // que devolvia movimientos/conciliaciones de cuentas INACTIVAS (y de
+    // titulares borrados logicamente) que la ruta con cuentaId si descarta en
+    // EnsureCuentaPermitidaAsync. Mismo filtro que alli: cuenta activa siempre
+    // y titular activo para el no-ADMIN (el filtro global de soft delete de
+    // Titulares ya excluye los borrados).
+    private IQueryable<Guid> CuentasActivasIds(string rol)
+    {
+        var esAdmin = string.Equals(rol, RolUsuario.ADMIN.ToString(), StringComparison.OrdinalIgnoreCase);
+        return _dbContext.Cuentas
+            .Where(c => c.Activa && (esAdmin || _dbContext.Titulares.Any(t => t.Id == c.TitularId)))
+            .Select(c => c.Id);
     }
 
     private async Task<Cuenta> EnsureCuentaPermitidaAsync(Guid usuarioId, string rol, Guid cuentaId, bool cerrar, CancellationToken cancellationToken)

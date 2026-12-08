@@ -234,6 +234,16 @@ public sealed class ImportacionService : IImportacionService
             query = query.Where(x => x.CuentaId == cuentaId.Value);
         }
 
+        // V-03.03: el listado SIN cuentaId no aplicaba el filtro de cuenta que si
+        // exige EnsureCuentaPermitidaAsync en la ruta con cuentaId (cuenta
+        // activa + titular activo), asi que devolvia lotes de cuentas
+        // desactivadas o de titulares borrados logicamente.
+        query = query.Where(l =>
+            _dbContext.Cuentas.Any(c =>
+                c.Id == l.CuentaId &&
+                c.Activa &&
+                _dbContext.Titulares.Any(t => t.Id == c.TitularId && t.DeletedAt == null)));
+
         if (!isAdmin)
         {
             query = query.Where(l =>
