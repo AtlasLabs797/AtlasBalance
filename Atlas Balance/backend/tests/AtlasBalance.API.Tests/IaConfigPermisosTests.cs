@@ -202,9 +202,4 @@ public class IaConfigPermisosTests
         await db.SaveChangesAsync();
         return userId;
     }
-
-    private sealed class StaticHttpClientFactory : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => new();
-    }
 }

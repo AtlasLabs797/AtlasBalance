@@ -1,4 +1,284 @@
+# 2026-11-25 - V-03.03 - Inicio de version
+
+La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el valor inicial de app_version y los valores de empaquetado y release; el workflow de release exige la rama V-03.03. La comprobacion Check-VersionAlignment valida estas fuentes.
+
+### Dependencias y alertas de GitHub
+
+- `typescript-eslint` 8.74.0 resuelve `minimatch` 11.0.8 en el arbol de desarrollo. La version anterior 10.2.6 estaba afectada por CVE-2026-118764.
+- `.github/codeql/extensions/atlasbalance-csharp` registra `LogScrubber.Scrub` como barrera de `log-injection` en CodeQL. El saneamiento elimina separadores de linea, incluidos los de Unicode, y sustituye tabuladores antes de truncar a 256 caracteres.
+- Los espejos de seguridad de Serilog y Windows Event Log omiten el `User-Agent`. El detalle completo sigue en `AUDITORIAS`, con su firma. El nombre de las constantes C# de cambio y restablecimiento se distingue de las credenciales y conserva los codigos de evento en la base de datos.
+- El endpoint liveness declara `DisableRateLimiting` en su registro. Las dos sondas con acceso a la base de datos siguen compartiendo el presupuesto por IP.
+
 # Documentacion tecnica
+
+## 2026-12-08 - V-03.03 - Alertas de GitHub: segunda pasada
+
+Revision de los PRs y alertas abiertos en GitHub (calculados sobre `main`, que aun no tiene V-03.03). Los PRs de Dependabot #40 (axios 1.20.0) y #41 (source-map-js 1.2.2) quedan obsoletos: `main` ya tiene axios 1.21.1 y source-map-js 1.2.2. Las alertas de react-router (#42-#47) y minimatch #41 se cierran con el bump de V-03.03; CodeQL #44 y los `log-forging` ya estaban resueltos en V-03.03 y #40 (`cleartext-storage`) era un falso positivo por el nombre de las constantes.
+
+- **minimatch y cross-spawn:** `overrides` de `frontend/package.json` fija `minimatch` 11.0.11 (Dependabot #48, rango vulnerable 11.0.6-11.0.9) y `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh y GHSA-w3gc-668g-rf8f, inyeccion de comandos en Windows, que `npm audit` detecto al regenerar el lockfile). Los dos solo se usan en desarrollo (eslint).
+- **Proxies de confianza (`Security/ForwardedHeadersSetup.cs`):** la configuracion de `ForwardedHeadersOptions` sale de `Program.cs` a una clase testeable. Vacia `KnownProxies` y `KnownIPNetworks` antes de cargar la configuracion: los valores por defecto del framework (`::1` y `127.0.0.0/8`) dejaban que cualquier proceso local falseara `X-Forwarded-For`, que alimenta la IP de auditoria y los cubos de rate limit. Como en .NET 10 el middleware con las dos listas vacias acepta las cabeceras de cualquier origen (comprobado con el host real), si no hay proxy ni red declarados se fija `ForwardedHeaders = None`. Con proxy declarado (el instalador lo hace con `-UseReverseProxy` y la plantilla de produccion trae `127.0.0.1`) el comportamiento no cambia.
+- **Rate limit de login con barra final:** `IsAuthPath` comparaba con `PathString.Equals`, asi que `/api/auth/login/` llegaba al mismo endpoint pero caia en el cubo anonimo (60/min) y esquivaba el limite de auth por IP. Ahora quita la barra final antes de comparar. `//api/auth/login` no es un bypass: el enrutado devuelve 404 y no alcanza el endpoint (test con pipeline real).
+- **`LogScrubber`:** helper privado `NeutralizeControlChars` que, ademas de saltos de linea y tabuladores, sustituye por espacio cualquier caracter de control (ESC, NUL, DEL). Lo usan `Scrub` (sin cambiar su firma, que referencia el model pack de CodeQL) y `RedactPii`, que ahora neutraliza antes de truncar con su propio `maxLength`: ningun llamante puede reintroducir log forging olvidando el saneo.
+- **Pruebas:** `ForwardedHeadersSetupTests.cs` nuevo (6 casos, dos con host Kestrel real); `RateLimitingSetupTests` (variantes de ruta de login y doble barra con pipeline real) y `LogScrubberTests` (caracteres de control).
+
+## 2026-12-05 - V-03.03 - Revision de seguridad: 13 hallazgos corregidos
+
+Revision de la aplicacion contra la checklist `Securituy app.txt`. Los 13 hallazgos que salieron estan corregidos en esta sesion. No hay migraciones de esquema: el modelo y el snapshot de EF no cambian.
+
+### Que
+
+1. `DELETE /api/integraciones/tokens/{id}` revoca ademas el token (`Estado = Revocado`, `FechaRevocacion`) e invalida la cache del token activo.
+2. `PUT /api/extractos/{id}/desglose` exige `puede_eliminar_lineas` cuando el envio omite lineas existentes (eso las borra logicamente). Solo altas o cambios siguen con permiso de edicion.
+3. `GET /api/ia/config` exige usuario activo y `PuedeUsarIa` (403 si no), igual que `/api/ia/modelos` y `/api/ia/chat`. En el frontend, `useIaConfigQuery` e `iaAvailabilityStore` usan `skipErrorToast` en su peticion en segundo plano.
+4. Politica de rate limiting `expensive` (`atlas-expensive`) en `GET /api/ia/modelos` y `GET /api/sistema/version-disponible`, que llaman a servicios externos.
+5. `PATCH /api/revision/{tipo}/{extractoId}` rechaza extractos no elegibles para el tipo, con el criterio de los listados y de `VerificarDevolucionAsync` (helper nuevo `EsExtractoElegibleAsync`).
+6. Los listados de conciliacion y el de lotes de importacion sin `cuentaId` excluyen cuentas inactivas y titulares borrados logicamente, igual que el camino con `cuentaId`.
+7. `GET /api/cuentas/{id}` enmascara `numero_cuenta` a los no administradores (`PiiMasking.MaskNumeroCuenta`); `PATCH /api/cuentas/{id}/notas` comprueba el acceso antes que la existencia.
+8. Timeout de inactividad de sesion en el servidor: `JwtSettings:IdleTimeoutMinutes` (120 por defecto).
+9. El dispositivo MFA confiable pasa de 90 a 60 dias (`SecurityConfigurationDefaults.MfaRememberDeviceDays`).
+10. La contrasena se limita a 72 bytes UTF-8 (limite real de bcrypt).
+11. Un administrador que fija una contrasena nueva fuerza siempre `PrimerLogin = true`.
+12. `POST /api/usuarios/{id}/mfa/revocar` no deja revocar el MFA propio ni el del ultimo administrador activo.
+13. `LogScrubber.RedactPii` falla cerrado ante timeout de regex y admite `maxLength`; el endpoint anonimo de telemetria redacta email e IBAN antes de escribir en el log.
+
+Frontend: `react-router` ^8.3.0 -> ^8.5.1 (el lockfile resuelve 8.5.3), con lo que se cierra un aviso alto de npm.
+
+### Por que
+
+- Un token de integracion borrado seguia autenticando hasta que expiraba la cache (20 s) y, una vez borrado, ya no se podia revocar: la revocacion era ineffective.
+- Omitir lineas en el desglose las borra logicamente, y eso solo podia hacerlo quien tuviera permiso de edicion. Un permiso de edicion no debe permitir un borrado encubierto.
+- `GET /api/ia/config` era el unico endpoint de IA sin comprobar `PuedeUsarIa`: exponia la configuracion del proveedor a usuarios sin permiso y sin cuenta activa.
+- Los dos endpoints nuevos bajo `expensive` salen a servicios externos: sin limite propio compartian presupuesto con el resto de la API.
+- El marcado de revision aceptaba extractos que los listados y `VerificarDevolucionAsync` rechazan: la API y la interfaz discrepaban.
+- Los listados sin `cuentaId` no aplicaban los filtros de cuentas inactivas y titulares borrados que si aplica el camino con `cuentaId`.
+- `numero_cuenta` es dato de cuenta y se enmascaraba el IBAN, pero no el numero: el mismo dato con dos criterios de exposicion.
+- El orden de comprobaciones en las notas convertia un 403 en un 404 segun existiera o no el recurso: un oraculo de existencia.
+- Sin timeout de inactividad, una sesion abierta nunca se cerraba sola por inactividad: el limite de 30 dias no cubre el abandono de un puesto.
+- 90 dias de confianza MFA era un plazo largo para un dispositivo con acceso a la aplicacion.
+- bcrypt solo considera los primeros 72 bytes: los bytes siguientes se ignoraban, asi que dos contrasenas distintas con el mismo prefijo eran la misma.
+- Una contrasena fijada por un administrador sin forzar el cambio podia quedarse puesta.
+- Revocar el propio MFA o el del ultimo administrador activo dejaba al usuario sin doble factor.
+- La redaccion de PII podia devolver el valor original si un regex agotaba el tiempo, y la telemetria anonima escribia email e IBAN sin redactar.
+
+### Como
+
+- Revocacion e invalidacion de cache en `IntegracionesController`, sobre la misma operacion que borra el token: revocar y borrar dejan de ser dos caminos con resultados distintos.
+- El permiso de borrado en el desglose se comprueba contra el conjunto de lineas que el envio no incluye, no contra el total de lineas del extracto.
+- La comprobacion de `PuedeUsarIa` en `IaController` reutiliza el criterio de `/api/ia/modelos`: usuario activo y permiso concedido.
+- `System.Threading.RateLimiting` por politica: se reutiliza la politica `expensive` ya existente para backups, exportaciones y tipos de cambio.
+- `EsExtractoElegibleAsync` centraliza el criterio de elegibilidad y lo comparten el listado, el marcado y la devolucion.
+- El filtro de cuentas inactivas y titulares borrados se aplica tambien en las consultas sin `cuentaId`, con el mismo criterio que en las que lo llevan.
+- `PiiMasking.MaskNumeroCuenta` reutiliza el enmascarado del IBAN, con los mismos caracteres visibles.
+- El timeout de inactividad se mide en el servidor sobre la fecha de rotacion del refresh token: `GetIdleTimeout()` acota el valor por abajo a la vida del access token + 5 min, para no cortar a quien solo renueva cuando caduca el access token. El refresh rechazado devuelve 401, revoca la sesion y audita `SessionExpired` con motivo `inactividad`.
+- La vida del dispositivo MFA se define en `SecurityConfigurationDefaults.MfaRememberDeviceDays` (60), que es el unico sitio donde se fija: los dispositivos ya confiados conservan la caducidad con la que se emitieron.
+- El limite de contrasena se mide en bytes UTF-8 (`SecurityPolicy.MaxPasswordBytes = 72`), no en caracteres: un acento o un emoji ocupan mas de un byte. El mensaje de error dice el limite en bytes y recuerda "unos 72 caracteres sin acentos".
+- `PUT /api/usuarios/{id}` con `password_nueva` marca `PrimerLogin = true` siempre, con independencia del resto de campos del formulario.
+- La revocacion de MFA rechaza el caso del propio usuario y el del ultimo administrador activo.
+- `RedactPii` captura `RegexMatchTimeoutException` y devuelve una constante fija (`[REDACTED: timeout de redaccion]`), en vez del valor original. El parametro `maxLength` permite alinear el tope con el que ya aplica el llamante. La telemetria anonima pasa por `RedactPii` los campos `mensaje`, `path`, `timestamp`, `stack` y `componentStack`.
+
+### Limites conocidos
+
+- La actualizacion de `node_modules` no se pudo hacer en la maquina de trabajo: `npm install` falla con `EPERM` al borrar `node_modules/react-router` (bloqueo del sistema de archivos). Se actualizo solo el lockfile con `npm install --package-lock-only` y queda pendiente un `npm ci` en una maquina sin ese bloqueo.
+- El timeout de inactividad no puede bajar de la vida del access token + 5 min: es un suelo deliberado para no cerrar la sesion de quien solo renueva cuando caduca el access token.
+- Los dispositivos MFA confiados antes de este cambio siguen con la caducidad de 90 dias que se les dio.
+- El limite de 72 bytes cambia el tope efectivo en caracteres: con acentos o emojis el maximo es menor que 72.
+
+## 2026-12-04 - V-03.03 - Limpieza del repositorio (A, B y D)
+
+### Que
+
+- Endpoints retirados por no tener consumidor (frontend, scripts ni Watchdog): `GET /api/sistema/version-actual`, `/salud`, `/metricas`; `GET /api/revision/settings`; `POST /api/importacion/validar`, `/confirmar`; `GET /api/importacion/lotes/{id}/filas`; `GET/PUT /api/usuarios/{id}/permisos[/cuenta/{cuentaId}]`; `GET/POST/DELETE /api/usuarios/{id}/emails`; `GET/PUT /api/integraciones/tokens/{id}`, `GET /api/integraciones/tokens/{id}/auditoria`; `GET /api/cuentas/{id}/resumen`; `DELETE /api/extractos/{id}`. Permisos y emails se escriben solo con `PUT /api/usuarios/{id}`.
+- Codigo muerto retirado: `BackupWeeklyJob` (se mantiene `RemoveIfExists("backup-weekly")`), `ConfiguracionRepository`, `PassthroughSecretProtector`, `IsOpenRouterAutoModel`, `IActualizacionService.GetVersionActualAsync`, `ImportacionService.ListarLoteFilasAsync`.
+- Helpers comunes nuevos (backend): `Authorization/ClaimsPrincipalExtensions` (`TryGetUserId`, `GetUserIdOrNull`; NameIdentifier con fallback a `sub`), `Services/TextNormalization.NormalizeOptionalText`, `Services/JsonArrayParser.ParseStringArray`, `Services/PreferenciaUsuarioCuentaExtensions.SameScope`, `Services/PeriodoHelper` (`Normalize` con fallback por llamador, `GetMeses`, `GetStart`) y `DTOs/PaginatedResponseFactory` (`CalculateTotalPages`, `Create<T>`).
+- Contrato de paginacion: `totalPages` es 0 cuando `total` es 0 en todos los endpoints paginados (antes `/api/paises` devolvia 1). Lo fija `ContratoApiPaginacionTests.Paises_Should_Devolver_TotalPages_Cero_Cuando_No_Hay_Resultados`.
+- Frontend: `components/common/Pagination.tsx` (mismo marcado `div.users-pagination` que las 14 copias), `components/dashboard/EvolucionCard.tsx`, `components/configuracion/{DecimalField,NumberField,ChartColorField}.tsx`, `utils/importacion.ts` (helpers puros de `ImportacionPage`), `parseDecimalInput` en `utils/formatters.ts` y `UpdateExtractoPayload` en `types/index.ts`. Se retiran los alias CSS `--chart-series-*`, `--chart-ingresos/egresos/saldo` y `--chart-color-*`.
+- Scripts: fuera del paquete `Deploy-RlsHotfix.ps1` y `Grant-OwnerBypassRls.ps1`; borrados `Start-LocalDev.ps1`, `protect-main-branch.ps1`, `setup-https.ps1` y `backup-manual.ps1`.
+
+### Por que
+
+- Menos superficie de API autenticada que mantener y auditar, y una sola implementacion de reglas que estaban copiadas en 5-17 sitios (lectura del usuario, paginacion, periodos), donde ya habia divergido el caso `total == 0`.
+
+### Como se verifico
+
+- Suite backend completa (API + cache) comparada por nombre de test con la linea base previa a la limpieza: sin fallos nuevos. Frontend: lint, 322 tests unitarios y build. Alineacion de versiones y tests de scripts de CI.
+- No unificado a proposito: `LogScrubber` de API y Watchdog (no son equivalentes con `
+` ni separadores Unicode), `ImportacionService.ParseJsonList` (devuelve lista vacia y usa snake_case), `parseDecimalInput` de Configuracion (otra semantica) y el contrato `paginas_totales` de OpenClaw.
+
+## 2026-12-04 - V-03.03 - Importacion: duplicados, huella v3 y continuidad del saldo
+
+Este bloque describe el estado vigente desde V-03.03 de la deteccion de duplicados y del aviso de continuidad del saldo en la importacion de extractos. Cierra los siete huecos H1-H7 del plan `Documentacion/PLAN_IMPORTACION_DUPLICADOS_Y_SALDO_V-03.03.txt`. No hay migraciones de esquema: ni el modelo ni el snapshot cambian.
+
+### Que
+
+- La deteccion de duplicados sale de `ConfirmarCoreAsync` al helper `DetectarIndicesDuplicadosAsync`, que usan la validacion, la vista previa del lote (`BuildLoteDetalleAsync`) y la confirmacion. `ImportacionValidarResponse` gana `indices_duplicados` (snake_case) y `types/index.ts` el campo equivalente.
+- Las lineas de la cuenta sin huella se comparan por contenido (H2), no solo por huella.
+- El concepto se normaliza con la v3 (mayusculas y sin diacriticos) y la huella pasa a `v3|`, con doble comparacion v2/v3 durante la transicion (H5).
+- La validacion avisa si el saldo del fichero no encaja: descuadres entre filas del fichero y comprobacion de la primera linea nueva contra el saldo actual de la cuenta (H1).
+- `Restaurar` de un movimiento devuelve 409 con un mensaje explicable cuando la huella ya existe (H3).
+- El lock por cuenta se toma siempre en base de datos relacional, tambien dentro de la transaccion del lote (H7).
+
+### Por que
+
+- La confirmacion solo se enteraba de los duplicados despues de confirmar: el 409 decia "vuelve a validar para ver los duplicados", pero validar no los mostraba, porque la deteccion vivia dentro de `ConfirmarCoreAsync`.
+- La comparacion por huella no llega a las lineas manuales ni a las importadas antes de la migracion `20260510120740`: la consulta exigia `ImportacionFingerprint != null` y la migracion no relleno las huellas antiguas.
+- La normalizacion antigua del concepto solo hacia trim y colapso de espacios, asi que "Comision" y "COMISION" daban huellas distintas.
+- El contador de ocurrencia se calculaba sobre las filas seleccionadas en la confirmacion y sobre las validas al crear el lote: deseleccionar la primera de dos filas identicas cambiaba la huella de la segunda.
+- Sin el lock por cuenta, dos lotes solapados de la misma cuenta se pisaban: el indice unico evitaba el duplicado, pero el segundo lote terminaba con un 409 confuso en vez de omitir las filas ya importadas.
+- `Restaurar` no capturaba la violacion del indice unico parcial de huella: si el movimiento se reimportaba mientras estaba en la papelera, la API devolvia 500 por un conflicto de negocio.
+
+### Como
+
+#### Huella v3 y doble comparacion v2/v3
+
+- `BuildImportFingerprint` pasa a `SHA256("v3|cuenta|contenido|ocurrencia")`. El contenido conserva el prefijo `content-v1|` a proposito: el versionado va en la huella final, y cambiar el prefijo del contenido invalidaria todas las huellas guardadas, no solo las del concepto.
+- `NormalizeConceptoForFingerprintV3` hace trim, colapsa espacios, `ToUpperInvariant` y quita los diacriticos (`Normalize(FormD)`, se descartan los caracteres de categoria `NonSpacingMark` y se vuelve a `FormC`). "Comision mantenimiento" y "COMISION  MANTENIMIENTO" dan la misma huella.
+- Las huellas v2 ya guardadas no se recalculan ni se reescriben. Durante la transicion se calculan las dos: `BuildImportFingerprints` (v3) y `BuildLegacyImportFingerprintsV2` (v2). Una fila es duplicada si existe en la base de datos con cualquiera de las dos huellas; la que se inserta es siempre la v3.
+- La comparacion por contenido usa la v3 del concepto en los dos lados (fichero y base de datos).
+- El prefijo distinto evita las colisiones entre versiones: v2 y v3 nunca coinciden.
+
+#### Comparacion por contenido de las lineas sin huella
+
+- `DetectarDuplicadosPorContenidoAsync` compara las filas del fichero que NO coincidieron por huella contra las lineas vivas de la cuenta que tampoco tienen huella. No hay backfill de huellas en base de datos (D3).
+- La clave es `(fecha, monto, saldo, concepto normalizado)`. El saldo forma parte de la clave a proposito: una linea tecleada a mano puede tener un saldo distinto del del banco, y es preferible importar de mas y verlo en el aviso de continuidad que perder un movimiento.
+- En SQL solo se acota por fecha; el monto, el saldo y el concepto se comparan en memoria. El filtro global de soft delete ya deja fuera las lineas revertidas: no se anade `WHERE deleted_at` a mano (AGENTS.md seccion 12). El monto y el saldo se redondean a 4 decimales en los dos lados, como la columna `numeric(18,4)` y la huella (`0.####`).
+- Las ocurrencias se consumen de una en una con un contador por clave: si en la cuenta hay una linea sin huella con ese contenido y en el fichero hay dos iguales, solo la primera del fichero queda marcada como duplicada.
+- La linea manual conserva su huella nula. La fila del fichero simplemente no se inserta.
+
+#### Algoritmo de continuidad del saldo
+
+- El fichero del banco viene con la linea mas reciente ARRIBA (indice menor). Para dos filas de movimiento consecutivas i (arriba) e i+1 (abajo) se cumple:
+
+      saldo[i] == saldo[i+1] + monto[i]
+
+- La comprobacion la hace `DetectarDescuadresInternos`, funcion pura sin base de datos: filtra las filas validas con importe y saldo parseables, las ordena por indice ascendente y recorre pares consecutivos de esa lista filtrada.
+- Tolerancia: los importes se redondean a dos decimales (`Decimal.Round(x, 2)`) y se considera descuadre cuando `|diferencia| > 0.005` (`ToleranciaDescuadre`). Es el mismo criterio que el plazo fijo.
+- Las filas informativas (concepto sin fecha ni importe) se saltan y la cadena sigue: no aportan importe. La marca viaja en los datos de la fila como `_informativa = "1"`, asi que tambien llega al lote persistido; no se pinta en el frontend ni entra en la huella. Sin marca (lotes guardados antes de existirla) se trata como informativa la fila con importe 0: es el criterio conservador, mejor no avisar que avisar en falso.
+- Una fila invalida rompe la cadena: no se sabe su importe, y comparar el par que la cruza daria un aviso falso. El par que la cruza no se compara.
+- La diferencia es `saldo del fichero - saldo esperado`, es decir, el importe que falta. Los numeros de fila del aviso son los del indice, los mismos que muestra la columna de la tabla.
+- `DetectarDescuadreConCuentaAsync` comprueba la continuidad ENTRE el fichero y la cuenta. La fila frontera es la de movimiento valida mas ANTIGUA del fichero (indice mayor) que no este en `indicesDuplicados`. El contra es el ultimo extracto vivo de la cuenta (mayor `FilaNumero`), con el filtro global de soft delete. Si la cuenta esta vacia no hay comprobacion: no se asume saldo 0.
+- Formula de la frontera: `saldo[frontera] == ultimo.Saldo + monto[frontera]`, con la misma tolerancia.
+- Guardia de fecha: solo se compara si `fecha(frontera) >= ultimo.Fecha`. Si el fichero trae historico anterior a lo que ya hay en la cuenta, la frontera no aplica.
+- Los avisos van a nivel de fichero (`ImportacionValidarResponse.Advertencias`), no bloquean la confirmacion y no se persisten en `ResumenJson` (D1). `ValidarAsync` y `BuildLoteDetalleAsync` comparten un unico `ConstruirAdvertenciasFicheroAsync`, asi que la vista previa del lote no discrepe de la validacion. En un lote cerrado (`confirmado` o `revertido`) `BuildLoteDetalleAsync` no calcula duplicados ni continuidad: sus filas ya estan en la cuenta por ese mismo lote y saldrian como "se omitiran". Solo conserva el aviso de orden (B-17). En el frontend, el contador de seleccionadas (`contarFilasAImportar`) no cuenta las filas "Ya importada".
+- Si ya ha saltado el aviso de orden de filas (B-17), no se emiten descuadres ni se comprueba la frontera: serian ruido derivado del mismo problema.
+- Mensajes: de 1 a 10 descuadres, uno por descuadre ("Posible linea omitida entre las filas X e Y: el saldo esperado era A y el fichero dice B (diferencia C)"). Con mas de 10, un unico resumen ("El saldo no cuadra en N puntos del fichero..."), porque muchos descuadres casi siempre son un error de mapeo o de signo, no N lineas perdidas. Si todos los descuadres cumplen `Diferencia == -2 * monto[i]` y hay mas de uno, el mensaje es "Parece que los importes tienen el signo invertido", que tiene prioridad sobre el resumen.
+
+#### Lock por cuenta en lotes y orden de locks
+
+- `pg_advisory_xact_lock` es scoped a la transaccion en curso. Antes el lock por cuenta solo se tomaba cuando `ConfirmarCoreAsync` abria su propia transaccion (`ownsTransaction = true`), de modo que al confirmar un lote (que abre la suya en `ConfirmarLoteAsync`) la cuenta quedaba sin serializar.
+- Ahora el lock se separa de la transaccion: la transaccion propia se abre solo si `ownsTransaction`, y el lock se toma siempre que la base de datos sea relacional. Dentro de la transaccion del lote, el lock se libera con su commit o su rollback.
+- Orden de locks: siempre LOTE y despues CUENTA. `ConfirmarLoteAsync` toma primero el lock del lote (`pg_try_advisory_xact_lock` sobre `importacion_lote_lock:{id}`, fail-closed con 409) antes de llamar al core. Ningun otro camino toma el lock de lote, asi que no hay ciclo de deadlock.
+- No cambia la semantica de `ownsTransaction`: commit y rollback propios, y `EvaluateSaldoAlertSafelyAsync` solo cuando `ownsTransaction || !isRelational`. Los `catch` de violacion de indice unico siguen como red de seguridad para una carrera real.
+
+#### Troceado de las listas SQL
+
+- `TamanoBloqueConsulta = 1.000`. PostgreSQL admite como maximo 65.535 parametros por consulta y la doble comparacion de huellas duplica la lista de candidatos: sin trocear, un fichero grande revienta la consulta.
+- `TrocearLista` parte las listas que van a un `Contains` en SQL (huellas candidatas y fechas candidatas) en bloques de 1.000. El conjunto de duplicados es el mismo que con una sola consulta.
+- Mitiga el riesgo R2 del plan. El resto del coste es lineal en memoria.
+
+### Limites conocidos
+
+- La v3 no reconoce lo que se inserto con la v2 si el concepto cambio de mayusculas o acentos: la huella v2 no normaliza el concepto, asi que ese cambio no se ve al comparar por v2, y la v3 solo reconoce lo insertado con v3 (riesgo residual R4).
+- Los importes de los mensajes de continuidad se formatean con cultura invariante ("30.5"), mientras la tabla usa formato europeo.
+- Con el mapeo de una columna y un banco que exporte importes sin signo, todos los pagos rompen la cadena. El aviso de "signo invertido" solo salta si el patron es exacto; si no, salen avisos de "linea omitida".
+- El lock por cuenta es bloqueante y sin timeout: un alta manual, una reversion o un plazo fijo de la misma cuenta pueden esperar a una importacion en curso.
+
+## 2026-11-25 - V-03.03 - Solicitud de chat a MiniMax
+
+La ruta de respuesta externa de MiniMax envia un mensaje de sistema y un unico mensaje de usuario con la pregunta JSON y el contexto financiero. Ambos bloques conservan sus marcadores y pasan por la seudonimizacion y los limites existentes antes del envio. Esto vincula la pregunta y sus datos en el mismo turno.
+
+Para MiniMax M3, la opcion de pensamiento activado envia `thinking.type = adaptive`, que es el valor aceptado por el [contrato de Chat Completions de MiniMax](https://platform.minimax.io/docs/api-reference/text-chat-openai).
+
+## 2026-11-25 - V-03.03 - RLS de REVISION_EXTRACTO_ESTADOS y avisos de NOTIFICACIONES_ADMIN
+
+### Que
+
+- `20261125090000_OptimizeRevisionRlsPermissionChecks` (REVISION_EXTRACTO_ESTADOS): corrige la lectura lenta de Revision para Gerente y Empleado.
+- `20261125091000_AllowUserAdminNotificationInserts` (NOTIFICACIONES_ADMIN): permite a usuarios no admin insertar los avisos que el sistema genera en su nombre.
+
+### Por que
+
+- La politica `revision_extracto_estados_write` era FOR ALL. PostgreSQL aplica las politicas FOR ALL tambien a SELECT, asi que cada fila leida de REVISION_EXTRACTO_ESTADOS evaluaba `atlas_security.can_review_extracto` (4 joins y HMAC del contexto). Revision (GET `/api/revision/comisiones` y `/api/revision/seguros`) hace LEFT JOIN a esa tabla, y el count(*) pasaba de 15 s. El admin no lo notaba porque `is_admin_or_system()` cortocircuita.
+- NOTIFICACIONES_ADMIN tenia una unica politica `notificaciones_admin_admin` (FOR ALL, solo admin o system). `ConfirmarLoteAsync`, conciliacion, la exportacion manual de un Gerente y los avisos de integracion insertan filas ahi con el contexto del usuario o del token, y el INSERT fallaba con 42501.
+
+### Como
+
+Revision (`20261125090000`):
+
+- La politica de SELECT usa un conjunto de cuentas legibles en un CTE `MATERIALIZED`, con el mismo patron que `20260921090000`. El planificador evalua el conjunto una vez.
+- La escritura se separa en `revision_extracto_estados_insert`, `_update` y `_delete`, que siguen llamando a `can_review_extracto`. Al no ser FOR ALL, ya no se evalua en SELECT.
+- `ANALYZE` de CUENTAS, TITULARES, PERMISOS_USUARIO, EXTRACTOS y REVISION_EXTRACTO_ESTADOS. Sin estadisticas, el planificador elegia un nested loop de 138 s con 20.000 movimientos.
+- Idempotente: `DROP POLICY IF EXISTS` antes de cada `CREATE`. El `Down` restaura `revision_extracto_estados_write`.
+
+Notificaciones (`20261125091000`):
+
+| Politica | Operacion | Alcance |
+|----------|-----------|---------|
+| `notificaciones_admin_admin` | FOR ALL | Sin cambios. Solo admin o system. |
+| `notificaciones_admin_insert_user` | INSERT | Exige `leida = false`. Usuario autenticado: solo `maker_checker_importacion`, `maker_checker_conciliacion` y `EXPORTACION`. Token de integracion: solo `integration_new_origin` e `integration_rate_limit`. |
+
+- No hay politica de SELECT, UPDATE ni DELETE para no admins. Un Gerente no puede leer ni modificar avisos ajenos.
+- Ni el modelo EF ni el snapshot cambian, asi que `SnapshotModelDriftTests` no se ve afectado. `SPEC.md` no documenta estas politicas.
+
+### Limites conocidos
+
+- Un soft delete por UPDATE de REVISION_EXTRACTO_ESTADOS bajo RLS sigue dando 42501: la fila resultante no pasa la politica SELECT, que filtra `deleted_at IS NULL`. Hoy Revision no hace soft delete de estados, asi que es latente. Ver `REGISTRO_BUGS.md`.
+- Las politicas `cuentas_write`, `titulares_write`, `paises_write` y `extractos_desgloses_write` siguen siendo FOR ALL sin `(SELECT ...)`. Mismo coste por fila para no admins. Ver `REGISTRO_BUGS.md`.
+
+## V-03.03 - Contrato de actualizacion del Watchdog, readiness y preflight
+
+Este bloque describe el estado vigente desde V-03.03. Corrige la causa de la actualizacion bloqueada descrita en `LOG_ERRORES_INCIDENCIAS.md` (2026-11-25).
+
+### Rechazos de POST /watchdog/actualizar-app
+
+La respuesta de rechazo es `{ "code": "...", "error": "..." }`. Codigos (`WatchdogUpdateCodes`):
+
+| Codigo | HTTP |
+|--------|------|
+| `operation_in_progress` | 409 |
+| `invalid_request` | 400 |
+| `signing_key_missing` | 422 |
+| `signing_key_invalid` | 422 |
+| `integrity_failed` | 422 |
+| `invalid_paths` | 422 |
+| `updater_mode_incompatible` | 422 |
+| `update_prepare_failed` | 422 |
+
+Cada rechazo se registra en el log del Watchdog. Los mensajes no incluyen rutas ni material de clave.
+
+### Bloque update_readiness de GET /watchdog/estado
+
+Campo aditivo. Si falta, la API lo trata como desconocido y no bloquea (compatibilidad con Watchdogs anteriores).
+
+- `ready`: resumen de la preparacion. `problems` lista lo que la impide.
+- `signing_key_configured`, `signing_key_valid`: estado de la clave publica de firma del Watchdog.
+- `signing_key_fingerprint`: SHA-256 del SPKI de la clave. Permite comparar con la API sin exponer la clave.
+- `update_source_root_exists`, `update_install_path_exists`: existencia de las rutas de origen y destino.
+- `use_external_package_updater`: modo del actualizador.
+- `problems`: codigos de los problemas detectados.
+
+### Preflight y API
+
+- `ActualizacionService` bloquea la actualizacion cuando la clave del Watchdog falta o no es valida, cuando su huella difiere de la clave de la API, o cuando el modo del actualizador es incompatible.
+- `WatchdogClientService` traduce los codigos a mensajes en espanol. Sin codigo conocido, cae al 502 generico anterior.
+- `POST /api/sistema/actualizar` devuelve 409 si hay una operacion en curso y 422 en el resto de rechazos, con `{ error, code }`. La auditoria incluye `codigo_rechazo`. `AutoUpdateJob` registra el motivo.
+- El frontend no cambia: ya muestra los bloqueos del preflight.
+
+### Scripts de actualizacion e instalacion
+
+- `update.ps1`: argumentos del actualizador en hashtable (`Get-UpdaterArguments`), con splatting por nombre.
+- Cuenta por defecto del Watchdog: `AtlasBalanceWdogSvc` (19 caracteres). El nombre anterior, `AtlasBalanceWatchdogSvc`, excedia el limite de 20 de Windows. `Actualizar-AtlasBalance.ps1` reutiliza la cuenta con la que ya corren los servicios (`Resolve-AtlasServiceAccountName`) salvo que se pase el parametro explicito.
+- `Get-PackagedReleasePublicKey`: plantilla empaquetada si existe; si no, la clave oficial embebida `Get-AtlasDefaultReleaseSigningPublicKeyPem` (definida una sola vez en `ServiceSecurity.ps1` y usada tambien por Instalar). No se toma la configuracion instalada, para que la comprobacion del Watchdog sea independiente.
+- `Repair-AtlasServiceIdentities`: validaciones previas a cualquier cambio de contrasena. Si falla un paso posterior, se re-registran los servicios con la nueva credencial y se relanza el error.
+- `ServiceSecurity.ps1`: `secedit` resuelve nombres a SIDs (`ConvertTo-AtlasPolicySid`, `Get-AtlasPolicyRightSids`); `Set-AtlasPolicyRightLine` y `Add-AtlasPolicyRightSids` conservan las entradas existentes y dejan la linea bajo `[Privilege Rights]`.
+- ACL: `$($ApiAccount.ComputerPrincipal)` en lugar de `"${...}"`; prueba estatica que lo prohibe.
+- `Actualizar-AtlasBalance.ps1` copia `Run-AtlasElevatedUpdate.ps1` antes de la migracion de identidades y, despues de `Protect-RestrictedDirectory`, vuelve a conceder Modify a API y Watchdog sobre `backups` (y Modify a API y RX al Watchdog sobre `exports`). Es la causa probable de los backups nocturnos con "Acceso denegado".
+- Ajustes de PostgreSQL y servicios portados desde produccion: lectura para NetworkService en `postgresql`, concesion antes de la herencia, `ProgramData\AtlasBalance\logs`, SDDL de servicios y sin `<LogonType>` en la tarea programada.
+
+### Limitaciones
+
+- Con clave personalizada via `ATLAS_RELEASE_SIGNING_PUBLIC_KEY_PEM` y clave vacia en el Watchdog, el Watchdog usa la clave oficial.
+- El Watchdog no normaliza `\n` literal en el PEM (la API si). Un PEM escapado en una sola linea aparece como `signing_key_invalid`.
+- Sin verificar: actualizacion end-to-end desde la UI (requiere una release posterior) y comportamiento real de ACL, `secedit` y cuentas en Windows.
 
 ## Vigencia documental: V-03.02
 
@@ -60,11 +340,11 @@ Decisiones del usuario antes de implementar (cuestionario respondido de forma ex
 - **M-1 / M-2 / M-12 (codigo muerto del backend):** `TendenciasAnomaliasService` (237 lineas) y su fichero de tests borrados: no habia ninguna referencia fuera de sus propios tests ni registro en DI, asi que la aplicacion no podia alcanzarlo. `AppendPeriodSummary_ObsoleteKeptForBuild` y la sobrecarga de 6 parametros de `AppendPeriodSummaryAsync` borrados (los 5 `await` que quedan invocan todos la de 4). `ICacheMetricsSink` borrada; `CacheMetrics` y `CacheMetricsSnapshot` se conservan porque `CacheService` las usa.
 - **M-6 (clases CSS sin uso):** 50 clases borradas (la cifra del informe era una estimacion): restos de una rejilla tipo Excel que ya no existe (`.account-excel-*`, `.account-col-*`, `.account-cell-*`), la familia `.ab-*` de un sistema de badges sin usar y varias clases del chat de IA. Se conservaron las que se construyen por concatenacion (`.date-picker-popover--*`, `.alertas-notif-item--*`, `.backup-cloud-badge--*`, `.signed-amount--*`).
 - **M-10 (higiene de artefactos):** la premisa estaba a medias: `.test-dist-v2/` **ya estaba** cubierto por el patron `.test-dist-*/`, asi que no se duplico ninguna regla. Lo que faltaba era `frontend/playwright-report/`, que se anade al `.gitignore` y a los `ignores` de `eslint.config.js`.
-- **M-11 (material obsoleto):** `design-tokens.css` (sin ninguna referencia en el repo) y la carpeta anidada `Documentacion/Diseno/Diseño/` se **archivan** (se mueven, no se borran) en `Documentacion/Diseno/Archivo/`, con un `README.md` que explica el motivo.
+- **M-11 (material obsoleto):** `design-tokens.css` (sin ninguna referencia en el repo) y la carpeta anidada `Documentacion/Diseno/Diseño/` se **archivaron** (se mueven, no se borran) en `Documentacion/Diseno/Archivo/`, con un `README.md` que explica el motivo. En la limpieza de V-03.03 ambos se **borraron del repositorio**: el motivo y la fecha siguen en `Documentacion/Diseno/Archivo/README.md` y el material, en el historial de Git.
 - **M-13 (exports sin uso):** inventario con grep de cada simbolo de `src/types/index.ts` y `src/utils/*.ts`, clasificado en consumido / solo interno / muerto. Los "solo interno" pierden el `export` y los "muertos" se borran. Aviso: al quitar el `export` de `src/utils/errorToast.ts` desaparecia el `import type { AxiosRequestConfig } from 'axios'` que sostenia la ampliacion `declare module 'axios'`, y el programa aislado de tests fallaba con TS2664: se resuelve con un `import type {} from 'axios'`, sin dependencia en tiempo de ejecucion.
 - **M-14 (version):** `README_RELEASE.md` pasa a la version real `V-03.02` y `Check-VersionAlignment.ps1` lo verifica con el mismo patron que las demas fuentes (extrae todas las apariciones de version, las normaliza y las compara). `scripts/install.ps1` ya no escribe la version a mano: la lee del fichero `VERSION` de la raiz del paquete y falla con mensaje claro si no existe o no tiene el formato `V-XX.XX`.
 - **M-15 (lanzadores):** la comparacion del contenido cambia la premisa: los tres pares de `.ps1` ingles/espanol **ya eran alias finos** (los ingleses delegan en los canonicos espanyoles) y los tres `Start-*Dev.ps1` hacen cosas distintas (Docker / solo API / PostgreSQL portatil), asi que no se unifican. Lo que si era duplicado era la capa `.cmd`: `install.cmd` y `update.cmd` pasan a ser alias finos que delegan en `Instalar Atlas Balance.cmd` y `Actualizar Atlas Balance.cmd`, que son los lanzadores canonicos. `start.cmd` y `Atlas Balance.cmd` **no** se fusionan: resuelven el `InstallPath` de forma distinta y unirlos degradaria uno de los dos casos.
-- **M-17 (archivo documental):** 18 informes anteriores a V-03 movidos a `Documentacion/Archivo/` con un indice `README.md`. `DOCUMENTACION_CAMBIOS.md` pasa de **23.565 a 614 lineas** (solo entradas de V-03.02) y el historico de V-03.01 y anteriores queda en `DOCUMENTACION_CAMBIOS_ARCHIVO.md` (**23.030 lineas**, con cabecera que indica donde se continua). 18 referencias de ruta actualizadas. Nada se borro.
+- **M-17 (archivo documental):** 18 informes anteriores a V-03 movidos a `Documentacion/Archivo/` con un indice `README.md`. `DOCUMENTACION_CAMBIOS.md` pasa de **23.565 a 614 lineas** (solo entradas de V-03.02) y el historico de V-03.01 y anteriores queda en `DOCUMENTACION_CAMBIOS_ARCHIVO.md` (**23.030 lineas**, con cabecera que indica donde se continua; ese fichero se borro en la limpieza de V-03.03 y su contenido queda en el historial de Git). 18 referencias de ruta actualizadas. Nada se borro.
 - **R-9 (CSS por ruta):** el CSS de cada ruta se carga desde su modulo lazy: 19 hojas en `src/styles/layout/routes/` y un `import` por pagina. El **CSS inicial baja de 228.149 a 163.965 B** (-28,1 % raw, -23,3 % gzip) pero el **total del bundle sube 9 KB gzip**, porque 20 ficheros comprimen peor que 1: R-9 reparte el CSS, no lo reduce. Al dejar de ser global el orden de la cascada, **41 reglas se quedaron congeladas** en las hojas globales (las que al moverse invertian el orden con otra regla y cambiaban el valor final, por ejemplo `.backup-status-pill` con el shorthand `border` pisando el `border-color` del modificador `--ok`). `layout/conciliacion.css` se borro (sus 12 reglas eran todas de esa ruta). Verificado con un resolutor de cascada propio (25 unidades x 32 contextos, 78.869.024 comprobaciones de propiedad con las combinaciones reales de clases del JSX) que da **0 diferencias**, y con una comparacion A/B de capturas sobre el mismo arbol en la que solo difieren las marcas de tiempo del mock. **Limites:** el reparto no es reproducible con una herramienta en el repo (el generador era temporal) y el caso acumulado (varias rutas visitadas en la misma sesion, donde los chunks ya visitados se aplican despues de las hojas globales) solo lo cubre el arnes visual.
 - **T-1 / T-2 (CI):** job `e2e` nuevo en `ci.yml` que corre `npx playwright test e2e/visual` **solo en push a `main`**, y los mismos e2e en el job `verify` de `release.yml`. `e2e/admin-smoke.spec.ts` queda excluido de forma explicita (exige backend real y credenciales). Antes de esto los tres specs visuales fallaban por **fixtures obsoletos en `e2e/visual/mockApi.ts`** (`columnas_restringidas: []` en vez de `null`, que hacia que la fila se pintara sin celdas; y `/conciliacion` devolviendo un array en vez de `PaginatedResponse`): con el mock corregido, 29 pasan y 1 queda saltado. Los cinco `*.Tests.ps1` que no corrian se anaden al job `policy-gates`: tres en la matriz completa (ubuntu + windows) y dos solo en `windows-2022` (en Linux fallan por `$env:TEMP` nulo y por ACLs de Windows), con el motivo anotado en la cabecera de cada script.
 
@@ -739,8 +1019,8 @@ mantener `WatchdogSettings:LogDirectory`/`StateFilePath` absolutos.
   en el log del servidor.
 - Readiness y functional comparten el cubo `health:<ip>` del limitador global,
   configurable como `AtlasBalance:RateLimiting:HealthPerMinutePerIp` (30/min
-  por defecto). Solo la ruta exacta de liveness queda exenta; una variante no
-  registrada cae en el límite anónimo normal.
+  por defecto). El endpoint de liveness declara su exención en los metadatos
+  de enrutamiento. Una variante sin endpoint registrado cae en el límite anónimo.
 - `GET /api/sistema/salud` sigue siendo la superficie de detalle y permanece
   restringido a `ADMIN` mediante `SistemaController`.
 
@@ -3201,7 +3481,7 @@ Una app financiera no puede publicar una interfaz que le habla al usuario como s
 - El chat IA mejora contraste del mensaje de usuario y conserva wrapping robusto en textos largos.
 - Overlays comunes eliminan `backdrop-filter` caro; el QR MFA mantiene blanco real documentado para lectura fiable.
 - Copy visible y metadatos HTML quedan saneados: acentos, mensajes de confirmacion, labels de botones y nombres de secciones.
-- `Documentacion/Diseno/design-tokens.css` se sustituye por snapshot alineado con `frontend/src/styles/variables.css`; `DESIGN.md` actualiza radios reales.
+- `Documentacion/Diseno/design-tokens.css` (borrado del repositorio en la limpieza de V-03.03) se sustituye por snapshot alineado con `frontend/src/styles/variables.css`; `DESIGN.md` actualiza radios reales.
 - `wwwroot` se sincroniza sin borrar la carpeta completa: copia del build, verificacion de `index.html` y poda solo de chunks JS obsoletos.
 
 ### Por que
@@ -3631,7 +3911,7 @@ El fallback a proxy automatico era un pie metido en una trampa: en Windows/.NET 
 - `frontend/dist` se recompila y se copia a `backend/src/AtlasBalance.API/wwwroot`.
 - `scripts/Start-BackendDev.ps1` compila con `UseAppHost=false`, arranca el DLL, limpia proxies de entorno, escribe logs/PID y espera `http://localhost:5000/api/health`.
 - `scripts/Start-Dev.ps1` deja de matar todos los procesos `dotnet` y no declara listo el entorno sin healthcheck.
-- `scripts/Launch-AtlasBalance.ps1`, `start-backend.bat` y `start-frontend.bat` usan los arranques endurecidos.
+- `scripts/Launch-AtlasBalance.ps1`, `start-backend.bat` y `start-frontend.bat` (este ultimo borrado del repositorio en la limpieza de V-03.03) usan los arranques endurecidos.
 - `/api/health` anade `started_at`, `version`, `pid` y `environment`.
 
 ### Por que
@@ -6123,7 +6403,7 @@ El timeout de sesion del frontend separa actividad real de render visual: `lastA
 
 ### Base de diseño
 
-La fuente canonica del rediseño es `Documentacion/Diseno/design.md`. El mockup de referencia queda versionado en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html`.
+La fuente canonica del rediseño es `Documentacion/Diseno/design.md`. El mockup de referencia se versiono en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html` (borrado del repositorio en la limpieza de V-03.03; queda en el historial de Git).
 
 El frontend mantiene React/Vite/CSS propio. No se agregaron dependencias ni se sustituyeron stores, rutas, permisos o contratos API.
 
@@ -6809,8 +7089,8 @@ Cuarto punto del encargo, con resultado: **limpio**. Grep de todos los
 `Log*(...)` con `password|token|secret|apikey|cookie|hash|credential|bearer`: 4
 coincidencias, todas falsos positivos (cuentan filas o registran fallos de HMAC
 sin volcar el valor). No hay logging de cuerpos de peticion completos.
-`LogScrubber` sigue cubriendo anti-inyeccion de logs y redaccion de email/IBAN, y
-se aplica tambien al User-Agent del espejo de seguridad. Los logs viven en
+`LogScrubber` sigue cubriendo anti-inyeccion de logs y redaccion de email/IBAN.
+Desde V-03.03, el espejo de seguridad omite el User-Agent. Los logs viven en
 `%ProgramData%\AtlasBalance\logs`, fuera del arbol estatico, luego no son
 accesibles por HTTP.
 
@@ -7430,7 +7710,7 @@ Contrato visual que queda en el codigo (DESIGN.md manda):
   - Formatos, historial de importacion, Paises y Auditoria reutilizan esa clase.
 - **Cabecera de pagina:**
   - Estructura: `.page-header` > `__eyebrow` (opcional) > `__title` > `__subtitle` (body-sm, `--text-secondary`, max 72ch), con acciones en `.page-header__actions`.
-  - Las clases `dashboard-subtitle`, `users-subtitle` y `config-subtitle` ya no se usan como subtitulo de cabecera.
+  - Las clases `dashboard-subtitle`, `users-subtitle` y `config-subtitle` ya no se usan como subtitulo de cabecera. `users-subtitle` ya no tiene regla propia en el CSS: se borro en la limpieza de V-03.03.
   - Desaparece `page-header--plain`.
 - **Control segmentado:** una sola gramatica: pista sunken con borde `--border-default` y segmento activo `--surface-card`. En Revision, las pestanas usan el modificador `.config-tabs--seg` (`fit-content`); Configuracion, Auditoria y Papelera mantienen `.config-tabs`.
 - **Modales:**
@@ -7447,7 +7727,7 @@ Contrato visual que queda en el codigo (DESIGN.md manda):
 
 ## V-03.02 - Pulido visual Lotes 3 y 4 (2026-11-20)
 
-- **Topbar:** `TopBar.tsx` muestra el grupo de navegacion de la ruta (`app-topbar-breadcrumb`: "Operación", "Control" o "Sistema"; "Atlas Balance" fuera de la navegacion). El nombre de la pagina lo da su `h1`. `.app-topbar-page` queda sin uso.
+- **Topbar:** `TopBar.tsx` muestra el grupo de navegacion de la ruta (`app-topbar-breadcrumb`: "Operación", "Control" o "Sistema"; "Atlas Balance" fuera de la navegacion). El nombre de la pagina lo da su `h1`. `.app-topbar-page` queda sin uso y su regla se borro del CSS en la limpieza de V-03.03.
 - **Texto deshabilitado:** `--text-disabled` pasa a #86868B en claro y #7E7E84 en oscuro (`design-system/tokens/{semantic,themes}.css`). Da 3:1 o mas sobre card, page, muted y sunken.
 - **Graficos:**
   - `TitularSaldoBarChart`: ancho del YAxis calculado con la etiqueta mas larga y unidad una sola vez; sin rotacion con 6 barras o menos.

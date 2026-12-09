@@ -8,7 +8,7 @@ import type { DashboardConcentracionBanco, DashboardSaldoTitular } from '@/types
 import { formatCompactCurrency, formatCurrency, formatPercent } from '@/utils/formatters';
 
 // La referencia visual limita cada donut a cuatro partes visibles; el resto se
-// agrupa en "Otros", que va siempre en --chart-8 (via --chart-series-other).
+// agrupa en "Otros", que va siempre en var(--chart-8).
 const DONUT_COLORS = [
   'var(--chart-1)',
   'var(--chart-2)',

@@ -202,11 +202,6 @@ public sealed class IntegrationRateLimitScopeTests
             .Should().Be(StatusCodes.Status429TooManyRequests);
     }
 
-    private sealed class FakeClock(DateTime utcNow) : IClock
-    {
-        public DateTime UtcNow { get; } = utcNow;
-    }
-
     // BD que falla al guardar: el middleware no debe convertir un 403/429 en un 500.
     private sealed class FailingSaveDbContext(DbContextOptions<AppDbContext> options) : AppDbContext(options)
     {

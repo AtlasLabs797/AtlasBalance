@@ -140,7 +140,7 @@ public sealed class SecurityAlertServiceTests
     {
         await using var db = BuildDbContext();
         var usuarioId = Guid.NewGuid();
-        AddEventos(db, 4, AuditActions.PasswordChanged, ip: "10.0.0.8", usuarioId: usuarioId);
+        AddEventos(db, 4, AuditActions.LoginAccessChanged, ip: "10.0.0.8", usuarioId: usuarioId);
         await db.SaveChangesAsync();
 
         var alertas = await Evaluar(db);
@@ -414,11 +414,6 @@ public sealed class SecurityAlertServiceTests
         new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options);
-
-    private sealed class FakeClock(DateTime utcNow) : IClock
-    {
-        public DateTime UtcNow { get; } = utcNow;
-    }
 
     /// <summary>
     /// Reloj con las manos libres: los tests de ventana continua necesitan

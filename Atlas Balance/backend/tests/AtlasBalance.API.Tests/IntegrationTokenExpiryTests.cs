@@ -19,10 +19,9 @@ using Xunit;
 namespace AtlasBalance.API.Tests;
 
 /// <summary>
-/// S-23: un PUT sin FechaExpiracion conserva la caducidad existente, la
-/// vigencia esta topada a 365 dias, no se admiten fechas pasadas y rotar un
-/// token revocado (o caducado) no emite ningun token nuevo. Al rotar, los scopes
-/// y la caducidad se heredan tal cual.
+/// S-23: la vigencia esta topada a 365 dias, no se admiten fechas pasadas y
+/// rotar un token revocado (o caducado) no emite ningun token nuevo. Al rotar,
+/// los scopes y la caducidad se heredan tal cual.
 /// </summary>
 public sealed class IntegrationTokenExpiryTests
 {
@@ -65,18 +64,6 @@ public sealed class IntegrationTokenExpiryTests
         return controller;
     }
 
-    private static SaveIntegrationTokenRequest SaveRequest(DateTime? fechaExpiracion)
-    {
-        return new SaveIntegrationTokenRequest
-        {
-            Nombre = "token-editado",
-            PermisoLectura = true,
-            PermisoEscritura = false,
-            FechaExpiracion = fechaExpiracion,
-            Permisos = [new SaveIntegrationPermissionRequest { AccesoTipo = "lectura" }]
-        };
-    }
-
     private static async Task<IntegrationToken> SeedTokenAsync(
         AppDbContext dbContext,
         string estado = "activo",
@@ -99,54 +86,6 @@ public sealed class IntegrationTokenExpiryTests
         dbContext.IntegrationTokens.Add(token);
         await dbContext.SaveChangesAsync();
         return token;
-    }
-
-    [Fact]
-    public async Task Actualizar_Sin_FechaExpiracion_Debe_Conservar_La_Caducidad_Existente()
-    {
-        await using var dbContext = BuildDbContext();
-        var controller = BuildController(dbContext);
-        var caducidadOriginal = new DateTime(2027, 3, 15, 8, 0, 0, DateTimeKind.Utc);
-        var token = await SeedTokenAsync(dbContext, fechaExpiracion: caducidadOriginal);
-
-        var result = await controller.Actualizar(token.Id, SaveRequest(fechaExpiracion: null), CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>();
-        var guardado = await dbContext.IntegrationTokens.SingleAsync(x => x.Id == token.Id);
-        guardado.FechaExpiracion.Should().Be(caducidadOriginal,
-            "un PUT que no informa de FechaExpiracion no debe renovar la caducidad del token");
-    }
-
-    [Fact]
-    public async Task Actualizar_Con_Caducidad_Superior_A_365_Dias_Debe_Devolver_400()
-    {
-        await using var dbContext = BuildDbContext();
-        var controller = BuildController(dbContext);
-        var token = await SeedTokenAsync(dbContext, fechaExpiracion: DateTime.UtcNow.AddDays(30));
-
-        var result = await controller.Actualizar(
-            token.Id,
-            SaveRequest(fechaExpiracion: DateTime.UtcNow.AddDays(366)),
-            CancellationToken.None);
-
-        var badRequest = result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        JsonSerializer.Serialize(badRequest.Value).Should().Contain("365");
-    }
-
-    [Fact]
-    public async Task Actualizar_Con_Caducidad_En_El_Pasado_Debe_Devolver_400()
-    {
-        await using var dbContext = BuildDbContext();
-        var controller = BuildController(dbContext);
-        var token = await SeedTokenAsync(dbContext, fechaExpiracion: DateTime.UtcNow.AddDays(30));
-
-        var result = await controller.Actualizar(
-            token.Id,
-            SaveRequest(fechaExpiracion: DateTime.UtcNow.AddDays(-1)),
-            CancellationToken.None);
-
-        var badRequest = result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        JsonSerializer.Serialize(badRequest.Value).Should().Contain("pasado");
     }
 
     [Fact]
@@ -240,10 +179,5 @@ public sealed class IntegrationTokenExpiryTests
 
         Action act = () => service.ResolveExpiration(now.AddDays(-1), noExpirationConfirmed: false);
         act.Should().Throw<ArgumentException>().WithMessage("*pasado*");
-    }
-
-    private sealed class FakeClock(DateTime utcNow) : IClock
-    {
-        public DateTime UtcNow { get; } = utcNow;
     }
 }

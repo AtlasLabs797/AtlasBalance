@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.Constants;
 using AtlasBalance.API.Logging;
@@ -47,7 +48,7 @@ public sealed class ConfiguracionController : ControllerBase
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
         var config = await LoadConfigMapAsync(cancellationToken);
-        var currentUserId = GetCurrentUserId();
+        var currentUserId = User.GetUserIdOrNull();
         var usuarioPuedeUsarIa = currentUserId.HasValue &&
             await _dbContext.Usuarios
                 .AsNoTracking()
@@ -196,7 +197,7 @@ public sealed class ConfiguracionController : ControllerBase
             return BadRequest(new { error = aiValidationError });
         }
 
-        var userId = GetCurrentUserId();
+        var userId = User.GetUserIdOrNull();
         var now = DateTime.UtcNow;
 
         Upsert(config, "smtp_host", request.Smtp.Host.Trim(), userId, now);
@@ -325,7 +326,7 @@ public sealed class ConfiguracionController : ControllerBase
 
         // V-02-05 (MED-4): rate limit 5/min/usuario para evitar que un admin autenticado
         // abuse del endpoint como relay SMTP.
-        var userId = GetCurrentUserId();
+        var userId = User.GetUserIdOrNull();
         if (!await _smtpTestRateLimit.TryAcquireAsync(userId, cancellationToken))
         {
             return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "Demasiadas pruebas SMTP. Espere 1 minuto." });
@@ -350,7 +351,7 @@ public sealed class ConfiguracionController : ControllerBase
         {
             await _emailService.SendTestEmailAsync(target, cancellationToken);
             await _auditService.LogAsync(
-                GetCurrentUserId(),
+                User.GetUserIdOrNull(),
                 AuditActions.TestSmtp,
                 "CONFIGURACION",
                 null,
@@ -746,9 +747,4 @@ public sealed class ConfiguracionController : ControllerBase
                normalized.Contains("bearer", StringComparison.Ordinal);
     }
 
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
-    }
 }

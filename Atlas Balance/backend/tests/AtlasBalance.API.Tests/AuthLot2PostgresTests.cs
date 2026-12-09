@@ -174,12 +174,4 @@ public sealed class AuthLot2PostgresTests
     /// Aquí no es lo que se prueba, asi que se anula para no mezclar permisos de
     /// base de datos con la concurrencia del login.
     /// </summary>
-    private sealed class NoOpAuditService : IAuditService
-    {
-        public Task LogAsync(Guid? usuarioId, string tipoAccion, string? entidadTipo, Guid? entidadId, HttpContext httpContext, string? detallesJson, CancellationToken cancellationToken)
-            => Task.CompletedTask;
-
-        public Task LogAsync(Guid? usuarioId, string tipoAccion, string? entidadTipo, Guid? entidadId, string? ipAddress, string? detallesJson, CancellationToken cancellationToken)
-            => Task.CompletedTask;
-    }
 }

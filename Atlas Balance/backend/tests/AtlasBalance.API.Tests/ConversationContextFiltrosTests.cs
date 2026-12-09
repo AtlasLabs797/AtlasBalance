@@ -22,20 +22,6 @@ public class ConversationContextFiltrosTests
 {
     private static readonly DateOnly Anchor = new(2026, 8, 5);
 
-    private sealed class StubSemanticPlannerClient : ISemanticPlannerClient
-    {
-        private readonly string? _json;
-        public StubSemanticPlannerClient(string? json) { _json = json; }
-        public Task<SemanticPlanResponse> PlanToJsonAsync(
-            string pregunta,
-            IReadOnlyList<string> allowedOperations,
-            CancellationToken cancellationToken,
-            AiPseudonymMap? pseudonyms = null)
-        {
-            return Task.FromResult(new SemanticPlanResponse(_json, true));
-        }
-    }
-
     [Fact]
     public async Task Seguimiento_Debe_Restaurar_Concepto_Cuentas_Y_Titulares()
     {

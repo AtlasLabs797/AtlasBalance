@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Constants;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Services;
@@ -106,7 +107,7 @@ public sealed class AuthController : ControllerBase
         DeleteCookie("refresh_token");
         DeleteCookie("csrf_token");
 
-        var actorUserId = TryGetUserId(out var authenticatedUserId)
+        var actorUserId = User.TryGetUserId(out var authenticatedUserId)
             ? authenticatedUserId
             : revokedUserId;
 
@@ -129,7 +130,7 @@ public sealed class AuthController : ControllerBase
     [Authorize]
     public async Task<IActionResult> TrustedDevices(CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -142,7 +143,7 @@ public sealed class AuthController : ControllerBase
     [Authorize]
     public async Task<IActionResult> RevokeCurrentTrustedDevice(CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -156,7 +157,7 @@ public sealed class AuthController : ControllerBase
     [Authorize]
     public async Task<IActionResult> RevokeTrustedDevice(Guid deviceId, CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -169,7 +170,7 @@ public sealed class AuthController : ControllerBase
     [Authorize]
     public async Task<IActionResult> Me(CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -198,7 +199,7 @@ public sealed class AuthController : ControllerBase
             return BadRequest(new { error = "La solicitud de cambio de contrasena esta incompleta." });
         }
 
-        if (!TryGetUserId(out var userId))
+        if (!User.TryGetUserId(out var userId))
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
@@ -344,11 +345,5 @@ public sealed class AuthController : ControllerBase
         {
             Response.Cookies.Delete(baseName, options);
         }
-    }
-
-    private bool TryGetUserId(out Guid userId)
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out userId);
     }
 }

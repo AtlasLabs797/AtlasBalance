@@ -12,7 +12,10 @@ public interface IWatchdogOperationsService
     Task<bool> StartRestoreAsync(string backupPath, CancellationToken cancellationToken);
     Task<bool> StartRestoreAsync(string backupPath, Guid operationId, CancellationToken cancellationToken) =>
         StartRestoreAsync(backupPath, cancellationToken);
-    Task<bool> StartUpdateAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken);
+    Task<UpdateStartResult> TryStartUpdateAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken);
+    async Task<bool> StartUpdateAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken) =>
+        (await TryStartUpdateAsync(sourcePath, targetPath, packageZipPath, cancellationToken)).Accepted;
+    UpdateReadiness GetUpdateReadiness();
 }
 
 public sealed class WatchdogOperationsService : IWatchdogOperationsService
@@ -149,25 +152,110 @@ public sealed class WatchdogOperationsService : IWatchdogOperationsService
         return true;
     }
 
-    public async Task<bool> StartUpdateAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken)
+    public async Task<bool> StartUpdateAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken) =>
+        (await TryStartUpdateAsync(sourcePath, targetPath, packageZipPath, cancellationToken)).Accepted;
+
+    public UpdateReadiness GetUpdateReadiness()
+    {
+        var readiness = new UpdateReadiness();
+        var pem = _configuration["UpdateSecurity:ReleaseSigningPublicKeyPem"];
+        readiness.SigningKeyConfigured = !string.IsNullOrWhiteSpace(pem);
+        if (!readiness.SigningKeyConfigured)
+        {
+            readiness.Problems.Add(WatchdogUpdateCodes.SigningKeyMissing);
+        }
+        else if (TryComputeSigningKeyFingerprint(pem!, out var fingerprint))
+        {
+            readiness.SigningKeyValid = true;
+            readiness.SigningKeyFingerprint = fingerprint;
+        }
+        else
+        {
+            readiness.Problems.Add(WatchdogUpdateCodes.SigningKeyInvalid);
+        }
+
+        var sourceRoot = _configuration["WatchdogSettings:UpdateSourceRoot"] ?? @"C:\AtlasBalance\updates";
+        readiness.UpdateSourceRootExists = IsExplicitlyRooted(sourceRoot) && Directory.Exists(sourceRoot);
+        if (!readiness.UpdateSourceRootExists)
+        {
+            readiness.Problems.Add("update_source_root_missing");
+        }
+
+        var installPath = ResolveConfiguredUpdateInstallPath();
+        readiness.UpdateInstallPathExists = IsExplicitlyRooted(installPath) && Directory.Exists(installPath);
+        if (!readiness.UpdateInstallPathExists)
+        {
+            readiness.Problems.Add("update_install_path_missing");
+        }
+
+        readiness.UseExternalPackageUpdater = ShouldUseExternalPackageUpdater(installPath);
+        if (!readiness.UseExternalPackageUpdater && IsInstalledWatchdogLayout(installPath))
+        {
+            readiness.Problems.Add(WatchdogUpdateCodes.UpdaterModeIncompatible);
+        }
+
+        readiness.Ready = readiness.Problems.Count == 0;
+        return readiness;
+    }
+
+    private static bool TryComputeSigningKeyFingerprint(string publicKeyPem, out string fingerprint)
+    {
+        fingerprint = string.Empty;
+        try
+        {
+            using var rsa = System.Security.Cryptography.RSA.Create();
+            rsa.ImportFromPem(publicKeyPem);
+            var spki = rsa.ExportSubjectPublicKeyInfo();
+            fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(spki)).ToLowerInvariant();
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or System.Security.Cryptography.CryptographicException)
+        {
+            return false;
+        }
+    }
+
+    public async Task<UpdateStartResult> TryStartUpdateAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(sourcePath) ||
             string.IsNullOrWhiteSpace(targetPath) ||
             string.IsNullOrWhiteSpace(packageZipPath) ||
             !TryGetFullPath(sourcePath, out var fullSourcePath) ||
             !TryGetFullPath(targetPath, out var fullTargetPath) ||
-            !TryGetFullPath(packageZipPath, out _) ||
-            !Directory.Exists(fullSourcePath))
+            !TryGetFullPath(packageZipPath, out _))
         {
-            return false;
+            _logger.LogWarning("Update rechazado: source_path, target_path o package_zip_path ausentes o con formato de ruta invalido.");
+            return UpdateStartResult.Fail(WatchdogUpdateCodes.InvalidPaths, "Las rutas de la actualizacion son invalidas.");
         }
 
-        if (string.Equals(fullSourcePath, fullTargetPath, StringComparison.OrdinalIgnoreCase) ||
-            !IsAllowedUpdateSourcePath(fullSourcePath) ||
-            !IsAllowedUpdateInstallPath(fullTargetPath) ||
-            !IsValidReleasePackage(fullSourcePath))
+        if (!Directory.Exists(fullSourcePath))
         {
-            return false;
+            _logger.LogWarning("Update rechazado: el directorio del paquete extraido no existe.");
+            return UpdateStartResult.Fail(WatchdogUpdateCodes.InvalidPaths, "El directorio del paquete extraido no existe.");
+        }
+
+        if (string.Equals(fullSourcePath, fullTargetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("Update rechazado: source_path y target_path son iguales.");
+            return UpdateStartResult.Fail(WatchdogUpdateCodes.InvalidPaths, "El origen y el destino de la actualizacion no pueden ser iguales.");
+        }
+
+        if (!IsAllowedUpdateSourcePath(fullSourcePath))
+        {
+            _logger.LogWarning("Update rechazado: el paquete extraido esta fuera de WatchdogSettings:UpdateSourceRoot.");
+            return UpdateStartResult.Fail(WatchdogUpdateCodes.InvalidPaths, "El paquete extraido esta fuera de WatchdogSettings:UpdateSourceRoot.");
+        }
+
+        if (!IsAllowedUpdateInstallPath(fullTargetPath))
+        {
+            _logger.LogWarning("Update rechazado: la ruta de instalacion no coincide con la configurada en el Watchdog.");
+            return UpdateStartResult.Fail(WatchdogUpdateCodes.InvalidPaths, "La ruta de instalacion no coincide con la configurada en el Watchdog.");
+        }
+
+        if (!IsValidReleasePackage(fullSourcePath))
+        {
+            _logger.LogWarning("Update rechazado: el directorio extraido no tiene la estructura de un paquete de release valido.");
+            return UpdateStartResult.Fail(WatchdogUpdateCodes.InvalidPaths, "El paquete extraido no tiene la estructura de un release valido.");
         }
 
         // V-02-05 (CRIT-3): si la API nos pasa el path al ZIP original, lo verificamos
@@ -180,12 +268,13 @@ public sealed class WatchdogOperationsService : IWatchdogOperationsService
         {
             // V-02.07 (CodeQL #18): la regla cs/log-forging no reconoce helpers
             // externos; el patron valido es encadenar Replace("\r", "").Replace("\n", "")
-            // inline justo antes del sink. zipVerification se construye a partir
+            // inline justo antes del sink. LogDetail se construye a partir
             // de packageZipPath, que es input del caller API (tainted).
             _logger.LogError(
-                "Update rechazado por verificacion de integridad del ZIP: {Reason}",
-                (zipVerification ?? string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty));
-            return false;
+                "Update rechazado por verificacion de integridad del ZIP ({Code}): {Reason}",
+                zipVerification.Code,
+                (zipVerification.LogDetail ?? string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty));
+            return UpdateStartResult.Fail(zipVerification.Code, zipVerification.PublicMessage);
         }
 
         var externalUpdater = ShouldUseExternalPackageUpdater(fullTargetPath);
@@ -197,12 +286,15 @@ public sealed class WatchdogOperationsService : IWatchdogOperationsService
             // API, asi que en una instalacion real solo vale el runner elevado.
             _logger.LogError(
                 "Update rechazado: WatchdogSettings:UseExternalPackageUpdater=false no es compatible con una instalacion con cuentas de servicio dedicadas.");
-            return false;
+            return UpdateStartResult.Fail(
+                WatchdogUpdateCodes.UpdaterModeIncompatible,
+                "WatchdogSettings:UseExternalPackageUpdater=false no es compatible con una instalacion con cuentas de servicio dedicadas.");
         }
 
         if (!await _operationLock.WaitAsync(0, cancellationToken))
         {
-            return false;
+            _logger.LogWarning("Update rechazado: ya hay una operacion del Watchdog en ejecucion.");
+            return UpdateStartResult.Fail(WatchdogUpdateCodes.OperationInProgress, "Ya hay una operacion del Watchdog en ejecucion.");
         }
 
         // SECURITY (C3, V-02-03): si la escritura del estado falla ANTES
@@ -244,7 +336,7 @@ public sealed class WatchdogOperationsService : IWatchdogOperationsService
                     _operationLock.Release();
                 }
 
-                return false;
+                return UpdateStartResult.Fail(WatchdogUpdateCodes.PrepareFailed, "No se pudo preparar la solicitud del actualizador protegido. Revise los logs del Watchdog.");
             }
         }
 
@@ -322,7 +414,7 @@ public sealed class WatchdogOperationsService : IWatchdogOperationsService
             }
         });
 
-        return true;
+        return UpdateStartResult.Ok;
     }
 
     private async Task<(bool Success, string? Error)> RunPgRestoreAsync(string backupPath, CancellationToken cancellationToken)
@@ -1144,57 +1236,88 @@ public sealed class WatchdogOperationsService : IWatchdogOperationsService
     /// Devuelve null si la verificacion pasa. Devuelve un string con la
     /// razon si falla.
     /// </summary>
-    private string? VerifyPackageZipIntegrity(string? packageZipPath)
+    private sealed record ZipIntegrityFailure(string Code, string PublicMessage, string LogDetail);
+
+    private ZipIntegrityFailure? VerifyPackageZipIntegrity(string? packageZipPath)
     {
         if (string.IsNullOrWhiteSpace(packageZipPath))
         {
-            return "package_zip_path obligatorio: actualizacion sin firma rechazada";
+            return new(WatchdogUpdateCodes.IntegrityFailed,
+                "Falta el ZIP firmado del paquete; actualizacion sin firma rechazada.",
+                "package_zip_path obligatorio: actualizacion sin firma rechazada");
         }
 
         if (!TryGetFullPath(packageZipPath, out var fullZipPath))
         {
-            return "Path al ZIP invalido";
+            return new(WatchdogUpdateCodes.IntegrityFailed, "La ruta del ZIP del paquete es invalida.", "Path al ZIP invalido");
         }
 
         if (!File.Exists(fullZipPath))
         {
-            return "ZIP no encontrado (puede que la API ya lo haya borrado)";
+            return new(WatchdogUpdateCodes.IntegrityFailed,
+                "El ZIP del paquete no se encuentra en el servidor.",
+                "ZIP no encontrado (puede que la API ya lo haya borrado)");
         }
 
         var sourceRoot = _configuration["WatchdogSettings:UpdateSourceRoot"];
         if (string.IsNullOrWhiteSpace(sourceRoot) || !IsPathWithinRoot(fullZipPath, sourceRoot))
         {
-            return $"ZIP fuera de UpdateSourceRoot: '{fullZipPath}'";
+            return new(WatchdogUpdateCodes.IntegrityFailed,
+                "El ZIP del paquete esta fuera de WatchdogSettings:UpdateSourceRoot.",
+                $"ZIP fuera de UpdateSourceRoot: '{fullZipPath}'");
         }
 
         var publicKeyPem = _configuration["UpdateSecurity:ReleaseSigningPublicKeyPem"];
         if (string.IsNullOrWhiteSpace(publicKeyPem))
         {
-            return "UpdateSecurity:ReleaseSigningPublicKeyPem no configurada en Watchdog; firma no se puede verificar";
+            return new(WatchdogUpdateCodes.SigningKeyMissing,
+                "El Watchdog no tiene configurada UpdateSecurity:ReleaseSigningPublicKeyPem; no puede verificar la firma del paquete.",
+                "UpdateSecurity:ReleaseSigningPublicKeyPem no configurada en Watchdog; firma no se puede verificar");
         }
 
         var signaturePath = fullZipPath + ".sig";
         if (!File.Exists(signaturePath))
         {
-            return $"Firma RSA no encontrada: '{signaturePath}'";
+            return new(WatchdogUpdateCodes.IntegrityFailed,
+                "No se encuentra el archivo de firma (.sig) del paquete.",
+                $"Firma RSA no encontrada: '{signaturePath}'");
+        }
+
+        var rsa = System.Security.Cryptography.RSA.Create();
+        try
+        {
+            rsa.ImportFromPem(publicKeyPem);
+        }
+        catch (Exception ex) when (ex is ArgumentException or System.Security.Cryptography.CryptographicException)
+        {
+            rsa.Dispose();
+            return new(WatchdogUpdateCodes.SigningKeyInvalid,
+                "UpdateSecurity:ReleaseSigningPublicKeyPem del Watchdog no es una clave publica RSA valida.",
+                "UpdateSecurity:ReleaseSigningPublicKeyPem no se pudo importar como clave RSA: " + ex.GetType().Name);
         }
 
         try
         {
-            using var rsa = System.Security.Cryptography.RSA.Create();
-            rsa.ImportFromPem(publicKeyPem);
-            var sigBytes = File.ReadAllBytes(signaturePath);
-            using var zipStream = File.OpenRead(fullZipPath);
-            if (!rsa.VerifyData(zipStream, sigBytes, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1))
+            using (rsa)
             {
-                return "Firma RSA invalida para el ZIP";
+                var sigBytes = File.ReadAllBytes(signaturePath);
+                using var zipStream = File.OpenRead(fullZipPath);
+                if (!rsa.VerifyData(zipStream, sigBytes, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1))
+                {
+                    return new(WatchdogUpdateCodes.IntegrityFailed,
+                        "La firma RSA del paquete no es valida para la clave configurada en el Watchdog.",
+                        "Firma RSA invalida para el ZIP");
+                }
             }
+
             return null;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error al verificar firma RSA del ZIP de actualizacion");
-            return "Error al verificar firma RSA: " + (ex.Message ?? string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty);
+            return new(WatchdogUpdateCodes.IntegrityFailed,
+                "No se pudo verificar la firma del paquete. Revise los logs del Watchdog.",
+                "Error al verificar firma RSA: " + (ex.Message ?? string.Empty));
         }
     }
 

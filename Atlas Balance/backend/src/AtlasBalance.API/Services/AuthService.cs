@@ -108,25 +108,14 @@ public sealed class AuthService : IAuthService
         _cachingOptions = cachingOptions.Value;
         _rateLimitingOptions = rateLimitingOptions.Value;
         // V-02.05 (MED-1): el protector es obligatorio. Si DI no lo inyecta, el
-        // constructor falla ruidosamente en lugar de degradar a PassthroughSecretProtector
-        // (que almacena secretos en claro). Solo se permite explicitamente via constructor
+        // constructor falla ruidosamente. Solo se permite explicitamente via constructor
         // con un protector de testing (en cuyo caso el caller debe responsabilizarse).
         if (secretProtector is null)
         {
             throw new InvalidOperationException("ISecretProtector es obligatorio. Configure DataProtectionSecretProtector en Program.cs.");
         }
-        if (secretProtector is PassthroughSecretProtector && !AllowPassthroughSecretProtector)
-        {
-            throw new InvalidOperationException("PassthroughSecretProtector detectado. Esto almacenaria secretos en claro. Use DataProtectionSecretProtector.");
-        }
 _secretProtector = secretProtector;
     }
-
-    /// <summary>
-    /// V-02.05 (MED-1): los tests unitarios pueden necesitar el passthrough. Lo activan
-    /// explicitamente. En produccion esto queda siempre en false.
-    /// </summary>
-    public static bool AllowPassthroughSecretProtector { get; set; }
 
     public async Task<AuthResult> LoginAsync(string email, string password, string? ipAddress, CancellationToken cancellationToken, string? trustedMfaToken = null, string? userAgent = null)
     {
@@ -662,6 +651,37 @@ _secretProtector = secretProtector;
                 throw new AuthException("La sesion ha caducado. Vuelve a iniciar sesion.", StatusCodes.Status401Unauthorized);
             }
 
+            // V-03.03: inactividad. `CreadoEn` de la fila es el momento de la
+            // ultima rotacion, asi que mide el tiempo desde el ultimo refresh
+            // efectivo. Un usuario activo rota al menos una vez por vida del
+            // access token (60 min), por lo que superar el umbral significa que
+            // la sesion esta abandonada y no hay nadie al otro lado.
+            var idleTimeout = GetIdleTimeout();
+            if (now - storedToken.CreadoEn > idleTimeout)
+            {
+                await RevokeSessionTokensAsync(storedToken, now, cancellationToken);
+                await _auditService.LogAsync(
+                    usuario.Id,
+                    AuditActions.SessionExpired,
+                    "USUARIOS",
+                    usuario.Id,
+                    ipAddress,
+                    JsonSerializer.Serialize(new
+                    {
+                        motivo = "inactividad",
+                        refresh_token_id = storedToken.Id,
+                        ultimo_refresh_en = storedToken.CreadoEn,
+                        inactividad_minutos = idleTimeout.TotalMinutes
+                    }),
+                    cancellationToken);
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(cancellationToken);
+                }
+
+                throw new AuthException("La sesion ha caducado por inactividad. Vuelve a iniciar sesion.", StatusCodes.Status401Unauthorized);
+            }
+
             if (await RequiresMfaAsync(usuario, cancellationToken) && storedToken.MfaVerifiedAt is null)
             {
                 storedToken.RevocadoEn = now;
@@ -1022,7 +1042,7 @@ _secretProtector = secretProtector;
         await _dbContext.SaveChangesAsync(cancellationToken);
         await _auditService.LogAsync(
             userId,
-            AuditActions.PasswordChanged,
+            AuditActions.LoginAccessChanged,
             "USUARIOS",
             userId,
             ipAddress: ipAddress,
@@ -1086,8 +1106,8 @@ _secretProtector = secretProtector;
                 // REGLA que fija el administrador (ColumnasVisiblesAdmin). La
                 // PREFERENCIA del usuario vive en ColumnasVisibles y la lee
                 // PUT/GET /api/extractos/columnas-visibles.
-                ColumnasVisibles = ParseJsonArray(preferencia?.ColumnasVisiblesAdmin),
-                ColumnasEditables = ParseJsonArray(preferencia?.ColumnasEditables)
+                ColumnasVisibles = JsonArrayParser.ParseStringArray(preferencia?.ColumnasVisiblesAdmin),
+                ColumnasEditables = JsonArrayParser.ParseStringArray(preferencia?.ColumnasEditables)
             };
         }).ToList();
 
@@ -1696,6 +1716,19 @@ _secretProtector = secretProtector;
     /// </summary>
     private TimeSpan GetMaxSessionDuration() => TimeSpan.FromDays(_configuration.GetValue("JwtSettings:MaxSessionDays", 30));
 
+    /// <summary>
+    /// V-03.03: tiempo maximo sin rotar el refresh token antes de dar la sesion por
+    /// abandonada. Se acota por abajo a la vida del access token + 5 minutos: si
+    /// el umbral fuera menor, un usuario legitimo que solo renueva cuando caduca
+    /// su access token caeria por inactividad sin estarlo.
+    /// </summary>
+    private TimeSpan GetIdleTimeout()
+    {
+        var configured = TimeSpan.FromMinutes(_configuration.GetValue("JwtSettings:IdleTimeoutMinutes", 120));
+        var minimo = TimeSpan.FromMinutes(GetAccessTokenExpMinutes() + 5);
+        return configured < minimo ? minimo : configured;
+    }
+
     private async Task<bool> IsMfaRememberDeviceEnabledAsync(CancellationToken cancellationToken)
     {
         var value = await _dbContext.Configuraciones
@@ -1808,23 +1841,6 @@ _secretProtector = secretProtector;
         return normalized.Length <= maxLength ? normalized : normalized[..maxLength];
     }
 
-    private static IReadOnlyList<string>? ParseJsonArray(string? rawJson)
-    {
-        if (string.IsNullOrWhiteSpace(rawJson))
-        {
-            return null;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<string>>(rawJson);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     /// <summary>
     /// V-02.07: la misma maquina puede llegar como <c>10.0.0.1</c> (via
     /// X-Forwarded-For, que esta habilitado) o como <c>::ffff:10.0.0.1</c> (socket
@@ -1896,16 +1912,3 @@ internal sealed record TrustedMfaDeviceIssue(
     string Token,
     DateTime ExpiresAt,
     MfaTrustedDevice Device);
-
-internal sealed class PassthroughSecretProtector : ISecretProtector
-{
-    public static readonly PassthroughSecretProtector Instance = new();
-
-    private PassthroughSecretProtector()
-    {
-    }
-
-    public string ProtectForStorage(string? value) => value?.Trim() ?? string.Empty;
-    public string? UnprotectFromStorage(string? storedValue) => storedValue;
-    public bool IsProtected(string? storedValue) => false;
-}

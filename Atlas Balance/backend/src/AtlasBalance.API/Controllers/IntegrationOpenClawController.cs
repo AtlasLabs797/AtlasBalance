@@ -442,7 +442,7 @@ public sealed class IntegrationOpenClawController : ControllerBase
             return error;
         }
 
-        var normalizedPeriodo = NormalizePeriodo(periodo);
+        var normalizedPeriodo = PeriodoHelper.Normalize(periodo, null);
         if (normalizedPeriodo is null)
         {
             return IntegrationError(StatusCodes.Status400BadRequest, "BAD_REQUEST: periodo debe ser 1m, 3m, 6m, 9m, 12m, 18m o 24m");
@@ -463,7 +463,7 @@ public sealed class IntegrationOpenClawController : ControllerBase
         var cuentaIds = cuentas.Select(x => x.CuentaId).ToHashSet();
         var isDaily = normalizedPeriodo == "1m";
         var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
-        var start = GetPeriodStart(normalizedPeriodo, today);
+        var start = PeriodoHelper.GetStart(normalizedPeriodo, today);
         var buckets = BuildBuckets(start, today, isDaily);
         var currencyByCuenta = cuentas.ToDictionary(x => x.CuentaId, x => x.Divisa);
 
@@ -1259,39 +1259,6 @@ public sealed class IntegrationOpenClawController : ControllerBase
         }
 
         return saldoActual < alerta.SaldoMinimo ? "activada" : "ok";
-    }
-
-    private static string? NormalizePeriodo(string? periodo)
-    {
-        var normalized = (periodo ?? "1m").Trim().ToLowerInvariant();
-        return normalized switch
-        {
-            "1m" => "1m",
-            "3m" => "3m",
-            "6m" => "6m",
-            "9m" => "9m",
-            "12m" => "12m",
-            "18m" => "18m",
-            "24m" => "24m",
-            _ => null
-        };
-    }
-
-    private static DateOnly GetPeriodStart(string periodo, DateOnly now)
-    {
-        var months = periodo switch
-        {
-            "1m" => 1,
-            "3m" => 3,
-            "6m" => 6,
-            "9m" => 9,
-            "12m" => 12,
-            "18m" => 18,
-            "24m" => 24,
-            _ => 1
-        };
-
-        return now.AddMonths(-months);
     }
 
     private static List<DateRange> BuildBuckets(DateOnly start, DateOnly end, bool daily)

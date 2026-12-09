@@ -614,64 +614,6 @@
   background: var(--status-warning-solid);
 }
 
-.dashboard-row-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  width: 100%;
-}
-
-.dashboard-row-insert {
-  border-color: var(--border-default);
-  color: var(--text-link);
-  background: var(--accent-soft);
-  white-space: nowrap;
-}
-
-.dashboard-row-insert:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--accent-solid) 42%, var(--border-default));
-  background: color-mix(in srgb, var(--accent-solid) 16%, var(--surface-card));
-}
-
-.dashboard-insert-row > td {
-  background: color-mix(in srgb, var(--accent-solid) 5%, var(--surface-card));
-}
-
-.dashboard-insert-form {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--accent-solid) 22%, var(--border-default));
-  border-radius: var(--radius-md);
-  background: var(--surface-card);
-}
-
-.dashboard-insert-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: var(--space-2);
-  align-items: center;
-}
-
-.dashboard-insert-grid .date-picker-field,
-.dashboard-insert-grid input {
-  min-width: 0;
-}
-
-.dashboard-insert-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.dashboard-insert-actions .dashboard-subtitle {
-  margin-right: auto;
-}
-
 .dashboard-open-link {
   display: inline-flex;
   align-items: center;

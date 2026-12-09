@@ -193,8 +193,8 @@ El equipo tiene antimalware y antivirus activos, y lo que parezca malware se blo
 - `Atlas Balance/backend/tests/` (`AtlasBalance.API.Tests`, `AtlasBalance.Caching.Tests`).
 - `Atlas Balance/frontend/src/` (`components`, `pages`, `hooks`, `services`, `stores`, `styles`, `types`, `utils`).
 - `Atlas Balance/scripts/` (dev, release, alineacion de versiones).
-- `Documentacion/` (versiones, SPEC, documentacion, bitacora) y `Documentacion/Diseno/` (`DESIGN.md`, design system, mockups).
-- Raiz: `PRODUCT.md`, `.impeccable.md` y `design-qa.md` (contexto de diseno).
+- `Documentacion/` (versiones, SPEC, documentacion, bitacora) y `Documentacion/Diseno/` (`DESIGN.md`, design system).
+- Raiz: `PRODUCT.md` y `.impeccable.md`.
 - Fuera de Git: `Atlas Balance/Atlas Balance Release/` (paquetes), `.artifacts/` y, si existe en el checkout, `Otros/`.
 
 ---

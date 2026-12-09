@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Constants;
@@ -358,7 +359,7 @@ public sealed class AlertasController : ControllerBase
 
     private async Task LogAlertaAuditAsync(string action, Guid alertaId, object? before, object? after, CancellationToken cancellationToken)
     {
-        var actorUserId = GetCurrentUserId();
+        var actorUserId = User.GetUserIdOrNull();
         await _auditService.LogAsync(
             actorUserId,
             action,
@@ -367,12 +368,6 @@ public sealed class AlertasController : ControllerBase
             HttpContext,
             JsonSerializer.Serialize(new { before, after }),
             cancellationToken);
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
     }
 
     private static string ResolveAlertaAlcance(AlertaSaldo alerta)

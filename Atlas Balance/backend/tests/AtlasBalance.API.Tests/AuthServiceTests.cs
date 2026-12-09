@@ -675,8 +675,9 @@ public class AuthServiceTests
 
         login.MfaRememberDeviceAllowed.Should().BeTrue();
         verified.TrustedMfaToken.Should().NotBeNullOrWhiteSpace();
-        verified.TrustedMfaTokenExpiresAt.Should().BeAfter(DateTime.UtcNow.AddDays(89));
-        verified.TrustedMfaTokenExpiresAt.Should().BeBefore(DateTime.UtcNow.AddDays(91));
+        // V-03.03: la confianza en el dispositivo dura 60 dias.
+        verified.TrustedMfaTokenExpiresAt.Should().BeAfter(DateTime.UtcNow.AddDays(59));
+        verified.TrustedMfaTokenExpiresAt.Should().BeBefore(DateTime.UtcNow.AddDays(61));
         var trustedDevice = await db.MfaTrustedDevices.SingleAsync(x => x.UsuarioId == user.Id);
         trustedDevice.TokenHash.Should().NotBe(verified.TrustedMfaToken);
         trustedDevice.UserAgentSummary.Should().Be("UnitTest Browser");

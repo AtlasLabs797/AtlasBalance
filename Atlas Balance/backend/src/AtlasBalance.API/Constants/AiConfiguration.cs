@@ -233,11 +233,6 @@ public static class AiConfiguration
         return NormalizeModel(normalizedProvider, normalizedModel);
     }
 
-    public static bool IsOpenRouterAutoModel(string? model)
-    {
-        return string.Equals(model?.Trim(), OpenRouterAutoModel, StringComparison.Ordinal);
-    }
-
     public static string ResolveOpenRouterRuntimeModel(string? model)
     {
         var normalized = model?.Trim() ?? string.Empty;

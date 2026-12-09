@@ -47,15 +47,15 @@ La vista desktop concentra el saldo operativo, riesgo, titulares, movimientos e 
 ```mermaid
 flowchart LR
     U[Usuarios en navegador] --> P[HTTPS / Kestrel o proxy inverso]
-    P --> A[ASP.NET Core 8]
+    P --> A[ASP.NET Core 10]
     A --> D[(PostgreSQL 16+)]
     A --> W[Watchdog de operaciones]
     A -. opcional .-> G[Google Drive cifrado]
     A -. opcional y gobernada .-> I[Proveedor de IA]
 ```
 
-- **Backend:** ASP.NET Core 8, Entity Framework Core 8, Hangfire y Serilog.
-- **Frontend:** React 19, TypeScript, Vite, Zustand, TanStack Query y CSS variables propias.
+- **Backend:** ASP.NET Core 10, Entity Framework Core 10, Hangfire y Serilog.
+- **Frontend:** React 19, TypeScript, Vite 8, Zustand, TanStack Query y CSS variables propias.
 - **Base de datos:** PostgreSQL 16 o superior, con migraciones y aislamiento RLS para tablas sensibles.
 - **Despliegue:** Windows Server como servicio, HTTPS y acceso local o mediante proxy inverso/VPN.
 
@@ -86,7 +86,7 @@ Para el backend, usa las plantillas `appsettings.*.json.template` y configura lo
 
 ## Estado del proyecto
 
-La línea de trabajo actual es **V-02.08**. El repositorio contiene el producto y su documentación de operación; una release publicable requiere además completar las comprobaciones de infraestructura indicadas en la documentación de versión.
+La línea de trabajo actual es **V-03.03**. El repositorio contiene el producto y su documentación de operación; una release publicable requiere además completar las comprobaciones de infraestructura indicadas en la documentación de versión.
 
 ## Licencia
 

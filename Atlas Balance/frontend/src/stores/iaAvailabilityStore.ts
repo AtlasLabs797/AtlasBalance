@@ -28,7 +28,7 @@ export const useIaAvailabilityStore = create<IaAvailabilityState>((set, get) => 
     set({ checking: true });
     const generation = getSessionGeneration();
     try {
-      const { data } = await api.get<IaConfig>('/ia/config');
+      const { data } = await api.get<IaConfig>('/ia/config', { skipErrorToast: true });
       if (!isSessionGenerationCurrent(generation)) return;
       set({
         available: Boolean(data.habilitada && data.usuario_puede_usar),

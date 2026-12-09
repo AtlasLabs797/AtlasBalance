@@ -6,6 +6,7 @@ import type { ComboboxOption } from '@/components/common/Combobox';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { PageSizeSelect } from '@/components/common/PageSizeSelect';
+import { Pagination } from '@/components/common/Pagination';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import api from '@/services/api';
@@ -574,11 +575,13 @@ export default function FormatosImportacionPage() {
             </table>
             </div>
           )}
-          <div className="users-pagination">
-            <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>Anterior</button>
-            <span>Página {page} / {totalPages}</span>
-            <button type="button" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>Siguiente</button>
-          </div>
+          <Pagination
+            label={<>Página {page} / {totalPages}</>}
+            onPrev={() => setPage((p) => Math.max(1, p - 1))}
+            onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+            prevDisabled={page <= 1}
+            nextDisabled={page >= totalPages}
+          />
         </div>
 
         {isAdmin && (

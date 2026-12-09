@@ -9,7 +9,9 @@ using AtlasBalance.API.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Xunit;
 
 namespace AtlasBalance.API.Tests;
@@ -711,6 +713,81 @@ public sealed class ExtractosControllerTests
 
         result.Should().BeOfType<ForbidResult>();
         (await db.Extractos.IgnoreQueryFilters().SingleAsync(x => x.Id == extractoId)).DeletedAt.Should().NotBeNull();
+    }
+
+    /// <summary>
+    /// H3: al restaurar, la linea vuelve a entrar en los indices parciales de
+    /// la tabla (huella de importacion y fila_numero). Si el movimiento se
+    /// reimporto mientras estaba en la papelera, el guardado choca con el
+    /// indice unico y la API debe responder 409, no 500.
+    ///
+    /// El provider InMemory no crea indices unicos, asi que la violacion se
+    /// provoca con un interceptor que lanza el mismo DbUpdateException que
+    /// Npgsql deja (PostgresException 23505). El caso real contra PostgreSQL
+    /// esta en ExtractosRestaurarPostgresTests.
+    /// </summary>
+    [Fact]
+    public async Task Restaurar_Devuelve409_CuandoElGuardadoChocaConUnaViolacionDeIndiceUnico()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .AddInterceptors(new ViolacionIndiceUnicoInterceptor())
+            .Options;
+        await using var db = new AppDbContext(options);
+
+        var userId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+        var extractoId = Guid.NewGuid();
+
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = "admin.restore-409@test.local",
+            PasswordHash = "hash",
+            NombreCompleto = "Admin Restore 409",
+            Rol = RolUsuario.ADMIN,
+            Activo = true,
+            PrimerLogin = false
+        });
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Restore 409", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta { Id = cuentaId, TitularId = titularId, Nombre = "Cuenta Restore 409", Divisa = "EUR", Activa = true });
+        db.Extractos.Add(new Extracto
+        {
+            Id = extractoId,
+            CuentaId = cuentaId,
+            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Concepto = "Reimportado",
+            Monto = 10m,
+            Saldo = 10m,
+            FilaNumero = 1,
+            ImportacionFingerprint = "huella-reimportada",
+            DeletedAt = DateTime.UtcNow,
+            DeletedById = userId
+        });
+        await db.SaveChangesAsync();
+
+        // Instancia que el controlador va a usar (misma entrada del change
+        // tracker): sirve para comprobar que queda desvinculada.
+        var entidad = db.ChangeTracker.Entries<Extracto>().Single(e => e.Entity.Id == extractoId).Entity;
+
+        var controller = BuildController(db, userId, RolUsuario.ADMIN);
+
+        var result = await controller.Restaurar(extractoId, CancellationToken.None);
+
+        var conflict = result.Should().BeOfType<ConflictObjectResult>().Subject;
+        var error = conflict.Value!.GetType().GetProperty("error")!.GetValue(conflict.Value) as string;
+        error.Should().Contain("No se puede restaurar");
+
+        // El guardado no llego a aplicarse: la linea sigue en la papelera.
+        var enPapelera = await db.Extractos.IgnoreQueryFilters().SingleAsync(x => x.Id == extractoId);
+        enPapelera.DeletedAt.Should().NotBeNull();
+
+        // No se escribe auditoria de una restauracion que no ha ocurrido.
+        (await db.Auditorias.CountAsync()).Should().Be(0);
+
+        // La entidad queda desvinculada: el DbContext no sigue sucio.
+        db.Entry(entidad).State.Should().Be(EntityState.Detached);
     }
 
     [Fact]
@@ -1641,6 +1718,153 @@ public sealed class ExtractosControllerTests
         payload.Estado.Should().Be("cuadrado");
     }
 
+    // V-03.03: omitir lineas en el body las BORRA. Sin PuedeEliminarLineas el
+    // desglose no se puede vaciar, aunque se tenga permiso de edicion.
+    [Fact]
+    public async Task GuardarDesglose_Should_Forbid_When_Deleting_Lines_Without_Delete_Permission()
+    {
+        await using var db = BuildDbContext();
+        var userId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+        var extractoId = Guid.NewGuid();
+        var keptLineId = Guid.NewGuid();
+        var omittedLineId = Guid.NewGuid();
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = "gerente.desglose.no-delete@test.local",
+            PasswordHash = "hash",
+            NombreCompleto = "Gerente Desglose No Delete",
+            Rol = RolUsuario.GERENTE,
+            Activo = true,
+            PrimerLogin = false
+        });
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Desglose", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta { Id = cuentaId, TitularId = titularId, Nombre = "Cuenta Desglose", Divisa = "EUR", Activa = true });
+        db.PermisosUsuario.Add(new PermisoUsuario
+        {
+            Id = Guid.NewGuid(),
+            UsuarioId = userId,
+            CuentaId = cuentaId,
+            PuedeVerCuentas = true,
+            PuedeEditarLineas = true,
+            PuedeEliminarLineas = false
+        });
+        db.Extractos.Add(new Extracto
+        {
+            Id = extractoId,
+            CuentaId = cuentaId,
+            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Concepto = "Recibo domiciliado",
+            Monto = -100m,
+            Saldo = 900m,
+            FilaNumero = 7
+        });
+        db.ExtractosDesgloses.AddRange(
+            new ExtractoDesglose { Id = keptLineId, ExtractoId = extractoId, Orden = 1, TerceroNombre = "Persona A", Importe = -60m },
+            new ExtractoDesglose { Id = omittedLineId, ExtractoId = extractoId, Orden = 2, TerceroNombre = "Persona B", Importe = -40m });
+        await db.SaveChangesAsync();
+
+        var controller = BuildController(db, userId, RolUsuario.GERENTE);
+        var version = await GetDesgloseVersion(controller, extractoId);
+
+        // El body omite la segunda linea: eso es un borrado.
+        var result = await controller.GuardarDesglose(
+            extractoId,
+            new ExtractoDesgloseUpsertRequest
+            {
+                Version = version,
+                Lineas =
+                [
+                    new ExtractoDesgloseLineaRequest { Id = keptLineId, TerceroNombre = "Persona A", Importe = -60m }
+                ]
+            },
+            CancellationToken.None);
+
+        result.Should().BeOfType<ForbidResult>();
+
+        // No se ha tocado nada: la linea omitida sigue viva y con su importe.
+        var allLines = await db.ExtractosDesgloses.IgnoreQueryFilters().Where(x => x.ExtractoId == extractoId).ToListAsync();
+        allLines.Should().HaveCount(2);
+        allLines.Should().OnlyContain(x => x.DeletedAt == null);
+    }
+
+    // V-03.03: un upsert sin bajas NO exige permiso de borrado; sigue valiendo
+    // solo CanEdit + CanEditColumn("desglose").
+    [Fact]
+    public async Task GuardarDesglose_Should_Allow_Upsert_Without_Delete_Permission_When_No_Line_Is_Removed()
+    {
+        await using var db = BuildDbContext();
+        var userId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+        var extractoId = Guid.NewGuid();
+        var existingLineId = Guid.NewGuid();
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = "gerente.desglose.upsert@test.local",
+            PasswordHash = "hash",
+            NombreCompleto = "Gerente Desglose Upsert",
+            Rol = RolUsuario.GERENTE,
+            Activo = true,
+            PrimerLogin = false
+        });
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Desglose", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta { Id = cuentaId, TitularId = titularId, Nombre = "Cuenta Desglose", Divisa = "EUR", Activa = true });
+        db.PermisosUsuario.Add(new PermisoUsuario
+        {
+            Id = Guid.NewGuid(),
+            UsuarioId = userId,
+            CuentaId = cuentaId,
+            PuedeVerCuentas = true,
+            PuedeEditarLineas = true,
+            PuedeEliminarLineas = false
+        });
+        db.Extractos.Add(new Extracto
+        {
+            Id = extractoId,
+            CuentaId = cuentaId,
+            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Concepto = "Recibo domiciliado",
+            Monto = -100m,
+            Saldo = 900m,
+            FilaNumero = 7
+        });
+        db.ExtractosDesgloses.Add(new ExtractoDesglose
+        {
+            Id = existingLineId,
+            ExtractoId = extractoId,
+            Orden = 1,
+            TerceroNombre = "Persona A",
+            Importe = -60m
+        });
+        await db.SaveChangesAsync();
+
+        var controller = BuildController(db, userId, RolUsuario.GERENTE);
+        var version = await GetDesgloseVersion(controller, extractoId);
+
+        // Se mantiene la linea existente y se anade otra: no hay borrados.
+        var result = await controller.GuardarDesglose(
+            extractoId,
+            new ExtractoDesgloseUpsertRequest
+            {
+                Version = version,
+                Lineas =
+                [
+                    new ExtractoDesgloseLineaRequest { Id = existingLineId, TerceroNombre = "Persona A", Importe = -60m },
+                    new ExtractoDesgloseLineaRequest { TerceroNombre = "Persona B", Importe = -40m }
+                ]
+            },
+            CancellationToken.None);
+
+        result.Should().BeOfType<OkObjectResult>();
+        var allLines = await db.ExtractosDesgloses.IgnoreQueryFilters().Where(x => x.ExtractoId == extractoId).ToListAsync();
+        allLines.Should().HaveCount(2);
+        allLines.Should().OnlyContain(x => x.DeletedAt == null);
+    }
+
     private static async Task<string> GetDesgloseVersion(ExtractosController controller, Guid extractoId)
     {
         var result = await controller.GetDesglose(extractoId, CancellationToken.None);
@@ -1668,12 +1892,254 @@ public sealed class ExtractosControllerTests
         return controller;
     }
 
-    private sealed class NoOpAlertaService : IAlertaService
+    /// <summary>
+    /// Simula el 23505 de PostgreSQL cuando se guarda un extracto modificado.
+    /// El provider InMemory no tiene indices unicos: el conflicto se provoca
+    /// en el interceptor, que es donde Npgsql deja la excepcion real.
+    /// </summary>
+    private sealed class ViolacionIndiceUnicoInterceptor : SaveChangesInterceptor
     {
-        public Task EvaluateSaldoPostAsync(Guid cuentaId, Guid? actorUserId, CancellationToken cancellationToken)
-            => Task.CompletedTask;
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            var choca = eventData.Context!.ChangeTracker
+                .Entries<Extracto>()
+                .Any(e => e.State == EntityState.Modified);
+            if (choca)
+            {
+                throw new DbUpdateException(
+                    "23505",
+                    new PostgresException(
+                        "duplicate key value violates unique constraint",
+                        "ERROR",
+                        "ERROR",
+                        PostgresErrorCodes.UniqueViolation));
+            }
 
-        public Task<IReadOnlyList<AlertaActivaItemResponse>> GetAlertasActivasAsync(UserAccessScope scope, Guid? paisId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<AlertaActivaItemResponse>>([]);
+            return ValueTask.FromResult(result);
+        }
+    }
+}
+
+/// <summary>
+/// H3 contra PostgreSQL real: los indices unicos que choca al restaurar
+/// (huella de importacion y fila_numero) solo existen en PostgreSQL. Con
+/// InMemory no hay indice que dispare la violacion, asi que estos casos solo
+/// se pueden comprobar aqui.
+///
+/// Vive en este fichero (y no en la suite de importacion) porque su objeto es
+/// el controlador de extractos: la clase de arriba es la que cubre el
+/// camino con InMemory.
+/// </summary>
+[Trait("Category", "Postgres")]
+[Collection(PostgresCollection.Name)]
+public sealed class ExtractosRestaurarPostgresTests
+{
+    private readonly PostgresFixture _fixture;
+
+    public ExtractosRestaurarPostgresTests(PostgresFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    private DbContextOptions<AppDbContext> BuildOptions() =>
+        new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(_fixture.ConnectionString + ";Include Error Detail=true")
+            .UseSnakeCaseNamingConvention()
+            .Options;
+
+    /// <summary>
+    /// La linea en la papelera se reimporto mientras estaba borrada (el indice
+    /// parcial no la tenia en cuenta). Al restaurar choca con la linea viva
+    /// que tiene la misma huella: 409, no 500.
+    /// </summary>
+    [Fact]
+    public async Task Restaurar_Devuelve409_SiLaHuellaYaExisteEnUnaLineaViva()
+    {
+        var options = BuildOptions();
+
+        await using (var setup = new AppDbContext(options))
+        {
+            await setup.Database.MigrateAsync();
+        }
+
+        var (userId, cuentaId) = await SeedCuentaAsync(options);
+        var huella = new string('a', 64);
+        var extractoBorradoId = Guid.NewGuid();
+
+        await using (var db = new AppDbContext(options))
+        {
+            // Linea viva con la huella: ocupa el indice parcial.
+            db.Extractos.Add(new Extracto
+            {
+                Id = Guid.NewGuid(),
+                CuentaId = cuentaId,
+                Fecha = new DateOnly(2026, 4, 1),
+                Concepto = "Reimportada",
+                Monto = 100m,
+                Saldo = 100m,
+                FilaNumero = 1,
+                ImportacionFingerprint = huella,
+                UsuarioCreacionId = userId
+            });
+            // Linea en la papelera con la MISMA huella: al restaurarla choca.
+            db.Extractos.Add(new Extracto
+            {
+                Id = extractoBorradoId,
+                CuentaId = cuentaId,
+                Fecha = new DateOnly(2026, 4, 1),
+                Concepto = "Reimportada",
+                Monto = 100m,
+                Saldo = 100m,
+                FilaNumero = 2,
+                ImportacionFingerprint = huella,
+                UsuarioCreacionId = userId,
+                DeletedAt = DateTime.UtcNow,
+                DeletedById = userId
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = new AppDbContext(options))
+        {
+            var controller = BuildController(db, userId);
+            var result = await controller.Restaurar(extractoBorradoId, CancellationToken.None);
+
+            var conflict = result.Should().BeOfType<ConflictObjectResult>().Subject;
+            var error = conflict.Value!.GetType().GetProperty("error")!.GetValue(conflict.Value) as string;
+            error.Should().Contain("No se puede restaurar");
+        }
+
+        await using (var verify = new AppDbContext(options))
+        {
+            var enPapelera = await verify.Extractos.IgnoreQueryFilters().SingleAsync(x => x.Id == extractoBorradoId);
+            enPapelera.DeletedAt.Should().NotBeNull("el guardado no pudo aplicarse");
+
+            (await verify.Auditorias.CountAsync(a => a.TipoAccion == "extracto_restaurado"))
+                .Should().Be(0, "no se audita una restauracion que no ha ocurrido");
+        }
+    }
+
+    /// <summary>
+    /// El mismo catch cubre el indice de fila_numero: al restaurar una linea
+    /// borrada cuyo numero de fila ya ocupa una linea viva, tambien es 409.
+    /// </summary>
+    [Fact]
+    public async Task Restaurar_Devuelve409_SiElFilaNumeroYaExisteEnUnaLineaViva()
+    {
+        var options = BuildOptions();
+
+        await using (var setup = new AppDbContext(options))
+        {
+            await setup.Database.MigrateAsync();
+        }
+
+        var (userId, cuentaId) = await SeedCuentaAsync(options);
+        var extractoBorradoId = Guid.NewGuid();
+
+        await using (var db = new AppDbContext(options))
+        {
+            db.Extractos.Add(new Extracto
+            {
+                Id = Guid.NewGuid(),
+                CuentaId = cuentaId,
+                Fecha = new DateOnly(2026, 4, 1),
+                Concepto = "Viva",
+                Monto = 100m,
+                Saldo = 100m,
+                FilaNumero = 7,
+                UsuarioCreacionId = userId
+            });
+            db.Extractos.Add(new Extracto
+            {
+                Id = extractoBorradoId,
+                CuentaId = cuentaId,
+                Fecha = new DateOnly(2026, 4, 1),
+                Concepto = "Borrada",
+                Monto = 200m,
+                Saldo = 300m,
+                FilaNumero = 7,
+                UsuarioCreacionId = userId,
+                DeletedAt = DateTime.UtcNow,
+                DeletedById = userId
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = new AppDbContext(options))
+        {
+            var controller = BuildController(db, userId);
+            var result = await controller.Restaurar(extractoBorradoId, CancellationToken.None);
+
+            var conflict = result.Should().BeOfType<ConflictObjectResult>().Subject;
+            var error = conflict.Value!.GetType().GetProperty("error")!.GetValue(conflict.Value) as string;
+            error.Should().Contain("No se puede restaurar");
+        }
+
+        await using (var verify = new AppDbContext(options))
+        {
+            var enPapelera = await verify.Extractos.IgnoreQueryFilters().SingleAsync(x => x.Id == extractoBorradoId);
+            enPapelera.DeletedAt.Should().NotBeNull("el guardado no pudo aplicarse");
+        }
+    }
+
+    private static async Task<(Guid UserId, Guid CuentaId)> SeedCuentaAsync(DbContextOptions<AppDbContext> options)
+    {
+        var userId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+
+        await using var db = new AppDbContext(options);
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = $"extractos-restaurar-{userId:N}@test.local",
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword("TestPass123!Ab", workFactor: 12),
+            NombreCompleto = "Admin Restaurar Postgres",
+            Rol = RolUsuario.ADMIN,
+            Activo = true
+        });
+        db.Titulares.Add(new Titular
+        {
+            Id = titularId,
+            Nombre = "Titular Restaurar Postgres",
+            Tipo = TipoTitular.EMPRESA
+        });
+        db.Cuentas.Add(new Cuenta
+        {
+            Id = cuentaId,
+            TitularId = titularId,
+            Nombre = "Cuenta Restaurar Postgres",
+            Divisa = "EUR",
+            Activa = true
+        });
+        await db.SaveChangesAsync();
+
+        return (userId, cuentaId);
+    }
+
+    private static ExtractosController BuildController(AppDbContext db, Guid userId)
+    {
+        var controller = new ExtractosController(
+            db,
+            new NoOpAlertaService(),
+            NullLogger<ExtractosController>.Instance,
+            TestUserAccess.Create(db));
+        var identity = new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
+            new Claim(ClaimTypes.Role, nameof(RolUsuario.ADMIN))
+        ], "TestAuth");
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(identity)
+            }
+        };
+
+        return controller;
     }
 }

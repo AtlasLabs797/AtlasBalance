@@ -6,6 +6,20 @@ Documento vigente para `V-03.02`. Las menciones `Desde V-XX.YY` conservan la
 version en la que se introdujo cada comportamiento; no son una referencia a una
 version anterior instalada.
 
+## Novedades de uso (V-03.03)
+
+- **Importacion: ves los duplicados antes de confirmar.** Al validar un extracto, las filas que ya estan en la cuenta salen con la etiqueta "Ya importada". Las filas marcadas "Ya importada" no se vuelven a guardar: al confirmar, Atlas Balance las omite.
+- **Importacion: te avisamos si falta un movimiento.** Al validar, Atlas Balance comprueba que el saldo encaje entre las filas del extracto y con el saldo que ya tiene la cuenta. Si al validar ves "Posible linea omitida", compara con el extracto del banco: falta un movimiento por el importe indicado. El aviso no bloquea la importacion, es solo informacion.
+- **Importacion: dos lotes de la misma cuenta ya no se pisan.** Si confirmas dos importaciones de la misma cuenta a la vez, la segunda espera a la primera y omite los movimientos ya guardados, en vez de fallar con un error.
+- **Papelera: restaurar un movimiento repetido te dice lo que pasa.** Si ese movimiento se ha vuelto a importar mientras estaba en la papelera, al restaurarlo Atlas Balance te avisa de que ya existe uno igual en la cuenta, en vez de devolver un error.
+- Los gerentes ya pueden abrir Revision e importar movimientos. Revision volvia a fallar por tiempo de espera y ya carga con normalidad.
+- El chat de MiniMax envia juntos la pregunta y los datos disponibles para responderla. Tambien se ha corregido la opcion «Pensamiento activado» de MiniMax M3.
+- **La sesion se cierra sola si te ausentas.** Si dejas la aplicacion sin actividad durante 2 horas, el servidor da la sesion por cerrada y tendras que volver a entrar (con doble factor). El tiempo se cuenta en el servidor: cuenta la inactividad de verdad, no que la ventana del navegador siga abierta. El plazo se cambia con `JwtSettings:IdleTimeoutMinutes` en `appsettings.json`.
+- **"Recordar este dispositivo" dura 60 dias.** El tiempo de confianza del codigo MFA baja de 90 a 60 dias. Los dispositivos que ya tenias confiados conservan la fecha que tenian, asi que a esos no les cambia nada.
+- **Si un administrador te pone una contrasena, tienes que cambiarla.** Cuando un administrador fija una contrasena nueva a un usuario, el sistema la deja marcada para cambiar en el siguiente acceso. La contrasena inicial nunca es la definitiva.
+- **Las contrasenas tienen un tope de 72 bytes.** Con 72 caracteres sin tildes es el maximo; con tildes, enes, emojis o simbolos el maximo es menor, porque cada uno de esos caracteres ocupa mas de un byte. El error te dice el limite en bytes.
+- **Sin permiso de IA no hay IA.** Un usuario sin el permiso "Puede usar IA" ya no ve la configuracion de IA al cargar la aplicacion, y tampoco ve un aviso de error por eso.
+
 ## Novedades de uso (Impeccable, V-03.02)
 
 - **Densidad de la tabla de Extractos:** arriba de la tabla hay un selector "Comodo / Compacto". Compacto muestra mas filas a la vez. Se recuerda por usuario. En pantallas tactiles las filas mantienen un tamano comodo.
@@ -115,6 +129,8 @@ Si Atlas Balance se publica detras de IIS, Nginx, HAProxy u otro proxy inverso, 
 
 Usa `KnownProxies` para IPs concretas y `KnownNetworks` para rangos CIDR, por ejemplo `10.0.0.0/24`. No confies `X-Forwarded-For` desde cualquier cliente: eso es dejar que cualquiera escriba su propia matricula.
 
+Desde V-03.03, si las dos listas estan vacias Atlas Balance ignora las cabeceras `X-Forwarded-*`, aunque el proxy este en la misma maquina. Si usas proxy inverso y no lo declaras, los registros y el limite de intentos de login veran la IP del proxy en vez de la del usuario.
+
 Desde V-02.09, el proxy tambien debe enviar `X-Forwarded-Proto` (con el esquema real del visitante, normalmente `https`). Con esa cabecera, si alguien entra por HTTP la API responde una redireccion 308 a HTTPS; sin ella, exigir HTTPS externo sigue siendo responsabilidad del proxy (Caddy e IIS con la regla de redireccion bien configurada ya lo hacen). Dos claves nuevas en `Security` completan el comportamiento:
 
 ```json
@@ -210,9 +226,9 @@ Atlas Balance usa MFA con aplicaciones compatibles tipo Google Authenticator.
 
 La primera vez que entras, despues de email y contrasena, aparece un QR. Escanealo con Google Authenticator y escribe el codigo de 6 digitos. Si el QR no se puede escanear, usa la clave manual que aparece debajo.
 
-Despues de verificarlo, la casilla `Recordar este dispositivo durante 90 dias` aparece si el recuerdo de dispositivo esta habilitado en `Configuracion > General y SMTP > Autenticacion`. Si no marcas esa casilla, el codigo MFA se pedira en el siguiente login.
+Despues de verificarlo, la casilla `Recordar este dispositivo durante 60 dias` aparece si el recuerdo de dispositivo esta habilitado en `Configuracion > General y SMTP > Autenticacion`. Si no marcas esa casilla, el codigo MFA se pedira en el siguiente login.
 
-Cerrar sesion ya no borra el dispositivo recordado. Se volvera a pedir MFA cuando pasen esos 90 dias, borres cookies, cambies de navegador/equipo, un administrador revoque el Authenticator, cambie la contrasena o rote la seguridad del usuario. Si necesitas cortar todos los dispositivos recordados de un usuario, un administrador puede revocar el Authenticator desde `Usuarios`.
+Cerrar sesion ya no borra el dispositivo recordado. Se volvera a pedir MFA cuando pasen esos 60 dias, borres cookies, cambies de navegador/equipo, un administrador revoque el Authenticator, cambie la contrasena o rote la seguridad del usuario. Los dispositivos confiados antes de este cambio conservan la fecha de caducidad que tenian. Si necesitas cortar todos los dispositivos recordados de un usuario, un administrador puede revocar el Authenticator desde `Usuarios`.
 
 Desde V-02.07, al cerrar sesion se cierran TODAS las sesiones abiertas de ese usuario en todos los dispositivos, no solo la actual. El dispositivo recordado para el codigo de Authenticator se conserva igualmente: cerrar sesion no te va a volver a pedir el QR ni la clave manual en el siguiente acceso desde ese mismo dispositivo.
 
@@ -453,6 +469,8 @@ Tambien puedes actualizar desde la propia app:
 4. Pulsa `Verificar actualizacion`.
 5. Si hay version nueva y el preflight dice `Instalable`, pulsa `Actualizar ahora`.
 
+Si la actualizacion no se puede instalar, la pantalla de Sistema explica el motivo del bloqueo con un mensaje concreto. Por ejemplo, puede indicar que falta o no es valida la clave de firma de la instalacion, o que el servicio de actualizacion no esta listo. Antes solo aparecia un error generico. Si ves un motivo, corrigelo o avisa a quien mantiene la instalacion antes de reintentar.
+
 Tambien puedes activar `Actualizar automaticamente desde GitHub`. La app revisa una vez al dia dentro de una ventana de madrugada en hora del servidor (01:00-05:00 por defecto) y, si hay version superior, descarga y aplica el release firmado sin pulsar `Actualizar ahora`. Si el servidor estaba apagado durante esa ventana, la actualizacion se aplaza al dia siguiente: la app no se reinicia nunca en horario laboral. Dejamos esto desactivado por defecto porque una actualizacion silenciosa tambien reinicia servicios; usarlo fuera de una ventana razonable es pegarse un tiro en el pie con interfaz bonita.
 
 La app descarga el ZIP oficial `win-x64`, verifica digest y firma `.zip.sig`, limita tamano/contenido del paquete, crea backup PostgreSQL previo, rollback de binarios y comprueba `/api/health`. Si falta ZIP, firma, digest, clave publica o Watchdog disponible, el boton queda bloqueado con el motivo. En `V-02-03`, `Actualizacion disponible` no significa `Instalable`; esa diferencia evita actualizaciones a medias.
@@ -473,7 +491,7 @@ En instalaciones existentes, la migracion activa RLS y firma de contexto. Si esa
 
 ## Documentacion util
 
-- Instalacion y actualizaciones: `Documentacion/documentacion.md`
+- Instalacion y actualizaciones: `Atlas Balance/README_RELEASE.md` y `Documentacion/RUNBOOK_INSTALACION_CLIENTE.md`
 - Version actual: `Documentacion/Versiones/version_actual.md`
 - Cambios tecnicos: `Documentacion/DOCUMENTACION_CAMBIOS.md`
 
@@ -482,6 +500,10 @@ En instalaciones existentes, la migracion activa RLS y firma de contexto. Si esa
 Para extractos grandes, la validacion muestra la tabla por paginas. No significa que se hayan perdido filas: usa `Anterior` y `Siguiente` para revisar el resto antes de confirmar.
 
 En la pantalla de validacion, las filas con concepto pero sin fecha ni monto ya no bloquean la importacion. Se muestran como avisos y quedan seleccionables.
+
+Al validar, Atlas Balance marca con la etiqueta "Ya importada" las filas que ya estan en la cuenta. Las filas marcadas "Ya importada" no se vuelven a guardar: al confirmar, Atlas Balance las omite aunque las dejes marcadas, asi que puedes usarlas para revisar el extracto sin miedo. La comparacion es exacta: tienen que coincidir la fecha, el importe, el saldo y el concepto (sin distinguir mayusculas ni acentos). Una fila que creaste a mano con los mismos datos que la del banco tambien cuenta como duplicada; una que se parezca pero tenga otro saldo se importa.
+
+Al validar, Atlas Balance comprueba que el saldo del extracto encaje: el saldo de cada fila tiene que ser el saldo de la fila siguiente mas el importe de esa fila. Si falta un movimiento en medio, el aviso "Posible linea omitida" te dice entre que filas esta y por que importe falta. Tambien comprueba que la primera linea nueva encaje con el saldo que tiene ahora la cuenta, por si te has saltado un extracto intermedio. Estos avisos no bloquean la importacion: revisa el extracto del banco antes de confirmar.
 
 Cuando se importan, Atlas Balance usa la fecha de la ultima fila valida anterior y guarda el monto como `0`. Si la fila trae saldo, conserva ese saldo; si tambien falta el saldo, usa el saldo de la ultima fila valida anterior. Si una fila tiene datos mezclados o ambiguos, sigue apareciendo como error y no se importa.
 
@@ -541,6 +563,8 @@ Las columnas visibles/editables tambien respetan ese alcance. Cambiar columnas v
 Para `Gerente`, el dashboard se habilita cuando tiene al menos un permiso de datos. Para `Empleado`, `Puede ver dashboard` solo permite dashboard si la fila tambien tiene algun permiso operativo de datos dentro de ese alcance. No abre cuentas ni extractos por si solo.
 
 La tabla de `Usuarios` muestra si el Authenticator del usuario esta activo. Si alguien pierde el movil o hay que cortarle el acceso MFA, usa `Revocar MFA` (antes se llamaba `Revocar Authenticator`). Atlas Balance cerrara sus sesiones activas y en el siguiente acceso tendra que configurar MFA desde cero.
+
+Si en la edicion de un usuario le pones una contrasena nueva, esa contrasena queda marcada para cambiar en el siguiente acceso del usuario: nunca se queda como definitiva. El mismo usuario no puede revocarse su propio Authenticator desde aqui, y tampoco se puede revocar el Authenticator del unico administrador activo.
 
 ## Titulares, cuentas y plazos fijos
 
@@ -997,9 +1021,9 @@ reproducir ni corregir.
 
 ## Cambios de seguridad visibles (V-03.02)
 
-- **Contrasenas:** siguen pidiendo 12 caracteres como minimo. Ahora tambien se rechazan las que aparecen en listas de contrasenas filtradas conocidas, con el mensaje "La contrasena es demasiado comun". Elige una frase larga que solo conozcas tu.
+- **Contrasenas:** siguen pidiendo 12 caracteres como minimo. Ahora tambien se rechazan las que aparecen en listas de contrasenas filtradas conocidas, con el mensaje "La contrasena es demasiado comun". Elige una frase larga que solo conozcas tu. Hay ademas un tope de 72 bytes: 72 caracteres sin tildes, y menos si la frase lleva tildes, enes o simbolos.
 - **Aviso de bloqueo:** si tu cuenta se bloquea por demasiados intentos fallidos, recibiras un correo con la hora y la IP aproximada del intento. El bloqueo se levanta solo pasado el tiempo indicado; si no fuiste tu, avisa al administrador. El correo no incluye enlaces.
-- **IBAN de las cuentas:** solo el administrador ve el IBAN completo al abrir el detalle o al editar una cuenta. El resto de usuarios lo ve enmascarado, y tampoco puede buscar cuentas por IBAN. El numero de cuenta todavia no ha cambiado.
+- **IBAN de las cuentas:** solo el administrador ve el IBAN completo al abrir el detalle o al editar una cuenta. El resto de usuarios lo ve enmascarado, y tampoco puede buscar cuentas por IBAN. El numero de cuenta ahora tambien sale enmascarado para quien no es administrador.
 - **Registro de auditoria:** los registros nuevos ya no guardan el IBAN completo; si un cambio afecta al IBAN, el registro lo indica. Los registros anteriores no se modifican y caducan a su plazo normal.
 - **Limpieza automatica:** cada dia se borran los dispositivos de confianza de MFA caducados o revocados. En las importaciones cerradas hace mas de 180 dias (plazo configurable) se vacian las filas intermedias del archivo; los movimientos ya confirmados no se tocan.
 # Buscar titulares y cuentas (V-03.02)

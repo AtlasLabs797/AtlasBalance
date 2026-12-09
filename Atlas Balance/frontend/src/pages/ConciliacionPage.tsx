@@ -4,7 +4,7 @@ import { AppSelect } from '@/components/common/AppSelect';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
 import { DatePickerField } from '@/components/common/DatePickerField';
 import { EmptyState } from '@/components/common/EmptyState';
-import { PageSizeSelect } from '@/components/common/PageSizeSelect';
+import { Pagination } from '@/components/common/Pagination';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { SignedAmount } from '@/components/common/SignedAmount';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
@@ -531,23 +531,19 @@ export default function ConciliacionPage() {
 
         {/* R-3 (seccion 9): la lista se pagina en el servidor. Se reutiliza la
             clase de paginacion existente (la misma de ExtractosPage). */}
-        <div className="users-pagination">
-          <button type="button" onClick={() => irAPagina(rowsPage - 1)} disabled={!hayPaginaAnterior(rowsPage)}>
-            Anterior
-          </button>
-          <span>
-            {textoMostrando(rowsPage, rowsPageSize, totalConciliaciones, 'conciliaciones')} · Página {rowsPage} / {totalPages}
-          </span>
-          <button type="button" onClick={() => irAPagina(rowsPage + 1)} disabled={!hayPaginaSiguiente(rowsPage, totalPages)}>
-            Siguiente
-          </button>
-          <PageSizeSelect
-            value={rowsPageSize}
-            options={[50, 100, 200]}
-            ariaLabel="Conciliaciones por página"
-            onChange={cambiarTamanoPagina}
-          />
-        </div>
+        <Pagination
+          label={<>{textoMostrando(rowsPage, rowsPageSize, totalConciliaciones, 'conciliaciones')} · Página {rowsPage} / {totalPages}</>}
+          onPrev={() => irAPagina(rowsPage - 1)}
+          onNext={() => irAPagina(rowsPage + 1)}
+          prevDisabled={!hayPaginaAnterior(rowsPage)}
+          nextDisabled={!hayPaginaSiguiente(rowsPage, totalPages)}
+          pageSize={{
+            value: rowsPageSize,
+            options: [50, 100, 200],
+            ariaLabel: 'Conciliaciones por página',
+            onChange: cambiarTamanoPagina,
+          }}
+        />
       </section>
       <ConfirmDialog {...confirmDialogProps} />
     </section>

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Models;
@@ -173,14 +174,7 @@ public sealed class CuentasController : ControllerBase
                 })
             .ToList();
 
-        return Ok(new PaginatedResponse<CuentaListItemResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(data, total, page, pageSize));
     }
 
     [HttpGet("{id:guid}")]
@@ -221,7 +215,11 @@ public sealed class CuentasController : ControllerBase
             TitularNombre = titular?.Nombre ?? string.Empty,
             TitularTipo = titular?.Tipo.ToString() ?? string.Empty,
             Nombre = cuenta.Nombre,
-            NumeroCuenta = cuenta.NumeroCuenta,
+            // V-03.03: el detalle devolvia el numero de cuenta EN CLARO a
+            // cualquier usuario con permiso de lectura, mientras que el listado
+            // ya lo enmascara (y el IBAN se enmascara aqui mismo). Mismo
+            // criterio que el IBAN.
+            NumeroCuenta = scope.IsAdmin ? cuenta.NumeroCuenta : PiiMasking.MaskNumeroCuenta(cuenta.NumeroCuenta),
             Iban = scope.IsAdmin ? cuenta.Iban : PiiMasking.MaskIban(cuenta.Iban),
             BancoNombre = cuenta.BancoNombre,
             Divisa = cuenta.Divisa,
@@ -239,128 +237,6 @@ public sealed class CuentasController : ControllerBase
             FechaCreacion = cuenta.FechaCreacion,
             DeletedAt = cuenta.DeletedAt
         });
-    }
-
-    [HttpGet("{id:guid}/resumen")]
-    public async Task<IActionResult> Resumen(Guid id, [FromQuery] string periodo = "1m", CancellationToken cancellationToken = default)
-    {
-        var scope = await _userAccessService.GetScopeAsync(User, cancellationToken);
-        var allowed = await _userAccessService.CanAccessCuentaAsync(id, scope, cancellationToken);
-        if (!allowed)
-        {
-            return Forbid();
-        }
-
-        var cuenta = await _dbContext.Cuentas
-            .Where(c => c.Id == id)
-            .Select(c => new
-            {
-                c.Id,
-                c.Nombre,
-                c.Iban,
-                c.BancoNombre,
-                c.Divisa,
-                c.PaisId,
-                c.EsEfectivo,
-                c.TipoCuenta,
-                c.TitularId,
-                c.Notas
-            })
-            .FirstOrDefaultAsync(cancellationToken);
-        if (cuenta is null)
-        {
-            return NotFound(new { error = "Cuenta no encontrada" });
-        }
-
-        var titular = await _dbContext.Titulares
-            .Where(t => t.Id == cuenta.TitularId)
-            .Select(t => t.Nombre)
-            .FirstOrDefaultAsync(cancellationToken);
-        var paisNombre = await _dbContext.Paises.IgnoreQueryFilters()
-            .Where(p => p.Id == cuenta.PaisId)
-            .Select(p => p.Nombre)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        var latest = await _dbContext.Extractos
-            .Where(e => e.CuentaId == id)
-            .OrderByDescending(e => e.FilaNumero)
-            .ThenByDescending(e => e.Fecha)
-            .Select(e => new { e.Fecha, e.Saldo })
-            .FirstOrDefaultAsync(cancellationToken);
-        var periodEnd = latest?.Fecha ?? DateOnly.FromDateTime(DateTime.UtcNow.Date);
-        var periodStart = GetPeriodStart(NormalizePeriodo(periodo), periodEnd);
-
-        var resumenMensual = await _dbContext.Extractos
-            .Where(e => e.CuentaId == id && e.Fecha >= periodStart && e.Fecha <= periodEnd)
-            .GroupBy(_ => 1)
-            .Select(g => new
-            {
-                Ingresos = g.Sum(x => x.Monto > 0 ? x.Monto : 0),
-                Egresos = g.Sum(x => x.Monto < 0 ? -x.Monto : 0)
-            })
-            .FirstOrDefaultAsync(cancellationToken);
-        var last = await _dbContext.Extractos
-            .Where(e => e.CuentaId == id)
-            .OrderByDescending(e => e.FechaModificacion ?? e.FechaCreacion)
-            .Select(e => (DateTime?)(e.FechaModificacion ?? e.FechaCreacion))
-            .FirstOrDefaultAsync(cancellationToken);
-        var tipoCuenta = ResolveTipoCuenta(new Cuenta { TipoCuenta = cuenta.TipoCuenta, EsEfectivo = cuenta.EsEfectivo });
-        var plazoMap = await BuildPlazoFijoMapAsync([cuenta.Id], scope, cancellationToken);
-
-        return Ok(new CuentaResumenResponse
-        {
-            CuentaId = cuenta.Id,
-            CuentaNombre = cuenta.Nombre,
-            // V-02-07: enmascarado en resumen (respuesta agregada, no se usa para editar).
-            Iban = PiiMasking.MaskIban(cuenta.Iban),
-            BancoNombre = cuenta.BancoNombre,
-            Divisa = cuenta.Divisa,
-            PaisId = cuenta.PaisId,
-            PaisNombre = paisNombre,
-            TitularId = cuenta.TitularId,
-            TitularNombre = titular ?? string.Empty,
-            EsEfectivo = cuenta.EsEfectivo,
-            TipoCuenta = tipoCuenta.ToString(),
-            PlazoFijo = plazoMap.GetValueOrDefault(cuenta.Id),
-            Notas = cuenta.Notas,
-            SaldoActual = latest?.Saldo ?? 0m,
-            IngresosMes = resumenMensual?.Ingresos ?? 0,
-            EgresosMes = resumenMensual?.Egresos ?? 0,
-            UltimaActualizacion = last
-        });
-    }
-
-    private static string NormalizePeriodo(string? periodo)
-    {
-        var normalized = (periodo ?? "1m").Trim().ToLowerInvariant();
-        return normalized switch
-        {
-            "1m" => "1m",
-            "3m" => "3m",
-            "6m" => "6m",
-            "9m" => "9m",
-            "12m" => "12m",
-            "18m" => "18m",
-            "24m" => "24m",
-            _ => "1m"
-        };
-    }
-
-    private static DateOnly GetPeriodStart(string periodo, DateOnly today)
-    {
-        var months = periodo switch
-        {
-            "1m" => 1,
-            "3m" => 3,
-            "6m" => 6,
-            "9m" => 9,
-            "12m" => 12,
-            "18m" => 18,
-            "24m" => 24,
-            _ => 1
-        };
-
-        return today.AddMonths(-months);
     }
 
     [HttpPost]
@@ -387,7 +263,7 @@ public sealed class CuentasController : ControllerBase
             TipoCuenta = validation.TipoCuenta,
             EsEfectivo = validation.TipoCuenta == TipoCuenta.EFECTIVO,
             Activa = request.Activa,
-            Notas = NormalizeOptionalText(request.Notas),
+            Notas = TextNormalization.NormalizeOptionalText(request.Notas),
             FechaCreacion = DateTime.UtcNow
         };
 
@@ -404,14 +280,14 @@ public sealed class CuentasController : ControllerBase
                 InteresPrevisto = validation.PlazoFijo.InteresPrevisto,
                 Renovable = validation.PlazoFijo.Renovable,
                 Estado = EstadoPlazoFijo.ACTIVO,
-                Notas = NormalizeOptionalText(validation.PlazoFijo.Notas),
+                Notas = TextNormalization.NormalizeOptionalText(validation.PlazoFijo.Notas),
                 FechaCreacion = DateTime.UtcNow
             });
         }
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             validation.TipoCuenta == TipoCuenta.PLAZO_FIJO ? "cuenta_plazo_fijo_creada" : "cuenta_creada",
             "CUENTAS",
             cuenta.Id,
@@ -478,7 +354,7 @@ public sealed class CuentasController : ControllerBase
         cuenta.TipoCuenta = validation.TipoCuenta;
         cuenta.EsEfectivo = validation.TipoCuenta == TipoCuenta.EFECTIVO;
         cuenta.Activa = request.Activa;
-        cuenta.Notas = NormalizeOptionalText(request.Notas);
+        cuenta.Notas = TextNormalization.NormalizeOptionalText(request.Notas);
 
         if (validation.TipoCuenta == TipoCuenta.PLAZO_FIJO && validation.PlazoFijo is not null)
         {
@@ -499,7 +375,7 @@ public sealed class CuentasController : ControllerBase
             plazo.FechaVencimiento = validation.PlazoFijo.FechaVencimiento!.Value;
             plazo.InteresPrevisto = validation.PlazoFijo.InteresPrevisto;
             plazo.Renovable = validation.PlazoFijo.Renovable;
-            plazo.Notas = NormalizeOptionalText(validation.PlazoFijo.Notas);
+            plazo.Notas = TextNormalization.NormalizeOptionalText(validation.PlazoFijo.Notas);
             plazo.FechaModificacion = DateTime.UtcNow;
             if (plazo.Estado == EstadoPlazoFijo.VENCIDO && plazo.FechaVencimiento > DateOnly.FromDateTime(DateTime.UtcNow.Date))
             {
@@ -511,7 +387,7 @@ public sealed class CuentasController : ControllerBase
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             validation.TipoCuenta == TipoCuenta.PLAZO_FIJO ? "cuenta_plazo_fijo_actualizada" : "cuenta_actualizada",
             "CUENTAS",
             cuenta.Id,
@@ -533,7 +409,7 @@ public sealed class CuentasController : ControllerBase
 
         try
         {
-            var result = await _plazoFijoService.RenovarAsync(id, request, GetCurrentUserId(), HttpContext, cancellationToken);
+            var result = await _plazoFijoService.RenovarAsync(id, request, User.GetUserIdOrNull(), HttpContext, cancellationToken);
             return Ok(result);
         }
         // SEC V-02.09: KeyNotFoundException aqui es un mensaje fijo del servicio
@@ -553,15 +429,20 @@ public sealed class CuentasController : ControllerBase
     public async Task<IActionResult> ActualizarNotas(Guid id, [FromBody] UpdateCuentaNotasRequest request, CancellationToken cancellationToken)
     {
         var scope = await _userAccessService.GetScopeAsync(User, cancellationToken);
+
+        // V-03.03: el 404 antes del chequeo de acceso era un oraculo de
+        // existencia (403 = existe pero no tienes permiso, 404 = no existe).
+        // Se comprueba primero el acceso: para quien no puede ver la cuenta la
+        // respuesta es siempre la misma, exista o no.
+        if (!await _userAccessService.CanAccessCuentaAsync(id, scope, cancellationToken))
+        {
+            return Forbid();
+        }
+
         var cuenta = await _dbContext.Cuentas.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
         if (cuenta is null)
         {
             return NotFound(new { error = "Cuenta no encontrada" });
-        }
-
-        if (!await _userAccessService.CanAccessCuentaAsync(id, scope, cancellationToken))
-        {
-            return Forbid();
         }
 
         if (!await CanEditCuentaAsync(scope, cuenta, cancellationToken))
@@ -570,7 +451,7 @@ public sealed class CuentasController : ControllerBase
         }
 
         var previous = cuenta.Notas;
-        cuenta.Notas = NormalizeOptionalText(request.Notas);
+        cuenta.Notas = TextNormalization.NormalizeOptionalText(request.Notas);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
@@ -597,10 +478,10 @@ public sealed class CuentasController : ControllerBase
 
         cuenta.Activa = false;
         cuenta.DeletedAt = DateTime.UtcNow;
-        cuenta.DeletedById = GetCurrentUserId();
+        cuenta.DeletedById = User.GetUserIdOrNull();
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "cuenta_eliminada", "CUENTAS", cuenta.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "cuenta_eliminada", "CUENTAS", cuenta.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Cuenta eliminada" });
     }
@@ -620,7 +501,7 @@ public sealed class CuentasController : ControllerBase
         cuenta.Activa = true;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "cuenta_restaurada", "CUENTAS", cuenta.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "cuenta_restaurada", "CUENTAS", cuenta.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Cuenta restaurada" });
     }
@@ -647,12 +528,6 @@ public sealed class CuentasController : ControllerBase
 
         // B-15: desempate estable por clave primaria, despues del campo pedido.
         return ((IOrderedQueryable<Cuenta>)ordered).ThenBy(c => c.Id);
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
     }
 
     private async Task<CuentaValidationResult> ValidateCuentaRequestAsync(
@@ -796,12 +671,6 @@ public sealed class CuentasController : ControllerBase
                  (p.CuentaId == null || p.CuentaId == cuenta.Id) &&
                  (p.TitularId == null || p.TitularId == cuenta.TitularId),
             cancellationToken);
-    }
-
-    private static string? NormalizeOptionalText(string? value)
-    {
-        var normalized = value?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 
     private static TipoCuenta ResolveTipoCuenta(Cuenta cuenta)

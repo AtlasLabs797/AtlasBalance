@@ -1,3 +1,229 @@
+## 2026-12-08 - V-03.03 - Revision final antes del PR
+
+### Test RLS de avisos de admin dependiente del orden
+
+- **Sintoma:** `AdminNotifications_Should_Allow_Only_Whitelisted_Unread_Inserts_And_No_Reads_Or_Writes_For_Users` falla a veces con "Expected 5L, but found 6L".
+- **Causa:** los tests de `RowLevelSecurityTests` comparten la BD del fixture de Postgres y el test contaba `mensaje = 'test'` en toda la tabla; `Integration_Context_Should_Save_NewOrigin_Notification` inserta otro aviso con ese mismo mensaje.
+- **Solucion:** mensaje unico por ejecucion (`test-<guid>`) y conteo por ese valor.
+- **Verificacion:** `RowLevelSecurityTests` + `WatchdogOperationsServiceTests` 38/38 OK.
+
+### Fuga del objeto RSA al validar la firma del paquete
+
+- **Sintoma:** con `UpdateSecurity:ReleaseSigningPublicKeyPem` invalida, cada intento de actualizacion dejaba un `RSA` sin liberar.
+- **Causa:** el `RSA` se creaba en un `try` y solo se liberaba en el `using` del bloque siguiente, al que no se llega si `ImportFromPem` lanza.
+- **Solucion:** `rsa.Dispose()` en el `catch`.
+
+### Inyeccion de PowerShell en el workflow de release
+
+- **Sintoma:** un `version` de `workflow_dispatch` con comillas (`V-03.03" + $(cmd) + "`) pasaba la validacion y ejecutaba codigo en el job con la clave de firma.
+- **Causa:** `${{ inputs.* }}` y `${{ github.ref }}` se interpolaban dentro del texto del script `pwsh`.
+- **Solucion:** los valores pasan por `env:` (`RELEASE_VERSION`, `RELEASE_RUNTIME`, `RELEASE_REF`, `RELEASE_SHA`) y el job `package` revalida antes de compilar y firmar.
+
+## 2026-12-08 - V-03.03 - Alertas de GitHub: segunda pasada
+
+### Proxies de confianza: loopback podia falsear la IP del cliente
+
+- **Sintoma:** con `ForwardedHeaders:KnownProxies` y `KnownNetworks` vacios, una peticion desde la propia maquina con `X-Forwarded-For` cambiaba la IP que ve la aplicacion (auditoria, cubos de rate limit, cuota de telemetria).
+- **Causa:** `ConfigureForwardedHeaders` solo anadia lo configurado sobre los valores por defecto del framework (`::1` y `127.0.0.0/8`). Ademas, en .NET 10 el middleware con las dos listas vacias acepta las cabeceras de cualquier origen, asi que vaciarlas sin mas habria empeorado el problema.
+- **Solucion:** `Security/ForwardedHeadersSetup.cs` vacia las dos listas antes de cargar la configuracion y, si no queda ningun proxy ni red, fija `ForwardedHeaders = None`.
+- **Verificacion:** `ForwardedHeadersSetupTests` con host Kestrel real: sin proxy, la IP sigue siendo 127.0.0.1 aunque llegue `X-Forwarded-For`; con `KnownProxies = ["127.0.0.1"]` se aplica la cabecera.
+
+### Rate limit de login esquivable con una barra final
+
+- **Sintoma:** `POST /api/auth/login/` llegaba al login pero consumia el cubo anonimo (60/min) en lugar del de auth (10/min).
+- **Causa:** `IsAuthPath` comparaba con `PathString.Equals`, que no ignora la barra final.
+- **Solucion:** se quita la barra final antes de comparar (sin distinguir mayusculas). `//api/auth/login` no es un bypass: el enrutado devuelve 404.
+- **Verificacion:** `[Theory]` en `RateLimitingSetupTests` con `/api/auth/login`, `/API/AUTH/LOGIN` y `/api/auth/login/`, y test con pipeline real para la doble barra.
+
+### `node_modules` bloqueado durante `npm install`
+
+- **Sintoma:** `npm install` y `npm ci` fallan con `EPERM: rmdir node_modulescorn` y dejan `node_modules` a medias (sin `.bin`).
+- **Causa:** carpetas de `node_modules` que el sistema no deja borrar (bloqueo ya conocido en esta maquina).
+- **Solucion:** renombrar `node_modules` (el renombrado si se permite), sacarlo del repo y ejecutar `npm ci` sobre una carpeta nueva.
+
+## 2026-12-05 - V-03.03 - Revision de seguridad: 13 hallazgos de la checklist "Securituy app.txt"
+
+Revision de la aplicacion contra la checklist `Securituy app.txt` (2026-12-05). Salieron 13 hallazgos y todos estan corregidos en esta sesion. No hay migraciones de esquema: el modelo y el snapshot de EF no cambian. Ningun hallazgo era una fuga de datos ya explotada; eran superficie de la API y de la sesion que no cumplian el criterio de la lista. Se deja constancia de los que no se cambian por decision ya registrada (asimetria de tiempo en el login, rate limit en memoria, derechos de borrado y exportacion de datos personales, volcados que dependen de BitLocker, duracion de 1 h del access token y los fallos abiertos de RLS del 2026-11-25).
+
+### Tokens de integracion: un token borrado seguia autenticando
+
+- **Sintoma:** al borrar un token de integracion, el token seguia valido hasta que expiraba la cache del token activo (20 s), y despues ya no se podia revocar: el registro borrado no admitia revocacion.
+- **Causa:** `DELETE /api/integraciones/tokens/{id}` solo hacia soft delete del token. La cache de autenticacion de integraciones se invalidaba solo por TTL, y la revocacion era un camino distinto del borrado.
+- **Solucion:** el borrado revoca ademas el token (`Estado = Revocado`, `FechaRevocacion`) e invalida la cache del token activo en la misma operacion. Revocar y borrar dejan de ser dos caminos con resultados distintos.
+- **Verificacion:** `SeguridadV03Tests.cs` y casos nuevos en `IntegracionesControllerTests`.
+
+### Permisos: la superficie de la API era mas ancha que la interfaz
+
+- **Sintoma:** cuatro desviaciones entre lo que la interfaz permite y lo que acepta la API: omitir lineas en el desglose (las borra logicamente) solo con permiso de edicion; `GET /api/ia/config` accesible sin `PuedeUsarIa`; el marcado de Revision aceptaba extractos que los listados rechazan; y los listados sin `cuentaId` mostraban cuentas inactivas y titulares borrados logicamente.
+- **Causa:** los permisos se comprobaban en la interfaz y en el servicio, pero no en todos los caminos del controlador, y cada listado repetia sus criterios de filtro en dos ramas (`cuentaId` y sin `cuentaId`).
+- **Solucion:** el desglose comprueba `puede_eliminar_lineas` contra las lineas que el envio omite; `GET /api/ia/config` exige usuario activo y `PuedeUsarIa` (403 si no); `EsExtractoElegibleAsync` centraliza el criterio de elegibilidad y lo comparten el listado, el marcado y `VerificarDevolucionAsync`; y los listados sin `cuentaId` aplican el mismo filtro de cuentas inactivas y titulares borrados que los que llevan `cuentaId`.
+- **Verificacion:** `SeguridadV03Tests.cs`, `IaControllerConfigPermisosTests.cs` y casos nuevos en `ExtractosControllerTests` y `RevisionServiceTests`. Cambio de comportamiento a tener en cuenta: una comision positiva ya no se puede marcar por API; la interfaz nunca lo permitia.
+
+### Datos de cuenta: numero de cuenta sin enmascarar y oraculo de existencia
+
+- **Sintoma:** `GET /api/cuentas/{id}` devolvia el `numero_cuenta` en claro a cualquier usuario con lectura, mientras el IBAN si se enmascaraba. Y `PATCH /api/cuentas/{id}/notas` devolvia 404 o 403 segun existiera o no el recurso, lo que permite deducir la existencia de una cuenta.
+- **Causa:** el enmascarado de `PiiMasking` se aplicaba solo al IBAN, y en las notas la comprobacion de existencia precedia a la de acceso.
+- **Solucion:** `numero_cuenta` se enmascara con `PiiMasking.MaskNumeroCuenta` para los no administradores, con el mismo criterio que el IBAN; y en las notas la comprobacion de acceso va antes que la de existencia.
+- **Verificacion:** casos nuevos en `CuentasControllerTests` y `CuentasControllerAutorizacionNotasTests`.
+
+### Sesiones: no habia cierre por inactividad
+
+- **Sintoma:** una sesion abandonada no se cerraba nunca por si sola. El limite de 30 dias (`JwtSettings:MaxSessionDays`) es de vida total, no de inactividad, y el access token de 1 h se renovaba sin limite mientras el navegador siguiera abierto.
+- **Causa:** no existia un umbral de inactividad en el servidor: la renovacion del refresh token no miraba cuando se habia rotado por ultima vez.
+- **Solucion:** timeout de inactividad en el servidor con la clave nueva `JwtSettings:IdleTimeoutMinutes` (120 por defecto). Si el refresh token no se rota dentro de ese plazo, el refresh se rechaza con 401, la sesion se revoca y se audita `SessionExpired` con motivo `inactividad`. El valor se acota por abajo a la vida del access token + 5 min (`GetIdleTimeout`), para no cortar a quien solo renueva cuando caduca su access token.
+- **Verificacion:** `SeguridadV03Tests.cs` y `AppsettingsValidezTests`, que comprueba la clave nueva en `appsettings.json`.
+
+### MFA y contrasenas
+
+- **Sintoma:** el dispositivo MFA confiable duraba 90 dias; una contrasena podia pasar de 72 bytes y el exceso se ignoraba en silencio; una contrasena fijada por un administrador no obligaba a cambiarla; y un administrador podia revocar su propio MFA o el del unico administrador activo.
+- **Causa:** el limite de 72 bytes (el real de bcrypt) no se comprobaba en la validacion de contrasenas; la confianza del dispositivo se fijaba a 90 dias; el campo `PrimerLogin` no se forzaba al cambiar la contrasena desde la administracion de usuarios; y la revocacion de MFA no tenia esas dos guardas.
+- **Solucion:** `SecurityConfigurationDefaults.MfaRememberDeviceDays` pasa a 60 (los dispositivos ya confiados conservan su caducidad anterior); `SecurityPolicy.MaxPasswordBytes = 72` con medicion en bytes UTF-8, que es como los cuenta bcrypt, y mensaje de error con el limite en bytes; `PUT /api/usuarios/{id}` con `password_nueva` fuerza siempre `PrimerLogin = true`; y `POST /api/usuarios/{id}/mfa/revocar` rechaza el caso del propio usuario y el del ultimo administrador activo.
+- **Verificacion:** `SeguridadV03Tests.cs`; `AuthServiceTests` actualizado de 90 a 60 dias para el dispositivo confiable.
+
+### Rate limiting y registros
+
+- **Sintoma:** `GET /api/ia/modelos` y `GET /api/sistema/version-disponible` llamaban a servicios externos sin limite propio. Y la redaccion de PII podia devolver el valor original si un regex agotaba su tiempo, mientras el endpoint anonimo de telemetria escribia email e IBAN sin redactar en `mensaje`, `path`, `timestamp`, `stack` y `componentStack`.
+- **Causa:** la politica `expensive` (`atlas-expensive`) existia pero no cubria estos dos endpoints; y `LogScrubber.RedactPii` no capturaba `RegexMatchTimeoutException`, ademas de no poder ajustar el tope de longitud al del llamante.
+- **Solucion:** los dos endpoints quedan bajo la politica `expensive`. `RedactPii` falla cerrado (devuelve `[REDACTED: timeout de redaccion]`) y admite un `maxLength`; la telemetria anonima redacta los cinco campos antes de escribir en el log.
+- **Verificacion:** casos nuevos en `LogScrubberTests` y `TelemetriaControllerTests`.
+
+### Incidencias de entorno de la sesion
+
+- **Sintoma:** `npm install` fallaba con `EPERM` al borrar `node_modules/react-router`; `dotnet restore` fallaba con access denied al escribir `obj/*.nuget.g.props`; `-p:UseAppHost=false` no era valido para el proyecto de tests xunit v3; y `dotnet test --filter` se ignoraba con `MTP0001`.
+- **Causa:** `node_modules` y `obj/` del repo tienen el ACL de otra cuenta y hay bloqueos del sistema de archivos en Windows. El proyecto de tests usa Microsoft Testing Platform, que no entiende `--filter` de VSTest, y `-p:UseAppHost=false` no aplica a un ejecutable de tests que no genera apphost.
+- **Solucion:** la actualizacion de dependencias se hizo solo sobre el lockfile con `npm install --package-lock-only` (falta un `npm ci` en una maquina sin el bloqueo). La compilacion y las pruebas se hicieron con `-p:ArtifactsPath=<scratch>`. Para filtrar pruebas hay que ejecutar el ejecutable de tests con `-class` en vez de `dotnet test --filter`.
+- **Verificacion:** `npm audit` sobre el lockfile: 0 vulnerabilidades. La instalacion real de `node_modules` queda pendiente.
+
+### Pendientes del bloque
+
+- Suite `AtlasBalance.API.Tests` 1431 tests sin fallos reales (14 fallos de entorno por `ArtifactsPath` fuera del repo, repetidos dentro del repo: 27/27 OK); detalle en `DOCUMENTACION_CAMBIOS.md`.
+- `npm ci` pendiente en una maquina sin el bloqueo de `node_modules`.
+- Prueba manual en la aplicacion real: cierre de sesion por inactividad, contrasena fijada por un administrador, IA oculta para un usuario sin permiso, numero de cuenta enmascarado para no administradores y revocacion de un token de integracion ya borrado.
+
+## 2026-12-04 - V-03.03 - Importacion de extractos: duplicados y continuidad del saldo (H1-H7)
+
+Siete huecos de la importacion cerrados en las fases 1 a 7 del plan H1-H7 de V-03.03 (ya implementado; el fichero del plan se borro en la limpieza de V-03.03 y queda en el historial de Git), entre los commits `a430498` y `7f90a66`. Ninguna fase anadio migraciones: el modelo y el snapshot no cambian. Verificacion del bloque: suite completa `AtlasBalance.API.Tests` con Docker, incluidos los tests `Category=Postgres`, 1416 correctos, 0 errores y 0 omitidos; `SnapshotModelDriftTests` en verde; frontend con `npm run lint` sin avisos, `npm run test:unit` 321/321 y `npm run build` correcto; `Check-VersionAlignment.ps1` correcto en V-03.03 (3.3.0).
+
+### H1 - No habia ninguna comprobacion de continuidad del saldo al importar
+
+- **Sintoma:** si falta una linea en el fichero, o entre dos importaciones, nadie avisa: el extracto se importa con el saldo roto y el error se descubre mas tarde, al cuadrar la cuenta.
+- **Causa:** `ImportacionService` no comprobaba la cadena del saldo dentro del fichero (`saldo[i] == saldo[i+1] + monto[i]`, con la linea mas reciente arriba) ni el encaje de la primera linea nueva con el ultimo saldo de la cuenta.
+- **Solucion:** `DetectarDescuadresInternos` (funcion pura, sin base de datos) recorre los pares consecutivos de filas validas y compara con tolerancia de 0,005 tras redondear a dos decimales. Las filas informativas (concepto sin fecha ni importe) se saltan y la cadena sigue; una fila invalida rompe la cadena, porque no se sabe su importe. `DetectarDescuadreConCuentaAsync` comprueba la fila frontera del fichero (la de movimiento valida mas antigua que no esta ya en la cuenta) contra el ultimo extracto vivo de la cuenta, y solo si `fecha(frontera) >= ultimo.Fecha`, para que un fichero con historico anterior no de un falso aviso. Los avisos van a nivel de fichero (`ImportacionValidarResponse.Advertencias`), no bloquean la confirmacion y no se persisten (D1). `ValidarAsync` y `BuildLoteDetalleAsync` los calculan con el mismo `ConstruirAdvertenciasFicheroAsync`, y no se emiten descuadres si ya ha saltado el aviso de orden de filas (B-17), porque serian ruido del mismo problema. Con mas de 10 descuadres sale un unico resumen; si todos encajan con el importe del signo cambiado, el mensaje es "Parece que los importes tienen el signo invertido".
+- **Verificacion:** tests de `ImportacionLote5Tests.cs` (`ValidarAsync_No_Debe_Avisar_Si_El_Saldo_Cuadra_Entre_Las_Filas`, `..._Debe_Avisar_De_Una_Linea_Omitida_Con_El_Importe_Que_Falta`, `..._Debe_Avisar_Una_Sola_Vez_Cuando_Hay_Muchos_Descuadres`, `..._Debe_Avisar_Si_Los_Importes_Tienen_El_Signo_Invertido`, los de frontera y el de redondeo) y unitarios de `DetectarDescuadresInternos` en `ImportacionServiceTests.cs`.
+- **Detalle:** `DOCUMENTACION_TECNICA.md`, seccion "Importacion: duplicados, huella v3 y continuidad del saldo".
+
+### H2 - Las lineas sin huella se duplicaban al reimportar
+
+- **Sintoma:** una linea creada a mano o importada antes de la migracion `20260510120740` se insertaba de nuevo al reimportar el mismo fichero.
+- **Causa:** la consulta de duplicados de `ConfirmarCoreAsync` exigia `ImportacionFingerprint != null` y la migracion no relleno las huellas antiguas, asi que esas lineas nunca se comparaban con el fichero.
+- **Solucion:** `DetectarDuplicadosPorContenidoAsync` compara por contenido (fecha, monto, saldo y concepto normalizado) las filas del fichero que no coincidieron por huella contra las lineas vivas de la cuenta que tampoco tienen huella. El saldo forma parte de la clave a proposito: una linea tecleada a mano puede tener un saldo distinto del del banco, y es preferible importar de mas y verlo en el aviso de continuidad que perder un movimiento. Un contador por clave consume las ocurrencias de una en una, de modo que un fichero con dos filas identicas solo marca la primera. Sin backfill de huellas en la base de datos (D3): la linea manual conserva su huella nula y la fila del fichero simplemente no se inserta.
+- **Verificacion:** tests en `ImportacionServiceTests.cs`: `ConfirmarAsync_Should_Not_Import_A_Row_That_Matches_A_Manual_Line_Without_Fingerprint`, `..._Should_Import_A_Row_When_The_Manual_Line_Has_A_Different_Balance`, `..._Should_Import_Only_One_Row_When_A_Manual_Line_Matches_Two_Repeated_Rows` y `..._Should_Import_A_Row_When_The_Manual_Line_Is_SoftDeleted`.
+
+### H3 - Restaurar devolvia 500 cuando la huella ya existia
+
+- **Sintoma:** si la linea se reimporto mientras estaba en la papelera, `Restaurar` devolvia 500 en vez de un conflicto explicable.
+- **Causa:** `ExtractosController.Restaurar` guardaba la entidad sin capturar la violacion del indice unico parcial `ix_extractos_cuenta_id_importacion_fingerprint`. Es un conflicto de negocio (ya existe un movimiento igual), no un fallo del servidor.
+- **Solucion:** `Restaurar` captura el `DbUpdateException` y comprueba el `SqlState` 23505 de PostgreSQL (`PostgresErrorCodes.UniqueViolation`), que cubre el indice de huella y tambien el de `fila_numero`. En ese camino desvincula la entidad para no dejar el `DbContext` sucio con un guardado a medias y devuelve 409 con un mensaje que explica que ya existe un movimiento igual en la cuenta. No se escribe auditoria, porque no hubo cambio.
+- **Verificacion:** `Restaurar_Devuelve409_CuandoElGuardadoChocaConUnaViolacionDeIndiceUnico` (InMemory, con un interceptor que lanza el mismo `DbUpdateException` que Npgsql, porque el provider InMemory no crea indices unicos) y los dos tests de la clase `ExtractosRestaurarPostgresTests`, en el mismo fichero, que comprueban el caso contra PostgreSQL real con el indice parcial activo.
+
+### H4 - Los duplicados solo se veian despues de confirmar
+
+- **Sintoma:** el 409 de confirmacion decia "vuelve a validar para ver los duplicados", pero validar no los mostraba: la deteccion vivia dentro de `ConfirmarCoreAsync`.
+- **Causa:** `ImportacionValidarResponse` no exponia que filas ya estaban en la cuenta, asi que la vista previa no podia avisar.
+- **Solucion:** la deteccion se extrajo de `ConfirmarCoreAsync` al helper `DetectarIndicesDuplicadosAsync`, que usan `ValidarAsync`, `BuildLoteDetalleAsync` y la propia confirmacion, para que la vista previa y la confirmacion no puedan discrepar. `ImportacionValidarResponse` gana `indices_duplicados` (snake_case) y la tabla de validacion marca esas filas con la etiqueta "Ya importada". El 409 de huella unica dice ahora "Otra importacion registro algunos de estos movimientos mientras confirmabas. Vuelve a validar: las filas ya importadas apareceran marcadas".
+- **Verificacion:** `ValidarAsync_Should_Return_The_Indices_Of_The_Rows_Already_Imported` y `..._Already_Imported_In_A_Previous_Import` en `ImportacionServiceTests.cs`, y `frontend/tests/importacionDuplicados.test.ts` para el helper de etiqueta y clase.
+
+### H5 - El concepto solo normalizaba espacios
+
+- **Sintoma:** un cambio de mayusculas o acentos en el banco ("Comision" frente a "COMISION") duplicaba el movimiento.
+- **Causa:** `NormalizeTextForFingerprint` solo hacia trim y colapso de espacios, asi que el concepto entraba en la huella tal cual venia del banco.
+- **Solucion:** `NormalizeConceptoForFingerprintV3` normaliza el concepto con mayusculas (`ToUpperInvariant`) y sin diacriticos (`Normalize(FormD)`, se descartan los caracteres de categoria `NonSpacingMark` y se vuelve a `FormC`), y `BuildImportFingerprint` pasa al prefijo `v3|`. El prefijo del contenido (`content-v1|`) se mantiene: cambiarlo invalidaria todas las huellas guardadas, no solo las del concepto. Durante la transicion se comparan las dos huellas, la v3 y la v2 historica (`BuildLegacyImportFingerprintsV2`), de modo que las filas ya guardadas se reconocen igual; la huella que se inserta es siempre la v3 y las v2 guardadas no se reescriben. La comparacion por contenido usa la v3 del concepto en los dos lados.
+- **Verificacion:** `ConfirmarAsync_Should_Detect_As_Duplicate_A_Row_Whose_Concept_Changes_Case_And_Accents`, `..._Stored_With_The_Legacy_V2_Fingerprint` y `..._Should_Store_The_New_Fingerprints_With_The_V3_Version` en `ImportacionServiceTests.cs`.
+
+### H6 - El contador de ocurrencia dependia de la seleccion
+
+- **Sintoma:** si se deseleccionaba la primera de dos filas identicas, las huellas cambiaban y una importacion posterior duplicaba o fallaba.
+- **Causa:** `ConfirmarCoreAsync` calculaba la ocurrencia sobre las filas seleccionadas y `CrearLoteAsync` sobre las validas: dos caminos distintos para el mismo numero.
+- **Solucion:** `ConfirmarCoreAsync` calcula `BuildImportFingerprints` sobre `validationRows.Where(r => r.Valida)` y despues se queda con las seleccionadas, igual que `CrearLoteAsync`. El hash de lote (`BuildImportBatchHash`) sigue cubriendo solo las seleccionadas. Con todas las filas seleccionadas, el caso normal, las huellas no cambian: solo cambian en importaciones parciales con filas repetidas, que es el riesgo asumido de esta fase.
+- **Verificacion:** `ConfirmarAsync_Should_Not_Change_The_Occurrence_When_Only_One_Repeated_Row_Is_Selected` en `ImportacionServiceTests.cs`.
+
+### H7 - Los lotes no tomaban el lock por cuenta
+
+- **Sintoma:** dos lotes solapados de la misma cuenta no se duplicaban (lo impedia el indice unico), pero el segundo fallaba con un 409 confuso en vez de omitir los duplicados.
+- **Causa:** `ConfirmarLoteAsync` abre su propia transaccion, asi que `ConfirmarCoreAsync` veia `ownsTransaction = false` y no tomaba el advisory lock por cuenta: las dos confirmaciones leian las mismas huellas a la vez.
+- **Solucion:** el lock por cuenta se separa de la transaccion. La transaccion propia se abre solo si `ownsTransaction`, y el `pg_advisory_xact_lock` se toma siempre que la base de datos sea relacional. Como el lock es scoped a la transaccion en curso, dentro de la transaccion del lote se libera con su commit o su rollback. El orden de locks es siempre LOTE y despues CUENTA (`ConfirmarLoteAsync` toma primero el del lote con `pg_try_advisory_xact_lock`, fail-closed con 409), y ningun otro camino toma el lock de lote, asi que no hay ciclo de deadlock. Con el lock, el segundo lote espera al primero, lee las huellas ya insertadas y omite los duplicados. No cambia la semantica de `ownsTransaction` y los `catch` de violacion de indice unico siguen como red de seguridad para una carrera real.
+- **Verificacion:** `Dos_Lotes_Solapados_De_La_Misma_Cuenta_Confirmados_En_Paralelo_No_Duplican_Filas` en `ImportacionLote5PostgresTests.cs` (necesita Docker). Sin el lock por cuenta el test falla con 409 por violacion del indice unico.
+
+### Pendientes del bloque
+
+- Pruebas manuales en el entorno de desarrollo con `Start-Dev.ps1`: reimportar el mismo extracto (todo "Ya importada"), quitar una linea del medio (aviso con el importe exacto), saltarse un extracto intermedio (aviso de frontera), crear una linea manual identica a la del banco (marcada como duplicada) y borrar, reimportar y restaurar (409 con mensaje claro).
+- Formato de los importes en los mensajes de continuidad: hoy se formatean con cultura invariante ("30.5") mientras la tabla muestra formato europeo. Decision de producto pendiente.
+- Riesgo de producto: con el mapeo de una columna y un banco que exporte importes sin signo, todos los pagos rompen la cadena. El aviso de "signo invertido" tiene prioridad sobre el resumen de mas de 10 descuadres, pero solo salta si el patron es exacto; si no, salen avisos de "linea omitida".
+- Riesgo residual R4: una fila guardada con huella v2 cuyo concepto cambio de mayusculas o acentos no se detecta por v2, porque la huella v2 no normaliza el concepto. La v3 solo reconoce lo que se inserto con v3.
+- El lock por cuenta es bloqueante y sin timeout: un alta manual, una reversion o un plazo fijo de la misma cuenta pueden esperar a una importacion en curso.
+- Los tests de importacion se ejecutaron con carpetas de artefactos propias (`.tmp-obj` y `.tmp-bin`, ignoradas por Git) porque el `obj/` y el `bin/` por defecto del repo pertenecen a otra cuenta.
+
+## 2026-11-25 - V-03.03 - MiniMax indica que faltan datos para responder
+
+- **Sintoma reportado:** al consultar la IA con MiniMax, el chat indica que no encuentra los datos de la solicitud.
+- **Hallazgos:** la llamada externa separaba pregunta y contexto financiero en dos turnos consecutivos de usuario. Ademas, MiniMax M3 recibia `thinking.type = enabled` al activar el pensamiento, aunque el contrato documenta `adaptive`.
+- **Correccion:** se unen los dos bloques en el mismo turno de MiniMax y se usa `adaptive` para activar el pensamiento en M3.
+- **Verificacion:** ocho casos reproducidos antes del cambio con un proveedor simulado y 122 pruebas de IA correctas tras la correccion.
+- **Pendiente:** confirmar la causa del mensaje original y repetir la consulta en una instalacion actualizada con MiniMax real. No se encontro un codigo coincidente en los logs consultados.
+
+## 2026-11-25 - V-03.03 - Revision sin carga y avisos de maker-checker bloqueados por RLS
+
+### Revision no carga para Gerente o Empleado (timeout de 15 s)
+
+- **Error:** Revision (comisiones y seguros) no cargaba para usuarios Gerente o Empleado. El frontend mostraba "No se puede conectar con el servidor" tras 15 s. Con admin funcionaba.
+- **Causa:** la politica `revision_extracto_estados_write` era FOR ALL, asi que PostgreSQL la aplicaba tambien en SELECT. Revision hace LEFT JOIN a REVISION_EXTRACTO_ESTADOS, y en scope 'revision' cada fila evaluaba `can_review_extracto` (4 joins y HMAC del contexto). Con 20.000 movimientos, el count(*) superaba los 15 s. Sin `ANALYZE`, ademas, el planificador elegia un nested loop de 138 s.
+- **Solucion:** migracion `20261125090000_OptimizeRevisionRlsPermissionChecks`. La lectura usa un conjunto de cuentas legibles MATERIALIZED (patron de `20260921090000`); la escritura se separa en INSERT, UPDATE y DELETE; se hace `ANALYZE` de las cinco tablas implicadas. Es idempotente.
+- **Verificacion:** PostgreSQL 16 con Testcontainers y 20.000 movimientos. Antes: timeout de 8 s, y mas de 400 s si se dejaba terminar. Despues: Gerente 761 ms, Empleado 852 ms. Test nuevo `RowLevelSecurityRevisionTests.cs`.
+- **Produccion:** el 23/11 se aplico a mano una variante con ID `20261123090000`, que no existe en el repo. La migracion nueva tiene otro ID, asi que la proxima actualizacion converge. `Migrate()` ignora la fila manual del historial.
+- **Pendiente:** tras desplegar, comparar `pg_policies` de produccion y confirmar con una sesion real de Gerente.
+
+### Gerentes no pueden importar movimientos (error al confirmar el lote)
+
+- **Error:** un Gerente no podia confirmar un lote de importacion. La API respondia con "No se pudo confirmar la importacion" y se revertia todo el lote.
+- **Causa:** `ImportacionService.ConfirmarLoteAsync` inserta un aviso `maker_checker_importacion` en NOTIFICACIONES_ADMIN dentro de la transaccion del lote, cuando el creador y el confirmador son el mismo usuario. La unica politica de esa tabla, `notificaciones_admin_admin` (FOR ALL, solo admin o system), rechazaba el INSERT con 42501.
+- **Evidencia:** log de PostgreSQL de produccion del 23/11 a las 17:24:35 y 17:24:49: "el nuevo registro viola la politica de seguridad de registros para la tabla NOTIFICACIONES_ADMIN".
+- **Afectados por el mismo fallo:**
+  - Conciliacion (`maker_checker_conciliacion`): el confirmar fallaba.
+  - Exportacion manual de un Gerente (`EXPORTACION`).
+  - Avisos de integracion `integration_new_origin`: daba 500 en la primera peticion desde una IP nueva y perdia la auditoria.
+  - `integration_rate_limit`: se perdia en silencio.
+- **Solucion:** migracion `20261125091000_AllowUserAdminNotificationInserts`, con la politica `notificaciones_admin_insert_user`. Es solo INSERT, exige `leida = false` y limita los tipos: usuario autenticado a los tres tipos de negocio; token de integracion a los dos avisos de integracion. No da SELECT, UPDATE ni DELETE a no admins. `notificaciones_admin_admin` queda intacta.
+- **Verificacion:** test nuevo `RowLevelSecurityAdminNotificationTests.cs`. Cubre CrearLote y ConfirmarLote como Gerente de extremo a extremo (falla sin la politica, pasa con ella), Conciliacion y la denegacion de tipos no permitidos, `leida = true`, contexto sin firmar y lecturas.
+
+## 2026-11-25 - V-03.03 - Dependabot y CodeQL
+
+- Dependabot #41. `typescript-estree` resolvia `minimatch` 10.2.6, vulnerable a amplificacion de patrones durante el procesamiento de globs. Tras actualizar `typescript-eslint`, la instalacion limpia resuelve 11.0.8 y `npm audit` devuelve cero vulnerabilidades.
+- CodeQL #17, #23–#25, #36–#37 y #42–#43. La traza de datos de entrada pasaba por `LogScrubber.Scrub`. La rama antigua para cadena vacia devolvia directamente el argumento, y el YAML anterior no estaba en un pack detectable y declaraba propagacion de taint. El nuevo pack modela el saneamiento y la funcion solo devuelve texto procesado o nulo.
+- CodeQL #22 y #41. La traza alcanzaba el espejo mediante un identificador de entidad `Guid?`. Ese valor tipado no podia producir saltos de linea. Ahora se formatea y sanea antes de registrar. La revision tambien detecto que Windows Event Log copiaba la cabecera de navegador en bruto. Se ha retirado esa cabecera de ambos espejos.
+- CodeQL #40. La regla identifico las constantes `PasswordChanged` y `PasswordReset` por nombre. Sus valores eran codigos de evento, sin credenciales. Se actualizan sus nombres C# y permanecen los valores de auditoria y sus consumidores.
+- CodeQL #44. El analizador detecto una condicion sobre la ruta HTTP que habilitaba la exencion de limitacion para la sonda de vida. El endpoint solo devuelve un estado estatico. Su exencion se mueve a los metadatos del endpoint para asociarla con el manejador registrado.
+
+## 2026-11-25 - V-03.03 - Actualizacion a V-03.02 desde la UI rechazada por el Watchdog (CORREGIDO EN CODIGO)
+
+### 502 "Watchdog rechazo la actualizacion" al actualizar produccion desde la UI
+
+- **Error:** el 2026-11-23, la actualizacion de produccion a V-03.02 desde la UI termino en 502 con el mensaje "Watchdog rechazo la actualizacion". La actualizacion manual con `update.ps1` tambien fallo.
+- **Causa:** `UpdateSecurity:ReleaseSigningPublicKeyPem` estaba vacia en la configuracion del Watchdog de produccion. El actualizador buscaba la clave en `api\appsettings.Production.json.template`, que `dotnet publish` no publica (`CopyToPublishDirectory="Never"`, intencionado). El rechazo llegaba sin codigo, asi que la API solo podia mostrar el error generico.
+- **Causas secundarias en los scripts:**
+  - `update.ps1` pasaba `-InstallPath` como valor posicional al hacer splatting de un array.
+  - La cuenta por defecto del Watchdog, `AtlasBalanceWatchdogSvc`, tiene 23 caracteres y Windows admite 20.
+  - `"${ApiAccount.ComputerPrincipal}"` dentro de las ACL producia un principal vacio.
+  - La lectura de `secedit /export` comparaba nombres de cuenta con SIDs y la reescritura de `SeServiceLogonRight` perdia entradas.
+  - Los ajustes manuales hechos en produccion el 2026-09-26 nunca llegaron a Git. El propio ajuste asignaba un objeto a `$apiServiceAccount`, que colisiona sin distinguir mayusculas con el parametro `[string]$ApiServiceAccount` y dejaba el principal vacio.
+- **Solucion:**
+  - Watchdog: los rechazos de `POST /watchdog/actualizar-app` devuelven `{ code, error }` (409 para `operation_in_progress`, 422 para los codigos de clave, integridad, rutas, modo y preparacion, 400 para `invalid_request`) y se registran sin rutas ni material de clave. `GET /watchdog/estado` incluye `update_readiness`.
+  - API: traduce los codigos a mensajes en espanol. El preflight bloquea si la clave del Watchdog falta, no es valida o su huella no coincide con la de la API. Si el Watchdog es anterior y no envia los campos, no bloquea y se muestra el error generico de siempre.
+  - Scripts: hashtable `Get-UpdaterArguments` con splatting por nombre; cuenta por defecto `AtlasBalanceWdogSvc`; `Resolve-AtlasServiceAccountName` prefiere la cuenta con la que ya corren los servicios; resolucion de nombres a SIDs en `secedit`; `$(...)` en lugar de `"${...}"`; variables renombradas a `$apiServicePrincipal` y `$watchdogServicePrincipal`, con test AST.
+  - `Repair-AtlasServiceIdentities`: todas las validaciones se hacen antes de cambiar contrasenas. Si un paso posterior falla, los servicios que corrian con esa cuenta se vuelven a registrar con la nueva credencial y el error se relanza.
+  - Clave de firma: `Get-PackagedReleasePublicKey` usa la plantilla empaquetada y, si no existe, la clave oficial embebida (`Get-AtlasDefaultReleaseSigningPublicKeyPem` en `ServiceSecurity.ps1`), la misma que usa Instalar. No se usa la configuracion instalada, para que la comprobacion del Watchdog sea independiente.
+- **Verificacion:** pruebas de regresion nuevas en `ServiceSecurity.Tests.ps1`, incluidas en CI, y pruebas nuevas de API y Watchdog para codigos y preflight. Sin verificar: actualizacion end-to-end desde la UI, ACL, `secedit` y cuentas reales en Windows.
+- **Detalle:** `DOCUMENTACION_TECNICA.md`, seccion "V-03.03 - Contrato de actualizacion del Watchdog".
+
 ## 2026-11-22 - V-03.02 - Cierre de M-9 (deriva modelo/snapshot/esquema)
 
 ### Deriva entre modelo EF, snapshot y esquema real (CORREGIDO)
@@ -3629,7 +3855,7 @@ mismo dia tras verificacion en codigo. Detalle de cada uno:
 
 ## 2026-06-09 - V-02-02 - Captura Playwright de mockup HTML bloqueada por navegador no instalado
 
-- Contexto: validacion visual del mockup `Documentacion/Diseno/mockups/atlas-balance-post-uiux-v02-02.html`.
+- Contexto: validacion visual del mockup `Documentacion/Diseno/mockups/atlas-balance-post-uiux-v02-02.html` (fichero borrado del repositorio en la limpieza de V-03.03).
 - Incidencia:
   - `npm.cmd exec playwright -- screenshot ...` fallo porque no existe `C:\Users\usuario\AppData\Local\ms-playwright\chromium_headless_shell-1217\chrome-headless-shell-win64\chrome-headless-shell.exe`.
   - Playwright sugirio instalar browsers con `npx playwright install`.
@@ -5734,7 +5960,7 @@ mismo dia tras verificacion en codigo. Detalle de cada uno:
 ## 2026-07-16 - V-02.06 - CodeQL js/xss-through-dom en mockup HTML (LB-CODEQL-014, CERRADO)
 
 - **Contexto:** el escaneo CodeQL reporto `js/xss-through-dom` (CWE-79/116,
-  severidad high) en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html:197`.
+  severidad high) en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html:197` (fichero borrado del repositorio en la limpieza de V-03.03).
   El patron `DOMParser + replaceWith` reinterpreta HTML como DOM y abre la
   puerta a XSS si `template` viene de entrada no confiable.
 - **Causa:** regla CodeQL no distingue mockups estaticos de codigo de
@@ -6082,7 +6308,7 @@ mismo dia tras verificacion en codigo. Detalle de cada uno:
 
 - **Contexto:** tras subir el fix V-02.06 (commit `11a56c3`), el panel de GitHub
   Code Scanning reabrio la alerta #15 `js/xss-through-dom` (CWE-79/116,
-  severidad high) en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html:196`.
+  severidad high) en `Documentacion/Diseno/mockups/atlas-balance-redesign-v02-02.html:196` (fichero borrado del repositorio en la limpieza de V-03.03).
   La alerta #14 (mismo fichero, misma linea) aparecia como `fixed` pero
   realmente solo se anadio una suppression que CodeQL no reconocio: el
   comentario quedo **debajo** de la linea del alert, no en la linea

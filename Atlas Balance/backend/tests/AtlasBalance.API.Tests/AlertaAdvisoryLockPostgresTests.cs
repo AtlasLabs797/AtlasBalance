@@ -350,27 +350,4 @@ public sealed class AlertaAdvisoryLockPostgresTests
             CancellationToken cancellationToken)
             => Task.CompletedTask;
     }
-
-    private sealed class NoOpAuditService : IAuditService
-    {
-        public Task LogAsync(
-            Guid? usuarioId,
-            string tipoAccion,
-            string? entidadTipo,
-            Guid? entidadId,
-            HttpContext httpContext,
-            string? detallesJson,
-            CancellationToken cancellationToken)
-            => Task.CompletedTask;
-
-        public Task LogAsync(
-            Guid? usuarioId,
-            string tipoAccion,
-            string? entidadTipo,
-            Guid? entidadId,
-            string? ipAddress,
-            string? detallesJson,
-            CancellationToken cancellationToken)
-            => Task.CompletedTask;
-    }
 }

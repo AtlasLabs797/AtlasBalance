@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AtlasBalance.API.Constants;
@@ -6,6 +7,12 @@ namespace AtlasBalance.API.Constants;
 public static class SecurityPolicy
 {
     public const int MinPasswordLength = 12;
+
+    /// <summary>
+    /// V-03.03: limite real de bcrypt. Todo lo que pase de 72 bytes UTF-8 se
+    /// descarta al hashear, asi que se rechaza antes de guardar.
+    /// </summary>
+    public const int MaxPasswordBytes = 72;
 
     // V-02-07: la lista se reescribio porque `TryValidatePassword` comprueba la longitud
     // minima (MinPasswordLength = 12) ANTES de comparar contra esta lista, asi que
@@ -132,6 +139,18 @@ public static class SecurityPolicy
         if (string.IsNullOrWhiteSpace(password) || password.Length < MinPasswordLength)
         {
             error = $"La contraseña debe tener al menos {MinPasswordLength} caracteres";
+            return false;
+        }
+
+        // V-03.03: bcrypt solo considera los primeros 72 bytes de la contrasena, asi
+        // que cualquier byte por encima se ignora en silencio al hashear: dos
+        // contrasenas distintas con el mismo prefijo de 72 bytes tendrian el
+        // mismo hash. Se mide sobre `password` (la cadena cruda, que es la que se
+        // pasa a BCrypt.HashPassword), no sobre la version recortada que usan las
+        // comprobaciones de patrones de abajo.
+        if (Encoding.UTF8.GetByteCount(password) > MaxPasswordBytes)
+        {
+            error = $"La contrasena no puede superar {MaxPasswordBytes} bytes (unos {MaxPasswordBytes} caracteres sin acentos).";
             return false;
         }
 

@@ -20,7 +20,6 @@ public interface IImportacionService
     Task<PaginatedResponse<ImportacionLoteResponse>> ListarLotesAsync(Guid usuarioId, string rol, Guid? cuentaId, int page, int pageSize, string sortBy, string sortDir, CancellationToken cancellationToken);
     Task<ImportacionLoteDetalleResponse> CrearLoteAsync(Guid usuarioId, string rol, ImportacionLoteCrearRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionLoteDetalleResponse> ObtenerLoteAsync(Guid usuarioId, string rol, Guid id, CancellationToken cancellationToken);
-    Task<PaginatedResponse<ImportacionLoteFilaResponse>> ListarLoteFilasAsync(Guid usuarioId, string rol, Guid id, int page, int pageSize, string sortBy, string sortDir, CancellationToken cancellationToken);
     Task<ImportacionConfirmarResponse> ConfirmarLoteAsync(Guid usuarioId, string rol, Guid id, ImportacionLoteConfirmarRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionLoteResponse> RevertirLoteAsync(Guid usuarioId, string rol, Guid id, ImportacionLoteRevertirRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionPlazoFijoMovimientoResponse> RegistrarMovimientoPlazoFijoAsync(Guid usuarioId, string rol, ImportacionPlazoFijoMovimientoRequest request, HttpContext httpContext, CancellationToken cancellationToken);
@@ -40,9 +39,21 @@ public sealed class ImportacionService : IImportacionService
     // gigante: memoria, tiempo de transaccion, locks y rollback todo proporcionales.
     private const int TamanoBloqueInsercion = 1_000;
 
+    // R2 (plan de duplicados): las listas que van a un Contains en SQL se
+    // trocean en bloques. PostgreSQL admite como maximo 65.535 parametros por
+    // consulta y la doble comparacion de huellas (v2 + v3) duplica la lista de
+    // candidatos: sin trocear, un fichero grande revienta la consulta.
+    private const int TamanoBloqueConsulta = 1_000;
+
     // Cotas de cordura para las fechas importadas. Ver AcceptIfWithinRange.
     private const int MinImportYear = 1990;
     private const int MaxImportYear = 2100;
+
+    // H1 (Fase 2 del plan de duplicados): tolerancia de la comprobacion de
+    // continuidad del saldo. Los importes se redondean a dos decimales antes
+    // de comparar, asi que una diferencia de 0,005 o menos es ruido del
+    // redondeo del banco, no una linea que falte.
+    private const decimal ToleranciaDescuadre = 0.005m;
 
     private static readonly string[] DateFormats =
     [
@@ -164,12 +175,28 @@ public sealed class ImportacionService : IImportacionService
         var (rows, separator) = ParseRows(request.RawData, request.Separador);
         var validationRows = ValidateRows(rows, normalizedMap);
 
+        // H4 (Fase 3 del plan de duplicados): el usuario ve que filas ya estan
+        // en la cuenta antes de confirmar, no despues.
+        var indicesDuplicados = await DetectarIndicesDuplicadosAsync(
+            cuenta.Id,
+            validationRows.Where(r => r.Valida).ToList(),
+            cancellationToken);
+
+        // H1 (Fase 2) + H4 (Fase 3): los avisos del fichero entero (orden,
+        // descuadres de saldo y filas ya importadas). No bloquean.
+        var advertencias = await ConstruirAdvertenciasFicheroAsync(
+            cuenta.Id,
+            validationRows,
+            indicesDuplicados,
+            cancellationToken);
+
         return new ImportacionValidarResponse
         {
             FilasOk = validationRows.Count(r => r.Valida),
             FilasError = validationRows.Count(r => !r.Valida),
             SeparadorDetectado = HumanSeparator(separator),
-            Advertencias = DetectarOrdenDeFilas(validationRows),
+            Advertencias = advertencias,
+            IndicesDuplicados = indicesDuplicados.OrderBy(x => x).ToList(),
             Filas = validationRows,
             Errores = validationRows
                 .Where(r => !r.Valida)
@@ -207,6 +234,16 @@ public sealed class ImportacionService : IImportacionService
             query = query.Where(x => x.CuentaId == cuentaId.Value);
         }
 
+        // V-03.03: el listado SIN cuentaId no aplicaba el filtro de cuenta que si
+        // exige EnsureCuentaPermitidaAsync en la ruta con cuentaId (cuenta
+        // activa + titular activo), asi que devolvia lotes de cuentas
+        // desactivadas o de titulares borrados logicamente.
+        query = query.Where(l =>
+            _dbContext.Cuentas.Any(c =>
+                c.Id == l.CuentaId &&
+                c.Activa &&
+                _dbContext.Titulares.Any(t => t.Id == c.TitularId && t.DeletedAt == null)));
+
         if (!isAdmin)
         {
             query = query.Where(l =>
@@ -235,14 +272,11 @@ public sealed class ImportacionService : IImportacionService
             .Where(x => cuentaIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, cancellationToken);
 
-        return new PaginatedResponse<ImportacionLoteResponse>
-        {
-            Data = lotes.Select(x => MapLote(x, cuentas.TryGetValue(x.CuentaId, out var c) ? c.Nombre : null, cuentas.TryGetValue(x.CuentaId, out var cv) ? cv.Divisa : null)).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        };
+        return PaginatedResponseFactory.Create(
+            lotes.Select(x => MapLote(x, cuentas.TryGetValue(x.CuentaId, out var c) ? c.Nombre : null, cuentas.TryGetValue(x.CuentaId, out var cv) ? cv.Divisa : null)).ToList(),
+            total,
+            page,
+            pageSize);
     }
 
     public async Task<ImportacionLoteDetalleResponse> CrearLoteAsync(
@@ -300,7 +334,7 @@ public sealed class ImportacionService : IImportacionService
             CuentaId = cuenta.Id,
             UsuarioCreadorId = usuarioId,
             TipoOrigen = NormalizeTipoOrigen(request.TipoOrigen),
-            NombreArchivo = NormalizeOptionalText(request.NombreArchivo),
+            NombreArchivo = TextNormalization.NormalizeOptionalText(request.NombreArchivo),
             TamanioBytes = declaredSize,
             Sha256 = rawHash,
             Separador = HumanSeparator(separator),
@@ -471,51 +505,6 @@ public sealed class ImportacionService : IImportacionService
         return await BuildLoteDetalleAsync(lote, cuenta.Nombre, cuenta.Divisa, cancellationToken);
     }
 
-    public async Task<PaginatedResponse<ImportacionLoteFilaResponse>> ListarLoteFilasAsync(
-        Guid usuarioId,
-        string rol,
-        Guid id,
-        int page,
-        int pageSize,
-        string sortBy,
-        string sortDir,
-        CancellationToken cancellationToken)
-    {
-        var lote = await _dbContext.ImportacionLotes.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-        if (lote is null)
-        {
-            throw new ImportacionException("Lote no encontrado", StatusCodes.Status404NotFound);
-        }
-
-        await EnsureCuentaPermitidaAsync(usuarioId, rol, lote.CuentaId, UserAccessAction.Ver, cancellationToken);
-
-        // R-3 (seccion 9): el listado de filas pasa a paging. Antes devolvia el
-        // lote entero (hasta 50.000 filas) en un unico array.
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 500);
-
-        var query = _dbContext.ImportacionLoteFilas
-            .AsNoTracking()
-            .Where(x => x.LoteId == id);
-
-        // El total cuenta TODAS las filas del lote, no solo las de la pagina.
-        var total = await query.CountAsync(cancellationToken);
-        var desc = string.Equals(sortDir, "desc", StringComparison.OrdinalIgnoreCase);
-        var filas = await ApplyLoteFilaSorting(query, sortBy, desc)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync(cancellationToken);
-
-        return new PaginatedResponse<ImportacionLoteFilaResponse>
-        {
-            Data = filas.Select(MapLoteFila).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        };
-    }
-
     // R-3 (seccion 9): ordenacion de los lotes del historial. El caso por
     // defecto es fecha de creacion descendente, el que ya devolvia el listado.
     private static IOrderedQueryable<ImportacionLote> ApplyLoteSorting(IQueryable<ImportacionLote> query, string sortBy, bool desc)
@@ -541,27 +530,6 @@ public sealed class ImportacionService : IImportacionService
         // lotes con la misma fecha de creacion pueden aparecer en paginas
         // distintas o ser omitidos.
         return ((IOrderedQueryable<ImportacionLote>)ordered).ThenBy(x => x.Id);
-    }
-
-    // R-3 (seccion 9): ordenacion de las filas de un lote. El caso por
-    // defecto es el indice ascendente, el que ya devolvia el listado.
-    private static IOrderedQueryable<ImportacionLoteFila> ApplyLoteFilaSorting(IQueryable<ImportacionLoteFila> query, string sortBy, bool desc)
-    {
-        var ordered = (sortBy.ToLowerInvariant(), desc) switch
-        {
-            ("estado", true) => query.OrderByDescending(x => x.Estado),
-            ("estado", false) => query.OrderBy(x => x.Estado),
-            ("valida", true) => query.OrderByDescending(x => x.Valida),
-            ("valida", false) => query.OrderBy(x => x.Valida),
-            ("indice", true) => query.OrderByDescending(x => x.Indice),
-            ("indice", false) => query.OrderBy(x => x.Indice),
-            _ => desc
-                ? query.OrderByDescending(x => x.Indice)
-                : query.OrderBy(x => x.Indice)
-        };
-
-        // B-15: desempate estable por clave primaria.
-        return ((IOrderedQueryable<ImportacionLoteFila>)ordered).ThenBy(x => x.Id);
     }
 
     public async Task<ImportacionConfirmarResponse> ConfirmarLoteAsync(
@@ -932,7 +900,7 @@ public sealed class ImportacionService : IImportacionService
                     lote.CuentaId,
                     extractos_revertidos = updateCount,
                     conciliaciones_invalidadas = conciliacionesAInvalidar.Count,
-                    motivo = NormalizeOptionalText(request.Motivo)
+                    motivo = TextNormalization.NormalizeOptionalText(request.Motivo)
                 }, SnakeCaseJsonOptions),
                 cancellationToken);
 
@@ -1006,6 +974,25 @@ public sealed class ImportacionService : IImportacionService
             if (ownsTransaction)
             {
                 tx = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+            }
+
+            // H7 (Fase 7 del plan de duplicados): el lock por cuenta se toma
+            // SIEMPRE en una base de datos relacional, no solo cuando esta
+            // operacion abre su propia transaccion. Antes solo se tomaba con
+            // ownsTransaction = true, de modo que al confirmar un lote (que
+            // abre su transaccion en ConfirmarLoteAsync) la cuenta quedaba sin
+            // serializar y dos lotes solapados de la misma cuenta se pisaban:
+            // el segundo acababa con un 409 confuso en lugar de omitir las
+            // filas ya importadas.
+            //
+            // pg_advisory_xact_lock es scoped a la transaccion en curso: si
+            // esta operacion no es la duena de la transaccion, el lock se toma
+            // dentro de la transaccion externa (la del lote) y se libera con
+            // su commit o su rollback. El orden de locks es siempre LOTE y
+            // despues CUENTA (ConfirmarLoteAsync toma el del lote antes de
+            // llamar aqui), asi que no hay deadlock posible.
+            if (isRelational)
+            {
                 var lockBytes = cuenta.Id.ToByteArray();
                 var lockKey = BitConverter.ToInt64(lockBytes, 0) ^ BitConverter.ToInt64(lockBytes, 8);
                 await _dbContext.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock({0})", [lockKey], cancellationToken);
@@ -1022,38 +1009,28 @@ public sealed class ImportacionService : IImportacionService
             .OrderByDescending(row => row.Indice)
             .ToList();
 
-        var fingerprintsByIndex = BuildImportFingerprints(cuenta.Id, selectedValidRows);
+        // H6 (Fase 5 del plan de duplicados): el contador de ocurrencia se
+        // calcula sobre TODAS las filas validas del fichero, no solo sobre las
+        // seleccionadas. Asi la huella de una fila no depende de que el usuario
+        // la deseleccione, y coincide con CrearLoteAsync (que ya usaba todas
+        // las validas). Con todas las filas seleccionadas (el caso normal) las
+        // huellas no cambian: solo cambian en imports parciales con filas
+        // repetidas, que es el riesgo asumido de esta fase.
+        var allValidRows = validationRows.Where(r => r.Valida).ToList();
+        var fingerprintsByIndex = BuildImportFingerprints(cuenta.Id, allValidRows);
         var loteHash = BuildImportBatchHash(selectedValidRows, fingerprintsByIndex);
-        var rowCandidates = selectedValidRowsForFilaNumbering
+
+        // H4 (Fase 3 del plan de duplicados): la vista previa y la confirmacion
+        // usan el MISMO helper, asi que no pueden discrepar sobre que filas
+        // estan repetidas.
+        var indicesDuplicados = await DetectarIndicesDuplicadosAsync(cuenta.Id, allValidRows, cancellationToken);
+
+        var rowsToImport = selectedValidRowsForFilaNumbering
+            .Where(row => !indicesDuplicados.Contains(row.Indice))
             .Select(row => new ImportRowCandidate(row, fingerprintsByIndex[row.Indice]))
             .ToList();
 
-        var candidateFingerprints = rowCandidates
-            .Select(x => x.Fingerprint)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        // B-3 (LOTE 5): los extractos con soft delete NO cuentan como duplicados.
-        // Sin IgnoreQueryFilters el filtro global de AppDbContext deja fuera las
-        // filas revertidas, de modo que un lote revertido se puede reimportar.
-        // El indice unico de huella tambien debe filtrar deleted_at (lo resuelve
-        // la parte de base de datos de B-3, en AppDbContext + Migrations).
-        var existingFingerprints = await _dbContext.Extractos
-            .AsNoTracking()
-            .Where(e => e.CuentaId == cuenta.Id &&
-                        e.ImportacionFingerprint != null &&
-                        candidateFingerprints.Contains(e.ImportacionFingerprint))
-            .Select(e => e.ImportacionFingerprint!)
-            .ToListAsync(cancellationToken);
-
-        var existingFingerprintSet = existingFingerprints.ToHashSet(StringComparer.Ordinal);
-        var batchFingerprintSet = new HashSet<string>(StringComparer.Ordinal);
-        var rowsToImport = rowCandidates
-            .Where(candidate => !existingFingerprintSet.Contains(candidate.Fingerprint) &&
-                                batchFingerprintSet.Add(candidate.Fingerprint))
-            .ToList();
-
-        var duplicateRows = rowCandidates.Count - rowsToImport.Count;
+        var duplicateRows = selectedValidRowsForFilaNumbering.Count - rowsToImport.Count;
 
         if (rowsToImport.Count == 0)
         {
@@ -1173,7 +1150,7 @@ public sealed class ImportacionService : IImportacionService
         catch (DbUpdateException ex) when (IsImportFingerprintUniqueViolation(ex))
         {
             throw new ImportacionException(
-                "La importacion contiene movimientos ya registrados por huella. Vuelve a validar para ver los duplicados omitidos.",
+                "Otra importacion registro algunos de estos movimientos mientras confirmabas. Vuelve a validar: las filas ya importadas apareceran marcadas.",
                 StatusCodes.Status409Conflict);
         }
 
@@ -1279,7 +1256,7 @@ public sealed class ImportacionService : IImportacionService
 
         var saldoAnterior = latest?.Saldo ?? 0m;
         var saldoActual = saldoAnterior + signedAmount;
-        var concepto = NormalizeOptionalText(request.Concepto)
+        var concepto = TextNormalization.NormalizeOptionalText(request.Concepto)
             ?? (tipo == "EGRESO" ? "Salida plazo fijo" : "Entrada plazo fijo");
 
         var extracto = new Extracto
@@ -1413,6 +1390,41 @@ public sealed class ImportacionService : IImportacionService
             .OrderBy(x => x.Indice)
             .ToListAsync(cancellationToken);
         var filaResponses = filas.Select(MapLoteFila).ToList();
+        var validationRows = filaResponses.Select(x => new FilaValidacionResponse
+        {
+            Indice = x.Indice,
+            Valida = x.Valida,
+            Datos = x.Datos,
+            Errores = x.Errores,
+            Advertencias = x.Advertencias
+        }).ToList();
+
+        // Un lote cerrado (confirmado o revertido) ya no se puede confirmar: sus
+        // filas confirmadas estan en la cuenta y saldrian todas como "se
+        // omitiran al importar", que es falso. Solo se conserva el aviso de
+        // orden (B-17), como antes de H1/H4.
+        var loteCerrado = lote.Estado is "confirmado" or "revertido";
+
+        // H4 (Fase 3 del plan de duplicados): mismas reglas que en ValidarAsync,
+        // con el mismo helper, para que la vista previa del lote no discrepe
+        // de la confirmacion.
+        var indicesDuplicados = loteCerrado
+            ? new HashSet<int>()
+            : await DetectarIndicesDuplicadosAsync(
+                lote.CuentaId,
+                validationRows.Where(x => x.Valida).ToList(),
+                cancellationToken);
+
+        // H1 (Fase 2) + H4 (Fase 3): mismas reglas que en ValidarAsync, con
+        // el mismo helper, para que la vista previa del lote no discrepe de la
+        // confirmacion.
+        var advertencias = loteCerrado
+            ? DetectarOrdenDeFilas(validationRows)
+            : await ConstruirAdvertenciasFicheroAsync(
+                lote.CuentaId,
+                validationRows,
+                indicesDuplicados,
+                cancellationToken);
 
         return new ImportacionLoteDetalleResponse
         {
@@ -1423,15 +1435,9 @@ public sealed class ImportacionService : IImportacionService
                 FilasOk = filaResponses.Count(x => x.Valida),
                 FilasError = filaResponses.Count(x => !x.Valida),
                 SeparadorDetectado = lote.Separador,
-                Advertencias = DetectarOrdenDeFilas(filaResponses),
-                Filas = filaResponses.Select(x => new FilaValidacionResponse
-                {
-                    Indice = x.Indice,
-                    Valida = x.Valida,
-                    Datos = x.Datos,
-                    Errores = x.Errores,
-                    Advertencias = x.Advertencias
-                }).ToList(),
+                Advertencias = advertencias,
+                IndicesDuplicados = indicesDuplicados.OrderBy(x => x).ToList(),
+                Filas = validationRows,
                 Errores = filaResponses
                     .Where(x => !x.Valida)
                     .Select(x => new ErrorFilaResponse
@@ -1645,6 +1651,197 @@ public sealed class ImportacionService : IImportacionService
                    StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// H4 (Fase 3 del plan de duplicados): devuelve los indices de las filas
+    /// que ya estan en la cuenta y se omitiran al importar.
+    /// Las huellas se calculan sobre TODAS las filas validas (Fase 5), de modo
+    /// que la deteccion no depende de que el usuario Seleccione la fila.
+    /// La consulta de la base de datos va aqui dentro: la Fase 4 engancha en
+    /// este mismo metodo la comparacion por contenido de las lineas sin huella.
+    /// </summary>
+    private async Task<HashSet<int>> DetectarIndicesDuplicadosAsync(
+        Guid cuentaId,
+        IReadOnlyList<FilaValidacionResponse> filasValidas,
+        CancellationToken ct)
+    {
+        var indicesDuplicados = new HashSet<int>();
+        if (filasValidas.Count == 0)
+        {
+            return indicesDuplicados;
+        }
+
+        var fingerprintsV3ByIndex = BuildImportFingerprints(cuentaId, filasValidas);
+        // H5 (Fase 6 del plan de duplicados): durante la transicion se
+        // comparan las DOS huellas de cada fila. La v3 es la que se inserta;
+        // la v2 (la historica) solo sirve para reconocer las filas que ya
+        // estaban guardadas antes de esta fase. Las huellas v2 ya guardadas
+        // NO se recalculan ni se reescriben.
+        var fingerprintsV2ByIndex = BuildLegacyImportFingerprintsV2(cuentaId, filasValidas);
+
+        var candidates = filasValidas
+            .OrderByDescending(row => row.Indice)
+            .Select(row => (
+                row.Indice,
+                FingerprintV3: fingerprintsV3ByIndex[row.Indice],
+                FingerprintV2: fingerprintsV2ByIndex[row.Indice]))
+            .ToList();
+
+        var candidateFingerprints = candidates
+            .SelectMany(x => new[] { x.FingerprintV3, x.FingerprintV2 })
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        // B-3 (LOTE 5): los extractos con soft delete NO cuentan como duplicados.
+        // Sin IgnoreQueryFilters el filtro global de AppDbContext deja fuera las
+        // filas revertidas, de modo que un lote revertido se puede reimportar.
+        // El indice unico de huella tambien debe filtrar deleted_at (lo resuelve
+        // la parte de base de datos de B-3, en AppDbContext + Migrations).
+        // R2: la consulta va troceada en bloques de 1.000 (la doble comparacion
+        // duplica la lista de candidatos). El conjunto de duplicados es el
+        // mismo que con una sola consulta.
+        var existingFingerprints = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var bloque in TrocearLista(candidateFingerprints, TamanoBloqueConsulta))
+        {
+            var encontrados = await _dbContext.Extractos
+                .AsNoTracking()
+                .Where(e => e.CuentaId == cuentaId &&
+                            e.ImportacionFingerprint != null &&
+                            bloque.Contains(e.ImportacionFingerprint))
+                .Select(e => e.ImportacionFingerprint!)
+                .ToListAsync(ct);
+
+            existingFingerprints.UnionWith(encontrados);
+        }
+
+        var batchFingerprintSet = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var candidate in candidates)
+        {
+            // Repetidas dentro del propio fichero: la primera gana y las demas
+            // se omiten, igual que hacia el batchFingerprintSet de antes.
+            // El Add se hace siempre (sin cortocircuito): si la fila ya estaba
+            // en la BD por su huella v2, su gemela del fichero (misma huella v3)
+            // no debe colarse como nueva.
+            var repetidaEnFichero = !batchFingerprintSet.Add(candidate.FingerprintV3);
+
+            // H5: es duplicada si esta en la BD con la huella v3 O con la v2.
+            var duplicadaEnBd = existingFingerprints.Contains(candidate.FingerprintV3) ||
+                                existingFingerprints.Contains(candidate.FingerprintV2);
+
+            if (duplicadaEnBd || repetidaEnFichero)
+            {
+                indicesDuplicados.Add(candidate.Indice);
+            }
+        }
+
+        // H2 (Fase 4 del plan de duplicados): las lineas sin huella (creadas a
+        // mano o importadas antes de la migracion) no se detectan por huella.
+        // Se comparan por contenido contra las lineas vivas de la cuenta que
+        // tampoco tienen huella (D3: sin backfill).
+        await DetectarDuplicadosPorContenidoAsync(cuentaId, filasValidas, indicesDuplicados, ct);
+
+        return indicesDuplicados;
+    }
+
+    /// <summary>
+    /// H2 (Fase 4 del plan de duplicados): compara por contenido las filas del
+    /// fichero que NO coincidieron por huella con las lineas vivas de la
+    /// cuenta que tampoco tienen huella.
+    /// La clave es (fecha, monto, saldo, concepto normalizado). El saldo
+    /// forma parte de la clave porque una linea tecleada a mano puede tener un
+    /// saldo distinto del del banco, y es preferible importar de mas y verlo
+    /// en el aviso de continuidad que perder un movimiento (plan, 5.2).
+    /// Las ocurrencias se consumen de una en una: si en la cuenta hay una
+    /// linea sin huella con ese contenido y en el fichero hay dos iguales,
+    /// solo la primera del fichero queda marcada como duplicada.
+    /// </summary>
+    private async Task DetectarDuplicadosPorContenidoAsync(
+        Guid cuentaId,
+        IReadOnlyList<FilaValidacionResponse> filasValidas,
+        HashSet<int> indicesDuplicados,
+        CancellationToken ct)
+    {
+        var candidatos = new List<(int Indice, DateOnly Fecha, decimal Monto, decimal Saldo, string Concepto)>();
+        foreach (var row in filasValidas.OrderBy(row => row.Indice))
+        {
+            // Una fila ya marcada por huella no vuelve a compararse: no se
+            // cuenta dos veces.
+            if (indicesDuplicados.Contains(row.Indice))
+            {
+                continue;
+            }
+
+            if (!ParseDate(row.Datos.GetValueOrDefault("fecha"), out _, out var fecha) ||
+                !TryParseDecimalSmart(row.Datos.GetValueOrDefault("monto"), out var monto) ||
+                !TryParseDecimalSmart(row.Datos.GetValueOrDefault("saldo"), out var saldo))
+            {
+                continue;
+            }
+
+            // La columna es numeric(18,4) y la huella usa "0.####": se redondea
+            // a 4 decimales para que un importe con mas decimales en el fichero
+            // case con la linea guardada.
+            candidatos.Add((
+                row.Indice,
+                fecha,
+                Decimal.Round(monto, 4),
+                Decimal.Round(saldo, 4),
+                // H5 (Fase 6): el concepto se normaliza con la v3 (mayusculas
+                // y sin diacriticos) en LOS DOS lados: fichero y base de datos.
+                NormalizeConceptoForFingerprintV3(row.Datos.GetValueOrDefault("concepto"))));
+        }
+
+        if (candidatos.Count == 0)
+        {
+            return;
+        }
+
+        var fechas = candidatos.Select(x => x.Fecha).Distinct().ToList();
+
+        // Una consulta por bloque de fechas: en SQL solo se acota por fecha;
+        // monto, saldo y concepto se comparan en memoria. El filtro global de
+        // soft delete ya deja fuera las lineas revertidas (AGENTS.md seccion 12).
+        // R2: las fechas tambien van en un Contains, asi que se trocean; el
+        // conjunto de duplicados es el mismo que con una sola consulta.
+        var disponibles = new Dictionary<(DateOnly, decimal, decimal, string), int>();
+        foreach (var bloque in TrocearLista(fechas, TamanoBloqueConsulta))
+        {
+            var lineasSinHuella = await _dbContext.Extractos
+                .AsNoTracking()
+                .Where(e => e.CuentaId == cuentaId &&
+                            e.ImportacionFingerprint == null &&
+                            bloque.Contains(e.Fecha))
+                .Select(e => new { e.Fecha, e.Monto, e.Saldo, e.Concepto })
+                .ToListAsync(ct);
+
+            // Contador por clave de contenido: cada linea de la cuenta sin huella
+            // consume una fila del fichero, y solo una.
+            foreach (var linea in lineasSinHuella)
+            {
+                var clave = (linea.Fecha, Decimal.Round(linea.Monto, 4), Decimal.Round(linea.Saldo, 4), NormalizeConceptoForFingerprintV3(linea.Concepto));
+                disponibles[clave] = disponibles.GetValueOrDefault(clave) + 1;
+            }
+        }
+
+        foreach (var candidato in candidatos)
+        {
+            var clave = (candidato.Fecha, candidato.Monto, candidato.Saldo, candidato.Concepto);
+            if (!disponibles.TryGetValue(clave, out var restantes) || restantes <= 0)
+            {
+                continue;
+            }
+
+            disponibles[clave] = restantes - 1;
+            indicesDuplicados.Add(candidato.Indice);
+        }
+    }
+
+    /// <summary>
+    /// H5 (Fase 6 del plan de duplicados): huellas v3. El concepto se
+    /// normaliza con mayusculas y sin diacriticos, de modo que "Comision" y
+    /// "COMISION" dan la misma huella. Esta es la huella que se inserta y la
+    /// que entra en el hash del lote.
+    /// </summary>
     private static Dictionary<int, string> BuildImportFingerprints(Guid cuentaId, IEnumerable<FilaValidacionResponse> rows)
     {
         var result = new Dictionary<int, string>();
@@ -1652,11 +1849,34 @@ public sealed class ImportacionService : IImportacionService
 
         foreach (var row in rows.OrderBy(row => row.Indice))
         {
-            var contentFingerprint = BuildImportContentFingerprint(cuentaId, row);
+            var contentFingerprint = BuildImportContentFingerprint(cuentaId, row, conceptoV3: true);
             occurrenceByContent.TryGetValue(contentFingerprint, out var occurrence);
             occurrence += 1;
             occurrenceByContent[contentFingerprint] = occurrence;
             result[row.Indice] = BuildImportFingerprint(cuentaId, contentFingerprint, occurrence);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// H5 (Fase 6): huellas v2, las historicas. Solo sirven para COMPARAR con
+    /// las filas que ya estaban guardadas antes de esta fase; nunca se
+    /// insertan. El contenido se calcula con la normalizacion antigua para
+    /// que la huella coincida exactamente con la que se guardo.
+    /// </summary>
+    private static Dictionary<int, string> BuildLegacyImportFingerprintsV2(Guid cuentaId, IEnumerable<FilaValidacionResponse> rows)
+    {
+        var result = new Dictionary<int, string>();
+        var occurrenceByContent = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var row in rows.OrderBy(row => row.Indice))
+        {
+            var contentFingerprint = BuildImportContentFingerprint(cuentaId, row, conceptoV3: false);
+            occurrenceByContent.TryGetValue(contentFingerprint, out var occurrence);
+            occurrence += 1;
+            occurrenceByContent[contentFingerprint] = occurrence;
+            result[row.Indice] = BuildLegacyImportFingerprintV2(cuentaId, contentFingerprint, occurrence);
         }
 
         return result;
@@ -1672,10 +1892,26 @@ public sealed class ImportacionService : IImportacionService
 
     private static string BuildImportFingerprint(Guid cuentaId, string contentFingerprint, int occurrence)
     {
+        return Sha256Hex($"v3|{cuentaId:N}|{contentFingerprint}|{occurrence.ToString(CultureInfo.InvariantCulture)}");
+    }
+
+    /// <summary>
+    /// H5 (Fase 6): huella v2, la historica. Solo para comparar con lo que ya
+    /// estaba guardado; no se inserta nunca.
+    /// </summary>
+    private static string BuildLegacyImportFingerprintV2(Guid cuentaId, string contentFingerprint, int occurrence)
+    {
         return Sha256Hex($"v2|{cuentaId:N}|{contentFingerprint}|{occurrence.ToString(CultureInfo.InvariantCulture)}");
     }
 
-    private static string BuildImportContentFingerprint(Guid cuentaId, FilaValidacionResponse row)
+    /// <summary>
+    /// Contenido de la huella. El prefijo "content-v1|" se mantiene a proposito:
+    /// el versionado va en la huella final ("v2|" / "v3|"), y cambiar el
+    /// prefijo del contenido invalidaria TODAS las huellas ya guardadas, no
+    /// solo las del concepto. Lo unico que cambia en la v3 es la normalizacion
+    /// del concepto.
+    /// </summary>
+    private static string BuildImportContentFingerprint(Guid cuentaId, FilaValidacionResponse row, bool conceptoV3)
     {
         var builder = new StringBuilder();
         builder.Append("content-v1|");
@@ -1687,7 +1923,9 @@ public sealed class ImportacionService : IImportacionService
         builder.Append('|');
         builder.Append(NormalizeDecimalForFingerprint(row.Datos.GetValueOrDefault("saldo")));
         builder.Append('|');
-        builder.Append(NormalizeTextForFingerprint(row.Datos.GetValueOrDefault("concepto")));
+        builder.Append(conceptoV3
+            ? NormalizeConceptoForFingerprintV3(row.Datos.GetValueOrDefault("concepto"))
+            : NormalizeTextForFingerprint(row.Datos.GetValueOrDefault("concepto")));
 
         return Sha256Hex(builder.ToString());
     }
@@ -1743,16 +1981,53 @@ public sealed class ImportacionService : IImportacionService
         return string.Join(' ', parts);
     }
 
+    /// <summary>
+    /// H5 (Fase 6 del plan de duplicados): normalizacion v3 del concepto.
+    /// Trim, colapsa espacios, mayusculas (invariant) y sin diacriticos, de
+    /// modo que "Comision mantenimiento" y "COMISION  MANTENIMIENTO" den la
+    /// misma huella. La normalizacion antigua (NormalizeTextForFingerprint)
+    /// se sigue usando para el fallback de fecha, monto y saldo no parseables.
+    /// </summary>
+    private static string NormalizeConceptoForFingerprintV3(string? raw)
+    {
+        var texto = NormalizeTextForFingerprint(raw).ToUpperInvariant();
+        if (texto.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var descompuesto = texto.Normalize(NormalizationForm.FormD);
+        var limpio = new StringBuilder(descompuesto.Length);
+        foreach (var caracter in descompuesto)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(caracter) == UnicodeCategory.NonSpacingMark)
+            {
+                continue;
+            }
+
+            limpio.Append(caracter);
+        }
+
+        return limpio.ToString().Normalize(NormalizationForm.FormC);
+    }
+
+    /// <summary>
+    /// R2: trocea una lista en bloques de tamano fijo. Se usa para las listas
+    /// que van a un Contains en SQL (huellas candidatas y fechas), porque
+    /// PostgreSQL admite como maximo 65.535 parametros por consulta.
+    /// </summary>
+    private static IEnumerable<List<T>> TrocearLista<T>(List<T> items, int tamano)
+    {
+        for (var inicio = 0; inicio < items.Count; inicio += tamano)
+        {
+            yield return items.GetRange(inicio, Math.Min(tamano, items.Count - inicio));
+        }
+    }
+
     private static string Sha256Hex(string value)
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value));
         return Convert.ToHexString(bytes).ToLowerInvariant();
-    }
-
-    private static string? NormalizeOptionalText(string? value)
-    {
-        var normalized = value?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 
     private async Task<bool> TryAcquireAdvisoryXactLockAsync(string lockKey, CancellationToken cancellationToken)
@@ -2134,6 +2409,12 @@ public sealed class ImportacionService : IImportacionService
                 if (allowIncompleteConceptRow)
                 {
                     data["monto"] = "0";
+                    // H1 (Fase 2): marca de fila informativa. Viaja tambien en
+                    // el lote persistido (DatosJson), que es lo que permite
+                    // distinguirla mas tarde al comprobar la continuidad del
+                    // saldo. La clave no se pinta en el frontend (solo se leen
+                    // fecha, concepto, monto y saldo) ni entra en la huella.
+                    data["_informativa"] = "1";
                     warnings.Add("Importe vacio; se importara como 0.");
                     if (map.TipoMonto == "tres_columnas")
                     {
@@ -2171,6 +2452,8 @@ public sealed class ImportacionService : IImportacionService
                 if (allowIncompleteConceptRow)
                 {
                     data["monto"] = "0";
+                    // H1 (Fase 2): marca de fila informativa (ver arriba).
+                    data["_informativa"] = "1";
                     warnings.Add("Monto vacio; se importara como 0.");
                 }
                 else if (!TryParseDecimalSmart(data["monto"], out _))
@@ -2256,8 +2539,273 @@ public sealed class ImportacionService : IImportacionService
     private static IReadOnlyList<string> DetectarOrdenDeFilas(IReadOnlyList<FilaValidacionResponse> validationRows)
         => ConstruirAvisoDeOrden(validationRows.Select(x => (x.Indice, x.Valida, x.Datos?["fecha"])));
 
-    private static IReadOnlyList<string> DetectarOrdenDeFilas(IReadOnlyList<ImportacionLoteFilaResponse> loteFilas)
-        => ConstruirAvisoDeOrden(loteFilas.Select(x => (x.Indice, x.Valida, x.Datos?["fecha"])));
+    /// <summary>
+    /// H1 (Fase 2 del plan de duplicados): comprueba la CONTINUIDAD del saldo
+    /// DENTRO del fichero. El banco exporta con la linea mas reciente ARRIBA
+    /// (indice menor), asi que para dos filas de movimiento consecutivas i
+    /// (arriba) e i+1 (abajo) se cumple:
+    ///
+    ///     saldo[i] == saldo[i+1] + monto[i]
+    ///
+    /// Si falta una linea en medio, el saldo de la fila de arriba no cuadra
+    /// con lo que dice la de abajo, y la diferencia es justo el importe de la
+    /// linea que falta.
+    ///
+    /// Las filas informativas (concepto sin fecha ni importe) se saltan y la
+    /// cadena sigue: no aportan importe, asi que el saldo no cambia a su
+    /// paso. Una fila INVALIDA en medio rompe la cadena: no se sabe su
+    /// importe, y comparar el par que la cruza daria un aviso falso.
+    /// </summary>
+    internal static IReadOnlyList<DescuadreSaldo> DetectarDescuadresInternos(
+        IEnumerable<(int Indice, bool Valida, IReadOnlyDictionary<string, string?> Datos, bool EsInformativa)> filas)
+    {
+        var descuadres = new List<DescuadreSaldo>();
+        var anterior = (Indice: 0, Monto: 0m, Saldo: 0m, Comparable: false);
+
+        foreach (var fila in filas.OrderBy(x => x.Indice))
+        {
+            if (!fila.Valida)
+            {
+                // La cadena se rompe: no se compara el par que la cruza.
+                anterior = default;
+                continue;
+            }
+
+            if (fila.EsInformativa)
+            {
+                continue;
+            }
+
+            if (!TryParseDecimalSmart(fila.Datos.GetValueOrDefault("monto"), out var monto) ||
+                !TryParseDecimalSmart(fila.Datos.GetValueOrDefault("saldo"), out var saldo))
+            {
+                // Fila valida sin importe o saldo legible: no es comparable.
+                continue;
+            }
+
+            var saldoFila = Decimal.Round(saldo, 2);
+
+            if (anterior.Comparable)
+            {
+                var esperado = Decimal.Round(saldoFila + anterior.Monto, 2);
+                var diferencia = Decimal.Round(anterior.Saldo - esperado, 2);
+                if (Math.Abs(diferencia) > ToleranciaDescuadre)
+                {
+                    descuadres.Add(new DescuadreSaldo(
+                        anterior.Indice,
+                        fila.Indice,
+                        esperado,
+                        Decimal.Round(anterior.Saldo, 2),
+                        diferencia));
+                }
+            }
+
+            anterior = (fila.Indice, monto, saldoFila, true);
+        }
+
+        return descuadres;
+    }
+
+    /// <summary>
+    /// H1 (Fase 2): descuadre de saldo entre dos filas del fichero. Diferencia
+    /// es el importe que falta (SaldoFichero - SaldoEsperado).
+    /// </summary>
+    internal sealed record DescuadreSaldo(
+        int IndiceSuperior,
+        int IndiceInferior,
+        decimal SaldoEsperado,
+        decimal SaldoFichero,
+        decimal Diferencia);
+
+    /// <summary>
+    /// H1 (Fase 2): marca de fila informativa. ValidateRows deja la marca
+    /// "_informativa" en los datos de la fila, asi que viaja tambien en el lote
+    /// ya persistido (DatosJson). Sin marca (lotes GUARDADOS ANTES de esta
+    /// marca, o un movimiento real de importe 0) una fila con importe 0 tampoco
+    /// es comparable: el saldo va copiado hacia delante y compararla daria un
+    /// aviso falso. Es el criterio conservador: mejor no avisar que avisar en
+    /// falso.
+    /// </summary>
+    private static bool EsFilaInformativa(IReadOnlyDictionary<string, string?> datos)
+    {
+        if (datos.GetValueOrDefault("_informativa") == "1")
+        {
+            return true;
+        }
+
+        return TryParseDecimalSmart(datos.GetValueOrDefault("monto"), out var monto) && monto == 0m;
+    }
+
+    private static IReadOnlyDictionary<string, string?> DatosDeFila(FilaValidacionResponse fila) =>
+        fila.Datos ?? new Dictionary<string, string?>();
+
+    /// <summary>
+    /// H1 (Fase 2): convierte los descuadres en avisos para el usuario.
+    ///Muchos descuadres casi siempre son un error de mapeo o de signo, no N
+    /// lineas perdidas: en ese caso cabe un solo aviso.
+    /// </summary>
+    private static IReadOnlyList<string> ConstruirMensajesDescuadre(
+        IReadOnlyList<DescuadreSaldo> descuadres,
+        IReadOnlyDictionary<int, decimal> montosPorIndice)
+    {
+        if (descuadres.Count == 0)
+        {
+            return [];
+        }
+
+        // Si TODOS los descuadres cuadran con el importe del signo cambiado, el
+        // error es el signo de los importes, no una linea que falte. Con un
+        // solo descuadre no se dice nada: una coincidencia aislada puede ser
+        // de verdad una linea que falta.
+        if (descuadres.Count > 1 &&
+            descuadres.All(d => montosPorIndice.TryGetValue(d.IndiceSuperior, out var monto) &&
+                                d.Diferencia == -2m * monto))
+        {
+            return ["Parece que los importes tienen el signo invertido"];
+        }
+
+        if (descuadres.Count > 10)
+        {
+            return
+            [
+                $"El saldo no cuadra en {descuadres.Count} puntos del fichero. Revisa el orden de las filas, el signo de los importes o el mapeo de columnas."
+            ];
+        }
+
+        return descuadres
+            .Select(d => $"Posible linea omitida entre las filas {d.IndiceSuperior} y {d.IndiceInferior}: " +
+                         $"el saldo esperado era {FormatearImporte(d.SaldoEsperado)} y el fichero dice {FormatearImporte(d.SaldoFichero)} " +
+                         $"(diferencia {FormatearImporte(d.Diferencia)}).")
+            .ToList();
+    }
+
+    /// <summary>
+    /// H1 (Fase 2): comprueba la continuidad ENTRE el fichero y lo que ya hay
+    /// en la cuenta. La fila frontera es la de movimiento valida mas ANTIGUA
+    /// del fichero (indice mayor) que todavia NO esta en la cuenta: su saldo
+    /// deberia ser el saldo actual de la cuenta mas su propio importe.
+    /// </summary>
+    private async Task<string?> DetectarDescuadreConCuentaAsync(
+        Guid cuentaId,
+        IReadOnlyList<FilaValidacionResponse> filas,
+        ISet<int> indicesDuplicados,
+        CancellationToken ct)
+    {
+        // El filtro global de soft delete ya deja fuera los extractos
+        // borrados: no se anade WHERE deleted_at a mano (AGENTS.md seccion 12).
+        var ultimo = await _dbContext.Extractos
+            .AsNoTracking()
+            .Where(e => e.CuentaId == cuentaId)
+            .OrderByDescending(e => e.FilaNumero)
+            .Select(e => new { e.Saldo, e.Fecha })
+            .FirstOrDefaultAsync(ct);
+
+        // Cuenta vacia: no hay contra que comparar. NO se asume saldo 0.
+        if (ultimo is null)
+        {
+            return null;
+        }
+
+        // Fila frontera: la de movimiento mas antigua que no este ya en la
+        // cuenta (las que ya estan se omiten al importar).
+        var frontera = filas
+            .Where(f => f.Valida &&
+                        !indicesDuplicados.Contains(f.Indice) &&
+                        !EsFilaInformativa(DatosDeFila(f)) &&
+                        ParseDate(DatosDeFila(f).GetValueOrDefault("fecha"), out _, out _) &&
+                        TryParseDecimalSmart(DatosDeFila(f).GetValueOrDefault("monto"), out _) &&
+                        TryParseDecimalSmart(DatosDeFila(f).GetValueOrDefault("saldo"), out _))
+            .OrderByDescending(f => f.Indice)
+            .FirstOrDefault();
+
+        if (frontera is null)
+        {
+            return null;
+        }
+
+        var datosFrontera = DatosDeFila(frontera);
+        ParseDate(datosFrontera.GetValueOrDefault("fecha"), out _, out var fechaFrontera);
+        TryParseDecimalSmart(datosFrontera.GetValueOrDefault("monto"), out var montoFrontera);
+        TryParseDecimalSmart(datosFrontera.GetValueOrDefault("saldo"), out var saldoFrontera);
+
+        // Si el fichero trae historico anterior a lo que ya hay en la cuenta,
+        // la frontera no aplica.
+        if (fechaFrontera < ultimo.Fecha)
+        {
+            return null;
+        }
+
+        var esperado = Decimal.Round(ultimo.Saldo + montoFrontera, 2);
+        var diferencia = Decimal.Round(saldoFrontera - esperado, 2);
+        if (Math.Abs(diferencia) <= ToleranciaDescuadre)
+        {
+            return null;
+        }
+
+        return $"La primera linea nueva no encaja con el saldo actual de la cuenta: " +
+               $"saldo actual {FormatearImporte(ultimo.Saldo)}, mas el importe {FormatearImporte(montoFrontera)}, " +
+               $"deberia dar {FormatearImporte(esperado)} y el fichero dice {FormatearImporte(saldoFrontera)}. " +
+               "Puede faltar un tramo de movimientos entre la ultima importacion y este fichero.";
+    }
+
+    /// <summary>
+    /// H1 (Fase 2) y H4 (Fase 3): los avisos del fichero entero: el aviso de
+    /// orden (B-17), los descuadres de saldo dentro del fichero, la
+    /// comprobacion contra el saldo actual de la cuenta y el aviso de filas
+    /// ya importadas. No bloquean la confirmacion (D1): solo informan.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> ConstruirAdvertenciasFicheroAsync(
+        Guid cuentaId,
+        IReadOnlyList<FilaValidacionResponse> filas,
+        ISet<int> indicesDuplicados,
+        CancellationToken ct)
+    {
+        var advertencias = new List<string>();
+
+        // B-17: el aviso de orden de las filas pegadas.
+        advertencias.AddRange(DetectarOrdenDeFilas(filas));
+
+        // H1: con el orden ya dudoso, los descuadres serian ruido del mismo
+        // problema. Tampoco se comprueba la frontera contra la cuenta: con el
+        // orden invertido la fila mas antigua del fichero no es la de indice
+        // mayor y el aviso seria falso.
+        if (advertencias.Count == 0)
+        {
+            var montosPorIndice = new Dictionary<int, decimal>();
+            foreach (var fila in filas)
+            {
+                if (TryParseDecimalSmart(DatosDeFila(fila).GetValueOrDefault("monto"), out var monto))
+                {
+                    montosPorIndice[fila.Indice] = monto;
+                }
+            }
+
+            var descuadres = DetectarDescuadresInternos(filas.Select(f => (
+                f.Indice,
+                f.Valida,
+                Datos: DatosDeFila(f),
+                EsInformativa: EsFilaInformativa(DatosDeFila(f)))));
+
+            advertencias.AddRange(ConstruirMensajesDescuadre(descuadres, montosPorIndice));
+
+            var avisoFrontera = await DetectarDescuadreConCuentaAsync(cuentaId, filas, indicesDuplicados, ct);
+            if (avisoFrontera is not null)
+            {
+                advertencias.Add(avisoFrontera);
+            }
+        }
+
+        // H4 (Fase 3): las filas que ya estan en la cuenta.
+        if (indicesDuplicados.Count > 0)
+        {
+            advertencias.Add($"{indicesDuplicados.Count} filas ya estan en la cuenta y se omitiran al importar.");
+        }
+
+        return advertencias;
+    }
+
+    private static string FormatearImporte(decimal valor) =>
+        valor.ToString("0.##", CultureInfo.InvariantCulture);
 
     private static IReadOnlyList<string> ConstruirAvisoDeOrden(IEnumerable<(int Indice, bool Valida, string? Fecha)> filas)
     {

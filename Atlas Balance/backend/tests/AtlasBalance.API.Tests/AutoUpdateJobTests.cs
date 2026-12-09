@@ -237,16 +237,6 @@ public sealed class AutoUpdateJobTests
         return DateTime.SpecifyKind(local - offset, DateTimeKind.Utc);
     }
 
-    private sealed class FakeClock : IClock
-    {
-        public FakeClock(DateTime utcNow)
-        {
-            UtcNow = utcNow;
-        }
-
-        public DateTime UtcNow { get; }
-    }
-
     private sealed class FakeActualizacionService : IActualizacionService
     {
         public int CheckCalls { get; private set; }
@@ -258,9 +248,6 @@ public sealed class AutoUpdateJobTests
             ActualizacionDisponible = false,
             Mensaje = "Sin actualizacion disponible."
         };
-
-        public Task<VersionActualResponse> GetVersionActualAsync(CancellationToken cancellationToken)
-            => Task.FromResult(new VersionActualResponse { VersionActual = "V-01.09" });
 
         public Task<VersionDisponibleResponse> CheckVersionDisponibleAsync(CancellationToken cancellationToken)
         {

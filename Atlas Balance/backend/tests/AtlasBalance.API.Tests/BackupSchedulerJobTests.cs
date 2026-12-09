@@ -206,7 +206,7 @@ public sealed class BackupSchedulerJobTests
     [Fact]
     public void Backup_Jobs_Should_Disable_Concurrent_Execution_And_Retry()
     {
-        foreach (var type in new[] { typeof(BackupSchedulerJob), typeof(BackupWeeklyJob), typeof(BackupOperationJob) })
+        foreach (var type in new[] { typeof(BackupSchedulerJob), typeof(BackupOperationJob) })
         {
             type.GetCustomAttribute<DisableConcurrentExecutionAttribute>().Should().NotBeNull();
             var retry = type.GetCustomAttribute<AutomaticRetryAttribute>();
@@ -230,16 +230,6 @@ public sealed class BackupSchedulerJobTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         return new AppDbContext(options);
-    }
-
-    private sealed class FakeClock : IClock
-    {
-        public FakeClock(DateTime utcNow)
-        {
-            UtcNow = utcNow;
-        }
-
-        public DateTime UtcNow { get; }
     }
 
     private sealed class FakeBackupService : IBackupService

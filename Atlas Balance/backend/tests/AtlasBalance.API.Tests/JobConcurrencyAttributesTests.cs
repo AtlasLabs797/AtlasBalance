@@ -65,7 +65,7 @@ public sealed class JobConcurrencyAttributesTests
     public void Todos_Los_Jobs_Deben_Tener_DisableConcurrentExecution_Y_AutomaticRetry()
     {
         var jobs = TodosLosJobs().ToList();
-        jobs.Count.Should().BeGreaterOrEqualTo(15);
+        jobs.Count.Should().BeGreaterOrEqualTo(14);
 
         var sinConcurrencia = jobs
             .Where(t => !t.IsDefined(typeof(DisableConcurrentExecutionAttribute), inherit: false))

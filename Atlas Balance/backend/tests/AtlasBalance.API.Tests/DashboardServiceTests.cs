@@ -30,7 +30,7 @@ public class DashboardServiceTests
         var tiposCambioService = new TiposCambioService(
             db,
             cacheService,
-            new StaticHttpClientFactory(),
+            new StaticHttpClientFactory(new Uri("https://example.invalid/")),
             NullLogger<TiposCambioService>.Instance,
             new PlainTextSecretProtector(),
             cachingOptions);
@@ -656,15 +656,5 @@ public class DashboardServiceTests
         filtered.SaldosPorPais.Should().ContainSingle(x => x.PaisId == spainId && x.TotalConvertido == 100m);
         unfiltered.SaldosPorPais.Should().HaveCount(2);
         unfiltered.SaldosPorPais.Should().Contain(x => x.PaisId == franceId && x.TotalConvertido == 200m);
-    }
-
-    private sealed class StaticHttpClientFactory : IHttpClientFactory
-    {
-        private readonly HttpClient _client = new()
-        {
-            BaseAddress = new Uri("https://example.invalid/")
-        };
-
-        public HttpClient CreateClient(string name) => _client;
     }
 }

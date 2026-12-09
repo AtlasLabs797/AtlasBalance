@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router';
 import axios from 'axios';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DatePickerField } from '@/components/common/DatePickerField';
-import { PageSizeSelect } from '@/components/common/PageSizeSelect';
+import { Pagination } from '@/components/common/Pagination';
 import { SearchableSelect } from '@/components/common/SearchableSelect';
 import AuditCellModal from '@/components/extractos/AuditCellModal';
 import DesgloseModal from '@/components/extractos/DesgloseModal';
@@ -18,23 +18,14 @@ import { queryKeys } from '@/queries/queryKeys';
 import { useAuthStore } from '@/stores/authStore';
 import { usePaisScopeStore } from '@/stores/paisScopeStore';
 import { usePermisosStore } from '@/stores/permisosStore';
-import type { AuditCellEntry, Extracto, ExtractoDesgloseResumen, PaginatedResponse, TitularConCuentas } from '@/types';
+import type { AuditCellEntry, Extracto, ExtractoDesgloseResumen, PaginatedResponse, TitularConCuentas, UpdateExtractoPayload } from '@/types';
 // S-2: la REGLA de columnas del administrador (`columnas_restringidas`) y la
 // PREFERENCIA del usuario (`columnas_visibles`) son conjuntos distintos. El
 // conjunto efectivo es la interseccion: el usuario solo puede estrechar.
 import { columnasExcluidasPorAdmin, columnasPermitidas } from '@/utils/columnasPermitidas';
 import { extractErrorMessage } from '@/utils/errorMessage';
-import { parseEuropeanNumber } from '@/utils/formatters';
+import { parseDecimalInput } from '@/utils/formatters';
 import '@/styles/layout/routes/extractos.css';
-
-interface UpdateExtractoPayload {
-  fecha?: string;
-  concepto?: string;
-  comentarios?: string;
-  monto?: number;
-  saldo?: number;
-  columnas_extra?: Record<string, string>;
-}
 
 // BUG-COLUMNAS (V-02-04): los ids de scope pueden venir de la URL o de
 // localStorage con valores corruptos ('undefined', ids antiguos, vacios).
@@ -48,15 +39,6 @@ function asUuidOrUndefined(value: string | null | undefined): string | undefined
 
 function asUuidOrEmpty(value: string | null | undefined): string {
   return asUuidOrUndefined(value) ?? '';
-}
-
-function parseDecimalInput(value: string, fieldLabel: string): number {
-  const parsed = parseEuropeanNumber(value);
-  if (parsed === null) {
-    throw new Error(`${fieldLabel} debe ser numérico. Ejemplo: 1.234,56.`);
-  }
-
-  return parsed;
 }
 
 function getLocalDesgloseEstado(count: number | undefined, total: number | undefined, monto: number): Extracto['desglose_estado'] {
@@ -862,19 +844,21 @@ export default function ExtractosPage() {
         onClearFilters={clearExternalFilters}
       />
 
-      <div className="users-pagination">
-        <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1}>Anterior</button>
-        <span>Página {page} / {totalPages} · {totalRows.toLocaleString('es-ES')} movimientos</span>
-        <button type="button" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page >= totalPages}>Siguiente</button>
-        <PageSizeSelect
-          value={pageSize}
-          options={[100, 200, 500]}
-          onChange={(next) => {
+      <Pagination
+        label={<>Página {page} / {totalPages} · {totalRows.toLocaleString('es-ES')} movimientos</>}
+        onPrev={() => setPage((p) => Math.max(1, p - 1))}
+        onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+        prevDisabled={page <= 1}
+        nextDisabled={page >= totalPages}
+        pageSize={{
+          value: pageSize,
+          options: [100, 200, 500],
+          onChange: (next) => {
             setPageSize(next);
             setPage(1);
-          }}
-        />
-      </div>
+          },
+        }}
+      />
 
       <AuditCellModal
         open={auditOpen}

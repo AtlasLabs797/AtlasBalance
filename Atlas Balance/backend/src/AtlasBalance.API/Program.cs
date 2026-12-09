@@ -5,6 +5,7 @@ using AtlasBalance.API.Jobs;
 using AtlasBalance.API.Logging;
 using AtlasBalance.API.Middleware;
 using AtlasBalance.API.RateLimiting;
+using AtlasBalance.API.Security;
 using AtlasBalance.API.Services;
 using AtlasBalance.API.Services.IaPlanner;
 using Hangfire;
@@ -439,7 +440,6 @@ builder.Services.AddScoped<IBackupService, BackupService>();
 builder.Services.AddScoped<IBackupConfigurationService, BackupConfigurationService>();
 builder.Services.AddScoped<IBackupEncryptionService, BackupEncryptionService>();
 builder.Services.AddScoped<IGoogleDriveBackupService, GoogleDriveBackupService>();
-builder.Services.AddScoped<IConfiguracionRepository, ConfiguracionRepository>();
 builder.Services.AddScoped<IExportacionService, ExportacionService>();
 builder.Services.AddScoped<IWatchdogClientService, WatchdogClientService>();
 builder.Services.AddScoped<IActualizacionService, ActualizacionService>();
@@ -453,7 +453,6 @@ builder.Services.AddScoped<LimpiezaAuditoriaJob>();
 builder.Services.AddScoped<LimpiezaExportacionesJob>();
 builder.Services.AddScoped<LimpiezaMfaTrustedDevicesJob>();
 builder.Services.AddScoped<LimpiezaImportacionLotesJob>();
-builder.Services.AddScoped<BackupWeeklyJob>();
 builder.Services.AddScoped<BackupSchedulerJob>();
 builder.Services.AddScoped<ExportMensualJob>();
 builder.Services.AddScoped<PlazoFijoVencimientoJob>();
@@ -527,6 +526,9 @@ using (var scope = app.Services.CreateScope())
         job => job.ExecuteAsync(),
         Cron.Daily());
 
+    // V-03.03: el job "backup-weekly" ya no existe en codigo (lo sustituye
+    // "backup-scheduler"); esta linea solo lo borra de las instalaciones
+    // antiguas que aun lo tengan registrado en Hangfire.
     recurringJobManager.RemoveIfExists("backup-weekly");
     recurringJobManager.AddOrUpdate<BackupSchedulerJob>(
         "backup-scheduler",
@@ -753,7 +755,9 @@ if (app.Environment.IsDevelopment())
     app.MapHangfireDashboard("/hangfire");
 }
 
-app.MapGet("/api/health", () => Results.Ok(HealthProbeResponses.Liveness())).AllowAnonymous();
+app.MapGet("/api/health", () => Results.Ok(HealthProbeResponses.Liveness()))
+    .AllowAnonymous()
+    .DisableRateLimiting();
 
 // V-02.08: dos niveles adicionales de health check para distinguir el
 // "el proceso responde" del "el sistema esta sano" y del "el RLS funciona".
@@ -981,73 +985,11 @@ static string ResolveAuditSigningKey(IConfiguration configuration, IHostEnvironm
         "AUDITORIAS, quien compromete la BD puede refirmar las filas que altere.");
 }
 
+// V-03.03: la logica vive en ForwardedHeadersSetup para poder testearla; aqui
+// solo se registra el Configure de opciones.
 static void ConfigureForwardedHeaders(IServiceCollection services, IConfiguration configuration)
 {
-    services.Configure<ForwardedHeadersOptions>(options =>
-    {
-        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-        options.ForwardLimit = 1;
-
-        foreach (var rawProxy in configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? Array.Empty<string>())
-        {
-            if (string.IsNullOrWhiteSpace(rawProxy))
-            {
-                continue;
-            }
-
-            if (!IPAddress.TryParse(rawProxy.Trim(), out var proxyAddress))
-            {
-                throw new InvalidOperationException($"ForwardedHeaders:KnownProxies contiene una IP invalida: {rawProxy}");
-            }
-
-            options.KnownProxies.Add(proxyAddress);
-        }
-
-        foreach (var rawNetwork in configuration.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? Array.Empty<string>())
-        {
-            if (string.IsNullOrWhiteSpace(rawNetwork))
-            {
-                continue;
-            }
-
-            var parts = rawNetwork.Trim().Split('/', 2, StringSplitOptions.TrimEntries);
-            if (parts.Length != 2 ||
-                !IPAddress.TryParse(parts[0], out var prefix) ||
-                !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var prefixLength) ||
-                !IsValidPrefixLength(prefix, prefixLength))
-            {
-                throw new InvalidOperationException($"ForwardedHeaders:KnownNetworks contiene una red CIDR invalida: {rawNetwork}");
-            }
-
-            // V-03.01: KnownNetworks/Microsoft.AspNetCore.HttpOverrides.IPNetwork quedaron
-            // obsoletos (ASPDEPR005) en .NET 10 a favor de KnownIPNetworks/System.Net.IPNetwork.
-            // System.Net.IPNetwork exige los bits de host a cero; el IPNetwork antiguo aceptaba
-            // p. ej. 10.0.0.5/24, asi que se normaliza a la direccion base de la red.
-            options.KnownIPNetworks.Add(new System.Net.IPNetwork(MaskToNetworkAddress(prefix, prefixLength), prefixLength));
-        }
-    });
-}
-
-static IPAddress MaskToNetworkAddress(IPAddress address, int prefixLength)
-{
-    var bytes = address.GetAddressBytes();
-    for (var i = 0; i < bytes.Length; i++)
-    {
-        var bitsInByte = Math.Clamp(prefixLength - (i * 8), 0, 8);
-        bytes[i] &= (byte)(0xFF << (8 - bitsInByte));
-    }
-
-    return new IPAddress(bytes);
-}
-
-static bool IsValidPrefixLength(IPAddress prefix, int prefixLength)
-{
-    return prefix.AddressFamily switch
-    {
-        AddressFamily.InterNetwork => prefixLength is >= 0 and <= 32,
-        AddressFamily.InterNetworkV6 => prefixLength is >= 0 and <= 128,
-        _ => false
-    };
+    services.Configure<ForwardedHeadersOptions>(options => ForwardedHeadersSetup.ConfigureForwardedHeadersOptions(options, configuration));
 }
 
 static SocketsHttpHandler CreateAiHttpHandler(bool useProxy, string? proxyUrl)

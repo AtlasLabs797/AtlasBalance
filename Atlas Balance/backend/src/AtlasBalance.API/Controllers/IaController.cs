@@ -41,9 +41,23 @@ public sealed class IaController : ControllerBase
             return Unauthorized(new { error = "Usuario no autenticado" });
         }
 
+        // SEC V-03.03: mismo check que Modelos y Chat. GET /ia/config exponia la
+        // configuracion de IA (provider, modelo, estado, limites) a usuarios sin
+        // el permiso PuedeUsarIa o desactivados.
+        var puedeUsarIa = await _dbContext.Usuarios
+            .AsNoTracking()
+            .AnyAsync(x => x.Id == scope.UserId && x.Activo && x.PuedeUsarIa, cancellationToken);
+        if (!puedeUsarIa)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "No tienes permiso para usar la IA." });
+        }
+
         return Ok(await _atlasAiService.GetConfigAsync(scope, cancellationToken));
     }
 
+    // V-03.03: el catalogo de modelos llama al proveedor externo en cada
+    // peticion; entra en el cubo de operaciones caras.
+    [EnableRateLimiting(RateLimitingSetup.PolicyNames.Expensive)]
     [HttpGet("modelos")]
     public async Task<IActionResult> Modelos([FromQuery] string? provider, [FromQuery] string? search, CancellationToken cancellationToken)
     {

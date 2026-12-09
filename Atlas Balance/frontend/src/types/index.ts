@@ -103,6 +103,17 @@ export interface Extracto {
   divisa?: string;
 }
 
+// Payload de edicion de una celda de extracto (lo usan ExtractosPage y
+// CuentaDetailPage).
+export interface UpdateExtractoPayload {
+  fecha?: string;
+  concepto?: string;
+  comentarios?: string;
+  monto?: number;
+  saldo?: number;
+  columnas_extra?: Record<string, string>;
+}
+
 type DesgloseEstado = 'sin_desglose' | 'cuadrado' | 'descuadrado';
 
 interface ExtractoDesglose {
@@ -775,6 +786,8 @@ export interface ImportValidationResult {
   separador_detectado: string;
   // Avisos del fichero entero (por ejemplo, el orden de las filas pegadas).
   advertencias: string[];
+  // Indices de las filas que ya estan en la cuenta y se omitiran al importar.
+  indices_duplicados: number[];
   filas: ImportRowResult[];
   errores: {
     fila_indice: number;

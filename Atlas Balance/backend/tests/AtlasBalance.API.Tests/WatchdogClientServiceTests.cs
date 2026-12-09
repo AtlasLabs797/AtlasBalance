@@ -76,28 +76,101 @@ public class WatchdogClientServiceTests
         await action.Should().ThrowAsync<InvalidOperationException>();
     }
 
-    private sealed class StaticHttpClientFactory : IHttpClientFactory
+    [Theory]
+    [InlineData(409, "operation_in_progress", "ocupado", "operacion en ejecucion")]
+    [InlineData(422, "signing_key_missing", "x", "ReleaseSigningPublicKeyPem")]
+    [InlineData(422, "signing_key_invalid", "x", "no es una clave RSA valida")]
+    [InlineData(422, "integrity_failed", "La firma RSA del paquete no es valida.", "La firma RSA del paquete no es valida.")]
+    public async Task SolicitarActualizacionDetalleAsync_Should_Map_Watchdog_Error_Codes(int status, string code, string watchdogError, string expectedFragment)
     {
-        private readonly HttpClient _client;
-
-        public StaticHttpClientFactory(HttpClient client)
+        var service = CreateService(new HttpResponseMessage((HttpStatusCode)status)
         {
-            _client = client;
-        }
+            Content = new StringContent(
+                System.Text.Json.JsonSerializer.Serialize(new { code, error = watchdogError }),
+                Encoding.UTF8,
+                "application/json")
+        });
 
-        public HttpClient CreateClient(string name) => _client;
+        var result = await service.SolicitarActualizacionDetalleAsync("C:\\a", "C:\\b", "C:\\c.zip", CancellationToken.None);
+
+        result.Accepted.Should().BeFalse();
+        result.Code.Should().Be(code);
+        result.Message.Should().Contain(expectedFragment);
     }
 
-    private sealed class StubHttpMessageHandler : HttpMessageHandler
+    [Theory]
+    [InlineData("{\"error\":\"Ya hay una operacion watchdog en ejecucion o el paquete no paso la verificacion de integridad\"}")]
+    [InlineData("not json at all")]
+    [InlineData("")]
+    [InlineData("{\"code\":\"something_new\"}")]
+    public async Task SolicitarActualizacionDetalleAsync_Should_Fallback_To_Generic_For_Unknown_Bodies(string body)
     {
-        private readonly Func<HttpRequestMessage, HttpResponseMessage> _handler;
-
-        public StubHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> handler)
+        var service = CreateService(new HttpResponseMessage(HttpStatusCode.Conflict)
         {
-            _handler = handler;
-        }
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        });
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(_handler(request));
+        var result = await service.SolicitarActualizacionDetalleAsync("C:\\a", "C:\\b", "C:\\c.zip", CancellationToken.None);
+
+        result.Accepted.Should().BeFalse();
+        result.Message.Should().BeNull();
+        (await service.SolicitarActualizacionAsync("C:\\a", "C:\\b", "C:\\c.zip", CancellationToken.None)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetUpdateReadinessAsync_Should_Parse_Snake_Case_Block()
+    {
+        var service = CreateService(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"estado\":\"IDLE\",\"update_readiness\":{\"ready\":false,\"signing_key_configured\":false,\"signing_key_valid\":false,\"signing_key_fingerprint\":null,\"use_external_package_updater\":true,\"problems\":[\"signing_key_missing\"]}}",
+                Encoding.UTF8,
+                "application/json")
+        });
+
+        var readiness = await service.GetUpdateReadinessAsync(CancellationToken.None);
+
+        readiness.Should().NotBeNull();
+        readiness!.SigningKeyConfigured.Should().BeFalse();
+        readiness.SigningKeyValid.Should().BeFalse();
+        readiness.UseExternalPackageUpdater.Should().BeTrue();
+        readiness.Problems.Should().Contain("signing_key_missing");
+    }
+
+    [Fact]
+    public async Task GetUpdateReadinessAsync_Should_Return_Null_For_Older_Watchdog_Without_The_Block()
+    {
+        var service = CreateService(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"estado\":\"IDLE\",\"mensaje\":null}", Encoding.UTF8, "application/json")
+        });
+
+        (await service.GetUpdateReadinessAsync(CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetUpdateReadinessAsync_Should_Return_Null_When_Watchdog_Fails()
+    {
+        var service = CreateService(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+
+        (await service.GetUpdateReadinessAsync(CancellationToken.None)).Should().BeNull();
+    }
+
+    private static WatchdogClientService CreateService(HttpResponseMessage response)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["WatchdogSettings:SharedSecret"] = "secret-test"
+            })
+            .Build();
+        var client = new HttpClient(new StubHttpMessageHandler(_ => response))
+        {
+            BaseAddress = new Uri("http://localhost:5001")
+        };
+        return new WatchdogClientService(
+            new StaticHttpClientFactory(client),
+            configuration,
+            NullLogger<WatchdogClientService>.Instance);
     }
 }

@@ -432,8 +432,8 @@ public sealed class SecurityAlertService : ISecurityAlertService
     private IEnumerable<SecurityAlert> ReglaPasswordResetsRepetidos(List<EventoVentana> eventos, int minutosVentana)
     {
         var resets = eventos
-            .Where(e => string.Equals(e.TipoAccion, AuditActions.PasswordReset, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(e.TipoAccion, AuditActions.PasswordChanged, StringComparison.OrdinalIgnoreCase))
+            .Where(e => string.Equals(e.TipoAccion, AuditActions.LoginAccessReset, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(e.TipoAccion, AuditActions.LoginAccessChanged, StringComparison.OrdinalIgnoreCase))
             .GroupBy(e => e.UsuarioId?.ToString() ?? e.Ip ?? "(desconocido)");
 
         foreach (var grupo in resets)

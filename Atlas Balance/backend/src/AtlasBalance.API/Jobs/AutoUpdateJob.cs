@@ -140,7 +140,8 @@ public sealed class AutoUpdateJob
                 now);
             await _dbContext.SaveChangesAsync(CancellationToken.None);
 
-            var accepted = await _actualizacionService.IniciarActualizacionAsync(null, null, CancellationToken.None);
+            var updateResult = await _actualizacionService.IniciarActualizacionDetalleAsync(null, null, CancellationToken.None);
+            var accepted = updateResult.Accepted;
             var finishedAt = _clock.UtcNow;
             if (accepted)
             {
@@ -158,7 +159,9 @@ public sealed class AutoUpdateJob
                 LastResultKey,
                 accepted
                     ? $"Actualizacion automatica {version} iniciada."
-                    : $"Watchdog rechazo la actualizacion automatica {version}.",
+                    : string.IsNullOrWhiteSpace(updateResult.Message)
+                        ? $"Watchdog rechazo la actualizacion automatica {version}."
+                        : $"Actualizacion automatica {version} rechazada: {updateResult.Message}",
                 "string",
                 "Ultimo resultado de actualizacion automatica",
                 finishedAt);

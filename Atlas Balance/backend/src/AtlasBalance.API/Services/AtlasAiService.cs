@@ -389,12 +389,10 @@ public sealed class AtlasAiService : IAtlasAiService
 
         try
         {
-            var messages = new object[]
-            {
-                new { role = "system", content = systemMessage },
-                new { role = "user", content = userMessage },
-                new { role = "user", content = contextMessage }
-            };
+            var system = new { role = "system", content = systemMessage };
+            object[] messages = state.Provider == "MINIMAX"
+                ? [system, new { role = "user", content = $"{userMessage}\n\n{contextMessage}" }]
+                : [system, new { role = "user", content = userMessage }, new { role = "user", content = contextMessage }];
 
             var providerCall = await SendProviderRequestAsync(state, apiKey, messages, cancellationToken, normalizedThinkingMode);
             using var response = providerCall.Response;
@@ -793,7 +791,7 @@ public sealed class AtlasAiService : IAtlasAiService
             {
                 var thinkingType = normalizedThinkingMode switch
                 {
-                    AiConfiguration.ThinkingModeOn => "enabled",
+                    AiConfiguration.ThinkingModeOn => "adaptive",
                     AiConfiguration.ThinkingModeOff => "disabled",
                     _ => null
                 };
@@ -2382,11 +2380,7 @@ public sealed class AtlasAiService : IAtlasAiService
             "Error de proveedor IA: motivo={Reason} provider={Provider} model={Model} runtime_model={RuntimeModel} status={StatusCode} detalle={Extra}",
             reason,
             state.Provider,
-            // V-02.09 (CodeQL #38/#39): Model puede venir del modelo pedido por el cliente
-            // (ApplyRequestedModel); se sanea antes de loguear.
-            // codeql[cs/log-forging] OK: LogScrubber elimina CR/LF/TAB y trunca a 256.
             LogScrubber.Scrub(state.Model),
-            // codeql[cs/log-forging] OK: LogScrubber elimina CR/LF/TAB y trunca a 256.
             LogScrubber.Scrub(ProviderRuntimeModel(state)),
             statusCode,
             extra is null ? "-" : JsonSerializer.Serialize(extra));

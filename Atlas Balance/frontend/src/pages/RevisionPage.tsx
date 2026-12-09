@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppSelect } from '@/components/common/AppSelect';
 import { EmptyState } from '@/components/common/EmptyState';
-import { PageSizeSelect } from '@/components/common/PageSizeSelect';
+import { Pagination } from '@/components/common/Pagination';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { SignedAmount } from '@/components/common/SignedAmount';
 import { useInvalidateAfterMutation } from '@/hooks/queries/useInvalidateAfterMutation';
@@ -236,30 +236,24 @@ export default function RevisionPage() {
       )}
 
       {!loading && total > 0 ? (
-        <div className="users-pagination revision-pagination" aria-label="Paginación de revisión">
-          <button type="button" disabled={page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>
-            Anterior
-          </button>
-          <span>
-            Página {page} de {totalPages || 1} - {total} movimientos
-          </span>
-          <button
-            type="button"
-            disabled={totalPages === 0 || page >= totalPages}
-            onClick={() => setPage((current) => current + 1)}
-          >
-            Siguiente
-          </button>
-          <PageSizeSelect
-            value={pageSize}
-            options={[25, 50, 100, 200]}
-            ariaLabel="Filas por página de revisión"
-            onChange={(next) => {
+        <Pagination
+          className="users-pagination revision-pagination"
+          ariaLabel="Paginación de revisión"
+          label={<>Página {page} de {totalPages || 1} - {total} movimientos</>}
+          onPrev={() => setPage((current) => Math.max(1, current - 1))}
+          onNext={() => setPage((current) => current + 1)}
+          prevDisabled={page <= 1}
+          nextDisabled={totalPages === 0 || page >= totalPages}
+          pageSize={{
+            value: pageSize,
+            options: [25, 50, 100, 200],
+            ariaLabel: 'Filas por página de revisión',
+            onChange: (next) => {
               setPageSize(next);
               setPage(1);
-            }}
-          />
-        </div>
+            },
+          }}
+        />
       ) : null}
     </section>
   );

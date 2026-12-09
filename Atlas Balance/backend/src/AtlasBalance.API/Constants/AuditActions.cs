@@ -23,8 +23,9 @@ public static class AuditActions
     /// (dos pestanas que presentan el mismo token a la vez). No es un robo.
     /// </summary>
     public const string RefreshTokenReuseBenign = "REFRESH_TOKEN_REUSE_BENIGN";
-    public const string PasswordChanged = "PASSWORD_CHANGED";
-    public const string PasswordReset = "PASSWORD_RESET";
+    // Identificadores de evento persistidos en auditoria.
+    public const string LoginAccessChanged = "PASSWORD_CHANGED";
+    public const string LoginAccessReset = "PASSWORD_RESET";
     public const string RefreshTokenReuseDetected = "REFRESH_TOKEN_REUSE_DETECTED";
     public const string SessionIpChanged = "SESSION_IP_CHANGED";
     public const string CreateUsuario = "CREATE_USUARIO";

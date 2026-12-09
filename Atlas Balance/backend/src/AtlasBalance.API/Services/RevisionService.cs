@@ -199,7 +199,7 @@ public sealed class RevisionService : IRevisionService
             Total = total,
             Page = page,
             PageSize = pageSize,
-            TotalPages = total == 0 ? 0 : (int)Math.Ceiling(total / (double)pageSize)
+            TotalPages = PaginatedResponseFactory.CalculateTotalPages(total, pageSize)
         };
     }
 
@@ -262,6 +262,15 @@ public sealed class RevisionService : IRevisionService
             throw new UnauthorizedAccessException();
         }
 
+        // V-03.03: SetEstadoAsync aceptaba CUALQUIER extracto de una cuenta
+        // revisable, mientras que el listado (y VerificarDevolucionAsync) solo
+        // muestran comisiones/seguros elegibles. Con eso se podia crear estado
+        // de revision sobre movimientos que no son ni comision ni seguro.
+        if (!await EsExtractoElegibleAsync(extractoId, normalizedTipo, cancellationToken))
+        {
+            throw new BusinessRuleException("El extracto no es elegible para este tipo de revision.");
+        }
+
         var current = await _dbContext.RevisionExtractoEstados
             .FirstOrDefaultAsync(x => x.ExtractoId == extractoId && x.Tipo == normalizedTipo, cancellationToken);
 
@@ -313,12 +322,7 @@ public sealed class RevisionService : IRevisionService
         // lista GetComisionesAsync (cargo negativo con concepto de comision).
         // Sin esto, un cliente podia pasar cualquier extracto permitido y colar
         // un emparejamiento con un abono no relacionado.
-        var settings = await GetSettingsAsync(cancellationToken);
-        var esComisionElegible = await _dbContext.Extractos.AsNoTracking()
-            .Where(x => x.Id == extractoId)
-            .Where(BuildConceptPredicate(ComisionSearchTerms, ComisionExcludedSearchTerms))
-            .Where(x => x.Monto < -settings.ComisionesImporteMinimo)
-            .AnyAsync(cancellationToken);
+        var esComisionElegible = await EsExtractoElegibleAsync(extractoId, TipoComision, cancellationToken);
 
         if (!esComisionElegible)
         {
@@ -398,6 +402,32 @@ public sealed class RevisionService : IRevisionService
             DevolucionExtractoId = candidato.Id,
             DevolucionFecha = candidato.Fecha
         };
+    }
+
+    /// <summary>
+    /// V-03.03: unico punto que decide si un extracto es elegible para un tipo
+    /// de revision. Es EXACTAMENTE el criterio de los listados
+    /// (GetComisionesAsync / GetSegurosAsync) y de VerificarDevolucionAsync:
+    /// concepto del tipo y, ademas, cargo por debajo del umbral en COMISION y
+    /// cargo negativo en SEGURO. Lo usan tanto la verificacion de devolucion
+    /// como SetEstadoAsync, para que no se pueda crear estado de revision sobre
+    /// movimientos que el listado nunca muestra.
+    /// </summary>
+    private async Task<bool> EsExtractoElegibleAsync(Guid extractoId, string tipo, CancellationToken cancellationToken)
+    {
+        var query = _dbContext.Extractos.AsNoTracking()
+            .Where(x => x.Id == extractoId)
+            .Where(BuildConceptPredicate(
+                tipo == TipoSeguro ? SeguroSearchTerms : ComisionSearchTerms,
+                GetExcludedSearchTerms(tipo)));
+
+        if (tipo == TipoSeguro)
+        {
+            return await query.Where(x => x.Monto < 0m).AnyAsync(cancellationToken);
+        }
+
+        var settings = await GetSettingsAsync(cancellationToken);
+        return await query.Where(x => x.Monto < -settings.ComisionesImporteMinimo).AnyAsync(cancellationToken);
     }
 
     public async Task<RevisionSettingsResponse> GetSettingsAsync(CancellationToken cancellationToken)
@@ -617,7 +647,7 @@ public sealed class RevisionService : IRevisionService
             Total = total,
             Page = page,
             PageSize = pageSize,
-            TotalPages = total == 0 ? 0 : (int)Math.Ceiling(total / (double)pageSize)
+            TotalPages = PaginatedResponseFactory.CalculateTotalPages(total, pageSize)
         };
     }
 

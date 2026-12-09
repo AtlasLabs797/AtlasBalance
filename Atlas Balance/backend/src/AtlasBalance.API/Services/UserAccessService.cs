@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Security.Claims;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Caching;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.Models;
@@ -130,7 +131,7 @@ public sealed class UserAccessService : IUserAccessService
 
     public async Task<UserAccessScope> GetScopeAsync(ClaimsPrincipal user, CancellationToken cancellationToken)
     {
-        if (!TryGetUserId(user, out var userId))
+        if (!user.TryGetUserId(out var userId))
         {
             return new UserAccessScope
             {
@@ -488,12 +489,6 @@ public sealed class UserAccessService : IUserAccessService
         return query.Where(c =>
             c.DeletedAt == null &&
             _dbContext.Titulares.Any(t => t.Id == c.TitularId && t.DeletedAt == null));
-    }
-
-    private static bool TryGetUserId(ClaimsPrincipal user, out Guid userId)
-    {
-        var raw = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
-        return Guid.TryParse(raw, out userId);
     }
 
 }

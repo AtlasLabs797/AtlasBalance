@@ -102,6 +102,18 @@ export function parseEuropeanNumber(value: string | number | null | undefined): 
   return negative ? -parsed : parsed;
 }
 
+// Decimal de una celda editable (importe, saldo): si el texto no se puede
+// parsear se lanza un error con el nombre del campo, que la pagina muestra al
+// usuario. Lo comparten ExtractosPage y CuentaDetailPage.
+export function parseDecimalInput(value: string, fieldLabel: string): number {
+  const parsed = parseEuropeanNumber(value);
+  if (parsed === null) {
+    throw new Error(`${fieldLabel} debe ser numérico. Ejemplo: 1.234,56.`);
+  }
+
+  return parsed;
+}
+
 export type AmountTone = 'positive' | 'negative' | 'neutral';
 
 // Quita el signo positivo de valores numericos crudos solo al mostrarlos.

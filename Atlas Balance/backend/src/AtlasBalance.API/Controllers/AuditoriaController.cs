@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Constants;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
@@ -68,7 +69,7 @@ public sealed class AuditoriaController : ControllerBase
         // sensibles. Si sale mal, con el tipo de accion que dispara alerta y
         // espejo al Event Log.
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             resultado.Integra ? "AUDITORIA_INTEGRIDAD_OK" : AuditActions.AuditoriaIntegridadFallida,
             "AUDITORIAS",
             null,
@@ -85,12 +86,6 @@ public sealed class AuditoriaController : ControllerBase
             ct);
 
         return Ok(resultado);
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var parsed) ? parsed : null;
     }
 
     [HttpGet]
@@ -148,14 +143,7 @@ public sealed class AuditoriaController : ControllerBase
             .ToListAsync(ct);
 
         var data = await MapRows(rawRows, ct);
-        return Ok(new PaginatedResponse<AuditoriaListItemResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(data, total, page, pageSize));
     }
 
     [HttpGet("filtros")]
@@ -288,7 +276,7 @@ public sealed class AuditoriaController : ControllerBase
         // que filtros y cuantas filas se llevaron. Sin esta fila, el CSV sale
         // del servidor sin dejar ningun indicio de quien se lo llevo.
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.AuditoriaExportacionCsv,
             "AUDITORIAS",
             null,

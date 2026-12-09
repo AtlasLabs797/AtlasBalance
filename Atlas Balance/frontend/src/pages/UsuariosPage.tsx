@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { PageSizeSelect } from '@/components/common/PageSizeSelect';
+import { Pagination } from '@/components/common/Pagination';
 import Modal from '@/components/common/Modal';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -454,33 +454,21 @@ export default function UsuariosPage() {
           </div>
         )}
 
-        <div className="users-pagination">
-          <button
-            type="button"
-            onClick={() => setPage((current) => Math.max(1, current - 1))}
-            disabled={page <= 1}
-          >
-            Anterior
-          </button>
-          <span>
-            Página {page} / {totalPages}
-          </span>
-          <button
-            type="button"
-            onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-            disabled={page >= totalPages}
-          >
-            Siguiente
-          </button>
-          <PageSizeSelect
-            value={pageSize}
-            options={[10, 20, 50]}
-            onChange={(next) => {
+        <Pagination
+          label={<>Página {page} / {totalPages}</>}
+          onPrev={() => setPage((current) => Math.max(1, current - 1))}
+          onNext={() => setPage((current) => Math.min(totalPages, current + 1))}
+          prevDisabled={page <= 1}
+          nextDisabled={page >= totalPages}
+          pageSize={{
+            value: pageSize,
+            options: [10, 20, 50],
+            onChange: (next) => {
               setPage(1);
               setPageSize(next);
-            }}
-          />
-        </div>
+            },
+          }}
+        />
       </div>
 
       <UsuarioModal

@@ -1,5 +1,4 @@
-﻿import { AxiosError } from 'axios';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AppSelect } from '@/components/common/AppSelect';
@@ -7,6 +6,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog';
 import { DatePickerField } from '@/components/common/DatePickerField';
 import { EmptyState } from '@/components/common/EmptyState';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
+import { Pagination } from '@/components/common/Pagination';
 import { SignedAmount } from '@/components/common/SignedAmount';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
 import { useInvalidateAfterMutation } from '@/hooks/queries/useInvalidateAfterMutation';
@@ -17,8 +17,17 @@ import { usePaisScopeStore } from '@/stores/paisScopeStore';
 import { usePermisosStore } from '@/stores/permisosStore';
 import { useUiStore } from '@/stores/uiStore';
 import { IMPORTACION_COMPLETADA_EVENT } from '@/utils/appEvents';
-import { extractErrorMessage } from '@/utils/errorMessage';
 import { hoy } from '@/utils/hoy';
+import {
+  contarFilasAImportar,
+  detectSeparator,
+  ETIQUETA_YA_IMPORTADA,
+  getApiErrorMessage,
+  getNonEmptySampleLines,
+  getValidationRowClassName,
+  getValidationStatusLabel,
+  splitLine,
+} from '@/utils/importacion';
 import {
   buildConfirmImportacionLoteRequest,
   buildCreateImportacionLoteRequest,
@@ -56,104 +65,6 @@ const importTabs: Array<{ key: ImportTab; label: string }> = [
   { key: 'lote', label: 'Lote' },
 ];
 type PlazoFijoMovimiento = 'INGRESO' | 'EGRESO';
-type ImportValidationRow = ImportValidationResult['filas'][number];
-
-function getApiErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof AxiosError) {
-    return extractErrorMessage(error, fallback);
-  }
-
-  return extractErrorMessage(error, fallback);
-}
-
-function getValidationStatusLabel(row: ImportValidationRow): string {
-  if (!row.valida) {
-    return 'Error bloqueante';
-  }
-
-  if (row.advertencias.length > 0) {
-    return 'Aviso importable';
-  }
-
-  return 'Válida';
-}
-
-function detectSeparator(lines: string[]): 'tab' | 'comma' | 'semicolon' {
-  const sample = lines.slice(0, 5);
-  const candidates: Array<{ key: 'tab' | 'comma' | 'semicolon'; char: string }> = [
-    { key: 'tab', char: '\t' },
-    { key: 'semicolon', char: ';' },
-    { key: 'comma', char: ',' },
-  ];
-
-  let best = candidates[0];
-  let bestScore = -1;
-  for (const candidate of candidates) {
-    const score = sample.reduce((acc, line) => acc + line.split(candidate.char).length - 1, 0);
-    if (score > bestScore) {
-      best = candidate;
-      bestScore = score;
-    }
-  }
-
-  return best.key;
-}
-
-function getNonEmptySampleLines(value: string, limit: number): string[] {
-  const lines: string[] = [];
-  let current = '';
-
-  for (let index = 0; index <= value.length && lines.length < limit; index++) {
-    const char = index < value.length ? value[index] : '\n';
-    if (char === '\r') {
-      continue;
-    }
-
-    if (char === '\n') {
-      const trimmed = current.trim();
-      if (trimmed.length > 0) {
-        lines.push(trimmed);
-      }
-      current = '';
-      continue;
-    }
-
-    current += char;
-  }
-
-  return lines;
-}
-
-function splitLine(line: string, separator: 'tab' | 'comma' | 'semicolon'): string[] {
-  const char = separator === 'tab' ? '\t' : separator === 'semicolon' ? ';' : ',';
-  const cells: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && i + 1 < line.length && line[i + 1] === '"') {
-        current += '"';
-        i += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-      continue;
-    }
-
-    if (!inQuotes && ch === char) {
-      cells.push(current.trim());
-      current = '';
-      continue;
-    }
-
-    current += ch;
-  }
-
-  cells.push(current.trim());
-  return cells;
-}
 
 export default function ImportacionPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -399,8 +310,14 @@ export default function ImportacionPage() {
   const canValidate = Boolean(!isPlazoFijo && cuentaId && rawData.trim().length > 0 && selectedMapeo && hasRequiredMapeo);
   const plazoMontoNumber = useMemo(() => parseEuropeanNumber(plazoMonto), [plazoMonto]);
   const canSubmitPlazoFijo = Boolean(isPlazoFijo && cuentaId && plazoFecha && plazoMontoNumber !== null && plazoMontoNumber > 0);
-  const selectedValidRowsCount = selectedRows.length;
   const selectedRowsSet = useMemo(() => new Set(selectedRows), [selectedRows]);
+  // H4 (Fase 3 del plan de duplicados): indices de las filas que ya estan en la
+  // cuenta. El backend las omite al importar.
+  const indicesDuplicados = useMemo(() => validacion?.indices_duplicados ?? [], [validacion]);
+  const selectedValidRowsCount = useMemo(
+    () => contarFilasAImportar(selectedRows, indicesDuplicados),
+    [selectedRows, indicesDuplicados],
+  );
   const validationWarningsCount = useMemo(
     () => validacion?.filas.reduce((total, row) => total + (row.advertencias.length > 0 ? 1 : 0), 0) ?? 0,
     [validacion],
@@ -1203,80 +1120,78 @@ export default function ImportacionPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {validationPageRows.map((row) => (
-                    <tr
-                      key={`valid-${row.indice}`}
-                      className={!row.valida ? 'invalid' : row.advertencias.length > 0 ? 'warning' : ''}
-                    >
-                      <td>
-                        {row.valida ? (
-                          <input
-                            type="checkbox"
-                            aria-label={`Importar fila ${row.indice}`}
-                            disabled={importAlreadyConfirmed}
-                            checked={selectedRowsSet.has(row.indice)}
-                            onChange={(e) => {
-                              setSelectedRows((prev) => {
-                                if (e.target.checked) {
-                                  const next = new Set(prev);
-                                  next.add(row.indice);
-                                  return [...next];
-                                }
+                  {validationPageRows.map((row) => {
+                    const estado = getValidationStatusLabel(row, indicesDuplicados);
 
-                                return prev.filter((value) => value !== row.indice);
-                              });
-                            }}
-                          />
-                        ) : EMPTY_MARKER}
-                      </td>
-                      <td>{row.indice}</td>
-                      <td>{getValidationStatusLabel(row)}</td>
-                      <td>{row.datos.fecha ?? ''}</td>
-                      <td>{row.datos.concepto ?? ''}</td>
-                      {(selectedMapeo?.tipo_monto === 'dos_columnas' || selectedMapeo?.tipo_monto === 'tres_columnas') && <td>{row.datos.ingreso ?? ''}</td>}
-                      {(selectedMapeo?.tipo_monto === 'dos_columnas' || selectedMapeo?.tipo_monto === 'tres_columnas') && <td>{row.datos.egreso ?? ''}</td>}
-                      {selectedMapeo?.tipo_monto === 'tres_columnas' && <td>{row.datos.monto_banco ?? ''}</td>}
-                      <td>
-                        {row.datos.monto !== null && row.datos.monto !== undefined && row.datos.monto !== '' ? (
-                          <SignedAmount value={row.datos.monto}>{String(row.datos.monto)}</SignedAmount>
-                        ) : (
-                          ''
-                        )}
-                      </td>
-                      <td>
-                        {row.datos.saldo !== null && row.datos.saldo !== undefined && row.datos.saldo !== '' ? (
-                          <SignedAmount value={row.datos.saldo}>{String(row.datos.saldo)}</SignedAmount>
-                        ) : (
-                          ''
-                        )}
-                      </td>
-                      <td>{[...row.errores, ...row.advertencias].join(' | ')}</td>
-                    </tr>
-                  ))}
+                    return (
+                      <tr
+                        key={`valid-${row.indice}`}
+                        className={getValidationRowClassName(row, indicesDuplicados)}
+                      >
+                        <td>
+                          {row.valida ? (
+                            <input
+                              type="checkbox"
+                              aria-label={`Importar fila ${row.indice}`}
+                              disabled={importAlreadyConfirmed}
+                              checked={selectedRowsSet.has(row.indice)}
+                              onChange={(e) => {
+                                setSelectedRows((prev) => {
+                                  if (e.target.checked) {
+                                    const next = new Set(prev);
+                                    next.add(row.indice);
+                                    return [...next];
+                                  }
+
+                                  return prev.filter((value) => value !== row.indice);
+                                });
+                              }}
+                            />
+                          ) : EMPTY_MARKER}
+                        </td>
+                        <td>{row.indice}</td>
+                        <td>
+                          {estado === ETIQUETA_YA_IMPORTADA ? (
+                            <span className="pill">{estado}</span>
+                          ) : (
+                            estado
+                          )}
+                        </td>
+                        <td>{row.datos.fecha ?? ''}</td>
+                        <td>{row.datos.concepto ?? ''}</td>
+                        {(selectedMapeo?.tipo_monto === 'dos_columnas' || selectedMapeo?.tipo_monto === 'tres_columnas') && <td>{row.datos.ingreso ?? ''}</td>}
+                        {(selectedMapeo?.tipo_monto === 'dos_columnas' || selectedMapeo?.tipo_monto === 'tres_columnas') && <td>{row.datos.egreso ?? ''}</td>}
+                        {selectedMapeo?.tipo_monto === 'tres_columnas' && <td>{row.datos.monto_banco ?? ''}</td>}
+                        <td>
+                          {row.datos.monto !== null && row.datos.monto !== undefined && row.datos.monto !== '' ? (
+                            <SignedAmount value={row.datos.monto}>{String(row.datos.monto)}</SignedAmount>
+                          ) : (
+                            ''
+                          )}
+                        </td>
+                        <td>
+                          {row.datos.saldo !== null && row.datos.saldo !== undefined && row.datos.saldo !== '' ? (
+                            <SignedAmount value={row.datos.saldo}>{String(row.datos.saldo)}</SignedAmount>
+                          ) : (
+                            ''
+                          )}
+                        </td>
+                        <td>{[...row.errores, ...row.advertencias].join(' | ')}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {validacion.filas.length > VALIDATION_PAGE_SIZE && (
-              <div className="users-pagination">
-                <button
-                  type="button"
-                  onClick={() => setValidationPage((page) => Math.max(1, page - 1))}
-                  disabled={validationPage <= 1}
-                >
-                  Anterior
-                </button>
-                <span>
-                  Filas {validationPageStart}-{validationPageEnd} / {validacion.filas.length}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setValidationPage((page) => Math.min(validationTotalPages, page + 1))}
-                  disabled={validationPage >= validationTotalPages}
-                >
-                  Siguiente
-                </button>
-              </div>
+              <Pagination
+                label={<>Filas {validationPageStart}-{validationPageEnd} / {validacion.filas.length}</>}
+                onPrev={() => setValidationPage((page) => Math.max(1, page - 1))}
+                onNext={() => setValidationPage((page) => Math.min(validationTotalPages, page + 1))}
+                prevDisabled={validationPage <= 1}
+                nextDisabled={validationPage >= validationTotalPages}
+              />
             )}
 
             {selectedWarningRowsCount > 0 && !importAlreadyConfirmed && (

@@ -49,6 +49,9 @@ public sealed class AppsettingsValidezTests
         // S-13: vida maxima de sesion en dias.
         root.GetProperty("JwtSettings").GetProperty("MaxSessionDays").GetInt32().Should().Be(30);
 
+        // V-03.03: inactividad maxima antes de caducar la sesion.
+        root.GetProperty("JwtSettings").GetProperty("IdleTimeoutMinutes").GetInt32().Should().Be(120);
+
         // S-11: umbral por IP para cuentas que SI existen.
         var rateLimiting = root.GetProperty("AtlasBalance").GetProperty("RateLimiting");
         rateLimiting.GetProperty("LoginMaxFailuresPerIpExistingUser").GetInt32().Should().Be(20);

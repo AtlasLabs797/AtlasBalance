@@ -63,6 +63,81 @@ public sealed class WatchdogControllerTests
     }
 
     [Fact]
+    public async Task ActualizarApp_Should_Return_409_With_Code_When_Operation_Is_In_Progress()
+    {
+        var (controller, _, request) = CreateUpdateScenario(
+            UpdateStartResult.Fail(WatchdogUpdateCodes.OperationInProgress, "Ya hay una operacion del Watchdog en ejecucion."));
+
+        var result = await controller.ActualizarApp(request, CancellationToken.None);
+
+        var conflict = result.Should().BeOfType<ConflictObjectResult>().Subject;
+        var json = System.Text.Json.JsonSerializer.Serialize(conflict.Value);
+        json.Should().Contain("\"code\":\"operation_in_progress\"");
+        json.Should().Contain("\"error\":");
+    }
+
+    [Theory]
+    [InlineData(WatchdogUpdateCodes.SigningKeyMissing)]
+    [InlineData(WatchdogUpdateCodes.SigningKeyInvalid)]
+    [InlineData(WatchdogUpdateCodes.IntegrityFailed)]
+    [InlineData(WatchdogUpdateCodes.InvalidPaths)]
+    public async Task ActualizarApp_Should_Return_422_With_Specific_Code_For_Non_Lock_Rejections(string code)
+    {
+        var (controller, _, request) = CreateUpdateScenario(UpdateStartResult.Fail(code, "motivo"));
+
+        var result = await controller.ActualizarApp(request, CancellationToken.None);
+
+        var unprocessable = result.Should().BeOfType<UnprocessableEntityObjectResult>().Subject;
+        System.Text.Json.JsonSerializer.Serialize(unprocessable.Value).Should().Contain($"\"code\":\"{code}\"");
+    }
+
+    [Fact]
+    public async Task Estado_Should_Report_Update_Readiness_Without_Key_Material()
+    {
+        var operations = new FakeWatchdogOperationsService
+        {
+            Readiness = new UpdateReadiness
+            {
+                SigningKeyConfigured = true,
+                SigningKeyValid = true,
+                SigningKeyFingerprint = new string('a', 64),
+                UseExternalPackageUpdater = true,
+                Ready = true
+            }
+        };
+        var controller = new WatchdogController(operations, new FakeWatchdogStateStore());
+
+        var result = await controller.Estado(CancellationToken.None);
+
+        var ok = result.Should().BeOfType<OkObjectResult>().Subject;
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var json = System.Text.Json.JsonSerializer.Serialize(ok.Value, options);
+        json.Should().Contain("\"estado\":\"IDLE\"");
+        json.Should().Contain("\"update_readiness\":{");
+        json.Should().Contain("\"signing_key_configured\":true");
+        json.Should().Contain("\"signing_key_fingerprint\":\"" + new string('a', 64) + "\"");
+        json.Should().Contain("\"use_external_package_updater\":true");
+        json.Should().NotContain("BEGIN");
+    }
+
+    private static (WatchdogController Controller, FakeWatchdogOperationsService Operations, ActualizarAppRequest Request) CreateUpdateScenario(UpdateStartResult outcome)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"watchdog-ctrl-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var zip = Path.Combine(dir, "pkg.zip");
+        File.WriteAllBytes(zip, [1]);
+        var operations = new FakeWatchdogOperationsService { UpdateResult = outcome };
+        var controller = new WatchdogController(operations, new FakeWatchdogStateStore());
+        var request = new ActualizarAppRequest
+        {
+            SourcePath = dir,
+            TargetPath = Path.Combine(dir, "target"),
+            PackageZipPath = zip
+        };
+        return (controller, operations, request);
+    }
+
+    [Fact]
     public void ActualizarAppRequest_Should_Reject_An_Oversized_Or_NonZip_Package_Path()
     {
         var request = new ActualizarAppRequest
@@ -125,11 +200,16 @@ public sealed class WatchdogControllerTests
             return Task.FromResult(true);
         }
 
-        public Task<bool> StartUpdateAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken)
+        public UpdateStartResult UpdateResult { get; set; } = UpdateStartResult.Ok;
+        public UpdateReadiness Readiness { get; set; } = new();
+
+        public Task<UpdateStartResult> TryStartUpdateAsync(string? sourcePath, string? targetPath, string? packageZipPath, CancellationToken cancellationToken)
         {
             UpdateCalled = true;
-            return Task.FromResult(true);
+            return Task.FromResult(UpdateResult);
         }
+
+        public UpdateReadiness GetUpdateReadiness() => Readiness;
     }
 
     private sealed class FakeWatchdogStateStore : IWatchdogStateStore

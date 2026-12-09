@@ -12,6 +12,9 @@ import api from '@/services/api';
 import { useAuthStore } from '@/stores/authStore';
 import { useUiStore } from '@/stores/uiStore';
 import { useUpdateStore } from '@/stores/updateStore';
+import { ChartColorField, COLOR_HEX_PATTERN } from '@/components/configuracion/ChartColorField';
+import { DecimalField } from '@/components/configuracion/DecimalField';
+import { NumberField } from '@/components/configuracion/NumberField';
 import { CreateTokenModal } from '@/components/integraciones/CreateTokenModal';
 import { TokenCreatedModal } from '@/components/integraciones/TokenCreatedModal';
 import { TokenList } from '@/components/integraciones/TokenList';
@@ -26,7 +29,6 @@ import {
 } from '@/utils/aiModels';
 import { extractErrorMessage } from '@/utils/errorMessage';
 import { formatDateTime as formatDateTimeValue, parseStrictDecimal } from '@/utils/formatters';
-import { parseOptionalNumberInput } from '@/utils/numberInput';
 import { createPollLifecycle, type PollLifecycle } from '@/utils/pollLifecycle';
 import type {
   ConfiguracionSistema,
@@ -79,118 +81,9 @@ function formatOptionalDateTime(value: string | null) {
   return formatDateTimeValue(value);
 }
 
-// Importe decimal no negativo: vacio = 0; invalido/negativo = null.
-function parseDecimalInput(raw: string): number | null {
-  if (!raw.trim()) {
-    return 0;
-  }
-  const parsed = parseStrictDecimal(raw);
-  return parsed === null || parsed < 0 ? null : parsed;
-}
-
-// toFixed evita la notacion cientifica (1e-7); se recortan ceros sobrantes.
-function decimalToInput(value: number): string {
-  if (!Number.isFinite(value)) {
-    return '';
-  }
-  return value.toFixed(8).replace(/\.?0+$/, '').replace('.', ',');
-}
-
-interface DecimalFieldProps {
-  fieldKey: string;
-  value: number;
-  onValue: (next: number) => void;
-  onValidity: (fieldKey: string, valid: boolean) => void;
-}
-
-// Campo de importe con texto local (admite coma europea) que propaga el numero
-// ya parseado al estado de configuracion; si el texto no es valido avisa por
-// onValidity para bloquear el guardado.
-function DecimalField({ fieldKey, value, onValue, onValidity }: DecimalFieldProps) {
-  const [text, setText] = useState(() => decimalToInput(value));
-
-  useEffect(() => {
-    // Sincroniza cuando el valor externo cambia (carga/guardado) y ya no coincide con el texto
-    if (parseDecimalInput(text) !== value) {
-      setText(decimalToInput(value));
-      onValidity(fieldKey, true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo reacciona al valor externo
-  }, [value]);
-
-  useEffect(() => () => onValidity(fieldKey, true), [fieldKey, onValidity]);
-
-  return (
-    <input
-      type="text"
-      inputMode="decimal"
-      autoComplete="off"
-      value={text}
-      aria-invalid={parseDecimalInput(text) === null}
-      onChange={(e) => {
-        const raw = e.target.value;
-        setText(raw);
-        const parsed = parseDecimalInput(raw);
-        onValidity(fieldKey, parsed !== null);
-        if (parsed !== null) {
-          onValue(parsed);
-        }
-      }}
-    />
-  );
-}
-
-interface NumberFieldProps {
-  fieldKey: string;
-  value: number;
-  min?: number;
-  max?: number;
-  step?: number;
-  onValue: (next: number) => void;
-}
-
-// F-8: campo numerico con texto local. Se puede vaciar (el campo queda vacio,
-// no 0) y un valor vacio no se convierte en 0 al guardar: si el campo esta
-// vacio se conserva el ultimo valor valido de la configuracion.
-function NumberField({ fieldKey, value, min, max, step, onValue }: NumberFieldProps) {
-  const [text, setText] = useState(() => String(value));
-
-  useEffect(() => {
-    // Sincroniza cuando el valor externo cambia (carga/guardado) y el texto
-    // local ya no representa ese valor. Un campo vacio se deja como esta.
-    setText((prev) => (parseOptionalNumberInput(prev) === value ? prev : String(value)));
-  }, [value]);
-
-  return (
-    <input
-      id={fieldKey}
-      type="number"
-      min={min}
-      max={max}
-      step={step}
-      value={text}
-      onChange={(e) => {
-        const raw = e.target.value;
-        setText(raw);
-        const parsed = parseOptionalNumberInput(raw);
-        if (parsed !== null) {
-          onValue(parsed);
-        }
-      }}
-    />
-  );
-}
-
-// D-8: los colores del grafico eran texto libre: se podia guardar cualquier
-// cosa y el grafico se rompia en silencio. Solo se acepta un color
-// hexadecimal (#RGB o #RRGGBB) o el valor vacio, que significa "usa el color
-// del tema".
-const COLOR_HEX_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-
-// D-8: tokens de grafico del design system (--chart-1..--chart-10) y sus
-// aliases de variables.css. El color por defecto de cada campo sale del token
-// (leido del CSS del tema activo), no de un hex escrito a mano, asi que se
-// adapta al tema claro/oscuro.
+// D-8: tokens de grafico del design system (--chart-1..--chart-10). El color
+// por defecto de cada campo sale del token (leido del CSS del tema activo), no
+// de un hex escrito a mano, asi que se adapta al tema claro/oscuro.
 const CHART_COLOR_TOKEN_NAMES = [
   '--chart-1',
   '--chart-2',
@@ -202,23 +95,6 @@ const CHART_COLOR_TOKEN_NAMES = [
   '--chart-8',
   '--chart-9',
   '--chart-10',
-  '--chart-series-1',
-  '--chart-series-2',
-  '--chart-series-3',
-  '--chart-series-4',
-  '--chart-series-5',
-  '--chart-series-6',
-  '--chart-series-7',
-  '--chart-series-8',
-  '--chart-series-9',
-  '--chart-series-10',
-  '--chart-series-other',
-  '--chart-ingresos',
-  '--chart-egresos',
-  '--chart-saldo',
-  '--chart-color-ingresos',
-  '--chart-color-egresos',
-  '--chart-color-saldo',
 ] as const;
 
 // Los tres colores del grafico y el token del tema que aporta cada uno.
@@ -226,10 +102,10 @@ const CHART_COLOR_KEYS = ['color_ingresos', 'color_egresos', 'color_saldo'] as c
 
 type ChartColorKey = (typeof CHART_COLOR_KEYS)[number];
 
-const CHART_COLOR_FIELDS: Record<ChartColorKey, { label: string; campo: string; token: string; alias: string }> = {
-  color_ingresos: { label: 'Color ingresos', campo: 'El color de ingresos', token: '--chart-5', alias: '--chart-ingresos' },
-  color_egresos: { label: 'Color egresos', campo: 'El color de egresos', token: '--chart-7', alias: '--chart-egresos' },
-  color_saldo: { label: 'Color saldo', campo: 'El color de saldo', token: '--chart-1', alias: '--chart-saldo' },
+const CHART_COLOR_FIELDS: Record<ChartColorKey, { label: string; campo: string; token: string }> = {
+  color_ingresos: { label: 'Color ingresos', campo: 'El color de ingresos', token: '--chart-5' },
+  color_egresos: { label: 'Color egresos', campo: 'El color de egresos', token: '--chart-7' },
+  color_saldo: { label: 'Color saldo', campo: 'El color de saldo', token: '--chart-1' },
 };
 
 // Cache por tema: los tokens solo cambian cuando cambia [data-theme].
@@ -254,53 +130,6 @@ function readChartColorTokens(theme: string): Record<string, string> {
 
   chartTokenCache = { theme, tokens };
   return tokens;
-}
-
-interface ChartColorFieldProps {
-  id: string;
-  label: string;
-  value: string;
-  tokenLabel: string;
-  tokenHex: string;
-  listId: string;
-  onChange: (next: string) => void;
-}
-
-// Campo de color del grafico: valida el hexadecimal, explica junto al campo
-// cual es el formato esperado y muestra el color efectivo (el valor escrito o,
-// si esta vacio, el del token del tema).
-function ChartColorField({ id, label, value, tokenLabel, tokenHex, listId, onChange }: ChartColorFieldProps) {
-  const trimmed = value.trim();
-  const invalid = trimmed.length > 0 && !COLOR_HEX_PATTERN.test(trimmed);
-  const hintId = `${id}-hint`;
-  const errorId = `${id}-error`;
-  const previewHex = invalid || trimmed.length === 0 ? tokenHex : trimmed;
-
-  return (
-    <label className="config-field config-field--color">
-      <span>{label}</span>
-      <div className="config-color-control">
-        <input
-          id={id}
-          list={listId}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          aria-invalid={invalid}
-          aria-describedby={invalid ? `${errorId} ${hintId}` : hintId}
-          placeholder={tokenHex || '#1A2B3C'}
-        />
-        <span aria-hidden="true" className="config-color-dot" style={{ backgroundColor: previewHex || 'transparent' }} />
-      </div>
-      {invalid ? (
-        <p className="auth-error" id={errorId} role="alert">
-          El color no es válido. Escribe un hexadecimal como #1A2B3C (o #fff) y deja el campo vacío para usar el color del tema.
-        </p>
-      ) : null}
-      <small id={hintId} className="import-muted">
-        {`Vacío = color del tema (${tokenLabel}${tokenHex ? ` · ${tokenHex}` : ''}).`}
-      </small>
-    </label>
-  );
 }
 
 export default function ConfiguracionPage() {
@@ -1278,7 +1107,7 @@ export default function ConfiguracionPage() {
                   label={CHART_COLOR_FIELDS.color_ingresos.label}
                   listId="config-colores-grafico"
                   value={config.dashboard.color_ingresos}
-                  tokenLabel={CHART_COLOR_FIELDS.color_ingresos.alias}
+                  tokenLabel={CHART_COLOR_FIELDS.color_ingresos.token}
                   tokenHex={chartTokens[CHART_COLOR_FIELDS.color_ingresos.token] ?? ''}
                   onChange={(valor) => setConfig((p) => ({ ...p, dashboard: { ...p.dashboard, color_ingresos: valor } }))}
                 />
@@ -1287,7 +1116,7 @@ export default function ConfiguracionPage() {
                   label={CHART_COLOR_FIELDS.color_egresos.label}
                   listId="config-colores-grafico"
                   value={config.dashboard.color_egresos}
-                  tokenLabel={CHART_COLOR_FIELDS.color_egresos.alias}
+                  tokenLabel={CHART_COLOR_FIELDS.color_egresos.token}
                   tokenHex={chartTokens[CHART_COLOR_FIELDS.color_egresos.token] ?? ''}
                   onChange={(valor) => setConfig((p) => ({ ...p, dashboard: { ...p.dashboard, color_egresos: valor } }))}
                 />
@@ -1296,7 +1125,7 @@ export default function ConfiguracionPage() {
                   label={CHART_COLOR_FIELDS.color_saldo.label}
                   listId="config-colores-grafico"
                   value={config.dashboard.color_saldo}
-                  tokenLabel={CHART_COLOR_FIELDS.color_saldo.alias}
+                  tokenLabel={CHART_COLOR_FIELDS.color_saldo.token}
                   tokenHex={chartTokens[CHART_COLOR_FIELDS.color_saldo.token] ?? ''}
                   onChange={(valor) => setConfig((p) => ({ ...p, dashboard: { ...p.dashboard, color_saldo: valor } }))}
                 />

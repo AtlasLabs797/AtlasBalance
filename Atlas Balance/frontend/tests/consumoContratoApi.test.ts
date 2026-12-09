@@ -82,7 +82,10 @@ test('ConciliacionPage consume el contrato paginado del backend', () => {
   assert.match(source, /total_pages/);
   // La pagina se pide al backend y se puede cambiar desde la pantalla.
   assert.match(source, /pageSize/);
-  assert.match(source, /PageSizeSelect/);
+  // El selector de tamano lo pinta el componente comun <Pagination> (antes
+  // estaba en la pagina como <PageSizeSelect>).
+  assert.match(source, /<Pagination/);
+  assert.match(source, /pageSize=\{\{/);
 });
 
 test('ExtractosPage y CuentaDetailPage respetan la regla de columnas del administrador', () => {

@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AtlasBalance.API.Logging;
@@ -10,27 +11,57 @@ internal static class LogScrubber
 
     public static string? Scrub(string? value)
     {
+        if (value is null)
+        {
+            return null;
+        }
+
+        var sanitized = NeutralizeControlChars(value);
+
+        return sanitized.Length > MaxLength ? sanitized[..MaxLength] : sanitized;
+    }
+
+    /// <summary>
+    /// V-03.03: sustituye por espacio los saltos de linea, los tabuladores y
+    /// cualquier otro caracter de control (ESC, NUL, DEL...) para que ningun
+    /// valor externo pueda forjar lineas en el log. No trunca: el truncado lo
+    /// aplica cada llamante (Scrub a 256, RedactPii a su propio maxLength).
+    /// </summary>
+    private static string NeutralizeControlChars(string value)
+    {
+        // ReplaceLineEndings primero: trata CRLF como un unico salto, asi que
+        // un CRLF se convierte en un solo espacio y no en dos.
+        var neutralized = value
+            .ReplaceLineEndings(" ")
+            .Replace("\t", " ");
+
+        var builder = new StringBuilder(neutralized.Length);
+        foreach (var character in neutralized)
+        {
+            builder.Append(char.IsControl(character) ? ' ' : character);
+        }
+
+        return builder.ToString();
+    }
+
+    // V-02-07: redaccion de PII (email/IBAN) para logs de aplicacion. maxLength
+    // permite alinear el tope de longitud con el que ya aplica el llamante (por
+    // ejemplo los topes de stack de telemetria), sin duplicar los regex de
+    // deteccion. Por defecto sigue siendo 256.
+    // V-03.03: RedactPii tambien neutraliza saltos de linea y caracteres de
+    // control (via NeutralizeControlChars) para que ningun llamante reintroduzca
+    // log forging al registrar texto de cliente. La neutralizacion se aplica
+    // ANTES del truncado y no usa el tope de 256 de Scrub.
+    public static string? RedactPii(string? value, int maxLength = MaxLength)
+    {
         if (string.IsNullOrEmpty(value))
         {
             return value;
         }
 
-        var sanitized = value
-            .Replace("\r", " ")
-            .Replace("\n", " ")
-            .Replace("\t", " ");
-
-        return sanitized.Length > MaxLength ? sanitized[..MaxLength] : sanitized;
-    }
-
-    // V-02-07: redaccion de PII (email/IBAN) para logs de aplicacion. Separado
-    // de Scrub a proposito: Scrub solo hace anti-inyeccion de logs y tiene
-    // codigo/tests que dependen de su firma y comportamiento actuales.
-    public static string? RedactPii(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
+        if (maxLength <= 0)
         {
-            return value;
+            maxLength = MaxLength;
         }
 
         try
@@ -66,13 +97,18 @@ internal static class LogScrubber
                 RegexOptions.CultureInvariant,
                 RegexTimeout);
 
-            return redacted.Length > MaxLength ? redacted[..MaxLength] : redacted;
+            // V-03.03: se neutraliza antes de truncar para que el recorte no
+            // deje una secuencia de control a medias ni reintroduzca saltos.
+            redacted = NeutralizeControlChars(redacted);
+
+            return redacted.Length > maxLength ? redacted[..maxLength] : redacted;
         }
         catch (RegexMatchTimeoutException)
         {
-            // Degradacion aceptable: es un log, no un canal de salida a
-            // terceros. Devolvemos el valor truncado sin redactar.
-            return value.Length > MaxLength ? value[..MaxLength] : value;
+            // Fallo cerrado: si la redaccion expira por timeout no se devuelve
+            // el valor original (puede contener PII), sino una constante fija
+            // que no filtra datos personales.
+            return "[REDACTED: timeout de redaccion]";
         }
     }
 }

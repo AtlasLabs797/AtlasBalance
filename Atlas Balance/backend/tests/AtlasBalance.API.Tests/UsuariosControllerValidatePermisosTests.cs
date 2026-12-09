@@ -13,8 +13,9 @@ using Xunit;
 
 namespace AtlasBalance.API.Tests;
 
-// V-02.08: validacion de la coherencia Pais/Titular/Cuenta en endpoints de
-// escritura de permisos. Antes de esta serie:
+// V-02.08: validacion de la coherencia Pais/Titular/Cuenta al escribir
+// permisos (PUT /api/usuarios/{id}, unico endpoint que los escribe). Antes de
+// esta serie:
 // - Cuenta + sin titular + sin pais pasaba y quedaba como alcance mal definido.
 // - Cuenta + titular (sin pais) NO validaba que la cuenta perteneciera a ese titular.
 // - Cuenta + pais (sin titular) validaba parcialmente.
@@ -51,6 +52,18 @@ public class UsuariosControllerValidatePermisosTests
         };
     }
 
+    private static UpdateUsuarioRequest BuildUpdateRequest(Usuario user, IReadOnlyList<SavePermisoUsuarioRequest> permisos) => new()
+    {
+        Email = user.Email,
+        NombreCompleto = user.NombreCompleto,
+        Rol = user.Rol,
+        Activo = user.Activo,
+        PrimerLogin = user.PrimerLogin,
+        PuedeUsarIa = user.PuedeUsarIa,
+        Emails = [user.Email],
+        Permisos = permisos
+    };
+
     private static async Task<(Usuario user, Pais paisA, Pais paisB, Titular titularA, Titular titularB, Cuenta cuenta)> SeedAsync(AppDbContext db)
     {
         var user = new Usuario
@@ -85,14 +98,14 @@ public class UsuariosControllerValidatePermisosTests
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaRechazarCuentaSinTitularYPais()
+    public async Task Actualizar_DeberiaRechazarCuentaSinTitularYPais()
     {
         await using var db = BuildDbContext();
         var (_, _, _, _, _, _) = await SeedAsync(db);
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var cuentaId = (await db.Cuentas.FirstAsync()).Id;
         var request = new[]
         {
@@ -105,7 +118,7 @@ public class UsuariosControllerValidatePermisosTests
             }
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         var badRequest = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         badRequest.Value.Should().NotBeNull();
@@ -117,14 +130,14 @@ public class UsuariosControllerValidatePermisosTests
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaRechazarCuentaConTitularQueNoLaPosee()
+    public async Task Actualizar_DeberiaRechazarCuentaConTitularQueNoLaPosee()
     {
         await using var db = BuildDbContext();
         var (_, _, _, _, titularB, cuenta) = await SeedAsync(db);
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -136,7 +149,7 @@ public class UsuariosControllerValidatePermisosTests
             }
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         var badRequest = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         var errorText = badRequest.Value?.ToString() ?? string.Empty;
@@ -144,14 +157,14 @@ public class UsuariosControllerValidatePermisosTests
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaRechazarCuentaConPaisQueNoLaPosee()
+    public async Task Actualizar_DeberiaRechazarCuentaConPaisQueNoLaPosee()
     {
         await using var db = BuildDbContext();
         var (_, _, paisB, _, _, cuenta) = await SeedAsync(db);
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -163,7 +176,7 @@ public class UsuariosControllerValidatePermisosTests
             }
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         var badRequest = result.Should().BeOfType<BadRequestObjectResult>().Subject;
         var errorText = badRequest.Value?.ToString() ?? string.Empty;
@@ -171,14 +184,14 @@ public class UsuariosControllerValidatePermisosTests
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaAceptarCuentaYTitularYPaisCorrectos()
+    public async Task Actualizar_DeberiaAceptarCuentaYTitularYPaisCorrectos()
     {
         await using var db = BuildDbContext();
         var (_, paisA, _, titularA, _, cuenta) = await SeedAsync(db);
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -190,7 +203,7 @@ public class UsuariosControllerValidatePermisosTests
             }
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
         var persisted = await db.PermisosUsuario.AsNoTracking().FirstAsync();
@@ -201,14 +214,14 @@ public class UsuariosControllerValidatePermisosTests
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaAceptarCuentaYTitularSinPais()
+    public async Task Actualizar_DeberiaAceptarCuentaYTitularSinPais()
     {
         await using var db = BuildDbContext();
         var (_, _, _, titularA, _, cuenta) = await SeedAsync(db);
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -220,20 +233,20 @@ public class UsuariosControllerValidatePermisosTests
             }
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
     }
 
     [Fact]
-    public async Task GuardarPermisos_DeberiaAceptarCuentaYPaisSinTitular()
+    public async Task Actualizar_DeberiaAceptarCuentaYPaisSinTitular()
     {
         await using var db = BuildDbContext();
         var (_, paisA, _, _, _, cuenta) = await SeedAsync(db);
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
+        var user = await db.Usuarios.FirstAsync();
         var request = new[]
         {
             new SavePermisoUsuarioRequest
@@ -245,28 +258,32 @@ public class UsuariosControllerValidatePermisosTests
             }
         };
 
-        var result = await controller.GuardarPermisos(userId, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
     }
 
     [Fact]
-    public async Task GuardarPermisoCuenta_DeberiaRechazarTitularYPaisIncoherentesConLaCuentaDelPath()
+    public async Task Actualizar_DeberiaRechazarTitularYPaisIncoherentesConLaCuenta()
     {
         await using var db = BuildDbContext();
         var (_, _, paisB, _, titularB, cuenta) = await SeedAsync(db);
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildContext(Guid.NewGuid());
 
-        var userId = (await db.Usuarios.FirstAsync()).Id;
-        var request = new SavePermisoUsuarioRequest
+        var user = await db.Usuarios.FirstAsync();
+        var request = new[]
         {
-            TitularId = titularB.Id,
-            PaisId = paisB.Id,
-            PuedeVerCuentas = true,
+            new SavePermisoUsuarioRequest
+            {
+                CuentaId = cuenta.Id,
+                TitularId = titularB.Id,
+                PaisId = paisB.Id,
+                PuedeVerCuentas = true,
+            }
         };
 
-        var result = await controller.GuardarPermisoCuenta(userId, cuenta.Id, request, CancellationToken.None);
+        var result = await controller.Actualizar(user.Id, BuildUpdateRequest(user, request), CancellationToken.None);
 
         // Cualquier error 400 que indique incoherencia es valido.
         result.Should().BeOfType<BadRequestObjectResult>();

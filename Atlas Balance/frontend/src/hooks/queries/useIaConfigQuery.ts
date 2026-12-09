@@ -33,7 +33,7 @@ export function useIaConfigQuery() {
   const query = useQuery<IaConfig>({
     queryKey: queryKeys.ia.config({ usuarioId: usuarioId ?? '' }),
     queryFn: ({ signal }) =>
-      api.get<IaConfig>('/ia/config', { signal }).then((res) => res.data),
+      api.get<IaConfig>('/ia/config', { signal, skipErrorToast: true }).then((res) => res.data),
     enabled: Boolean(usuarioId),
     // Ventana de frescura en vez de refetchInterval: la peticion no se repite
     // cada 30 s, solo cuando la cache caduca o cuando alguien invalida.

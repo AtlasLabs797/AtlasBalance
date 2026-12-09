@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Constants;
@@ -106,49 +107,7 @@ public sealed class IntegracionesController : ControllerBase
         var total = await query.CountAsync(cancellationToken);
         var rows = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
 
-        return Ok(new PaginatedResponse<IntegrationTokenListItemResponse>
-        {
-            Data = rows.Select(MapToken).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
-    }
-
-    [HttpGet("{id:guid}")]
-    public async Task<IActionResult> Obtener(Guid id, [FromQuery] bool incluirEliminados = false, CancellationToken cancellationToken = default)
-    {
-        IQueryable<IntegrationToken> query = incluirEliminados
-            ? _dbContext.IntegrationTokens.IgnoreQueryFilters()
-            : _dbContext.IntegrationTokens;
-
-        var token = await query.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-        if (token is null)
-        {
-            return NotFound(new { error = "Token no encontrado" });
-        }
-
-        var permisos = await _dbContext.IntegrationPermissions
-            .Where(x => x.TokenId == id)
-            .OrderBy(x => x.PaisId)
-            .ThenBy(x => x.TitularId)
-            .ThenBy(x => x.CuentaId)
-            .Select(x => new IntegrationPermissionItemResponse
-            {
-                Id = x.Id,
-                TitularId = x.TitularId,
-                CuentaId = x.CuentaId,
-                PaisId = x.PaisId,
-                AccesoTipo = x.AccesoTipo
-            })
-            .ToListAsync(cancellationToken);
-
-        return Ok(new IntegrationTokenDetailResponse
-        {
-            Token = MapToken(token),
-            Permisos = permisos
-        });
+        return Ok(PaginatedResponseFactory.Create(rows.Select(MapToken).ToList(), total, page, pageSize));
     }
 
     [HttpPost]
@@ -171,7 +130,7 @@ public sealed class IntegracionesController : ControllerBase
             return BadRequest(new { error = $"Scope desconocido: '{unknownScope}'." });
         }
 
-        var creatorId = GetCurrentUserId();
+        var creatorId = User.GetUserIdOrNull();
         if (!creatorId.HasValue)
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
@@ -211,7 +170,7 @@ public sealed class IntegracionesController : ControllerBase
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.CreateIntegrationToken,
             "INTEGRATION_TOKENS",
             token.Id,
@@ -230,7 +189,7 @@ public sealed class IntegracionesController : ControllerBase
             cancellationToken);
 
         var detail = await BuildDetailAsync(token, cancellationToken);
-        return CreatedAtAction(nameof(Obtener), new { id = token.Id }, new CreateIntegrationTokenResponse
+        return CreatedAtAction(nameof(Listar), null, new CreateIntegrationTokenResponse
         {
             Token = detail,
             TokenPlano = tokenPlano,
@@ -238,83 +197,6 @@ public sealed class IntegracionesController : ControllerBase
                 ? ["Token sin expiracion. Revisa que esto sea intencionado."]
                 : []
         });
-    }
-
-    [HttpPut("{id:guid}")]
-    public async Task<IActionResult> Actualizar(Guid id, [FromBody] SaveIntegrationTokenRequest request, CancellationToken cancellationToken)
-    {
-        var token = await _dbContext.IntegrationTokens.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-        if (token is null)
-        {
-            return NotFound(new { error = "Token no encontrado" });
-        }
-
-        if (string.IsNullOrWhiteSpace(request.Nombre))
-        {
-            return BadRequest(new { error = "Nombre obligatorio." });
-        }
-
-        var validation = await ValidatePermissionsAsync(request.PermisoLectura, request.PermisoEscritura, request.Permisos, cancellationToken);
-        if (validation is not null)
-        {
-            return BadRequest(new { error = validation });
-        }
-
-        var unknownScope = FindUnknownScope(request.Scopes);
-        if (unknownScope is not null)
-        {
-            return BadRequest(new { error = $"Scope desconocido: '{unknownScope}'." });
-        }
-
-        var before = new
-        {
-            token.Nombre,
-            token.Descripcion,
-            token.Estado,
-            token.PermisoLectura,
-            token.PermisoEscritura,
-            token.FechaExpiracion,
-            token.EndpointScopesJson
-        };
-
-        DateTime? expiration;
-        try
-        {
-            expiration = ResolveExpirationForUpdate(request, token);
-        }
-        catch (ArgumentException ex)
-        {
-            // S-23: caducidad invalida (pasada o por encima del tope de 365 dias).
-            return BadRequest(new { error = ex.Message });
-        }
-
-        var scopes = NormalizeEndpointScopes(request.Scopes);
-        token.Nombre = request.Nombre.Trim();
-        token.Descripcion = request.Descripcion?.Trim();
-        token.PermisoLectura = request.PermisoLectura;
-        token.PermisoEscritura = request.PermisoEscritura;
-        token.FechaExpiracion = expiration;
-        token.EndpointScopesJson = JsonSerializer.Serialize(scopes);
-
-        var currentPermissions = await _dbContext.IntegrationPermissions.Where(x => x.TokenId == id).ToListAsync(cancellationToken);
-        _dbContext.IntegrationPermissions.RemoveRange(currentPermissions);
-        AddPermissions(token.Id, request.Permisos);
-
-        await _dbContext.SaveChangesAsync(cancellationToken);
-        // V-02.08: los scopes/permisos pueden haberse recortado; sin invalidar,
-        // la entrada cacheada por hash seguia autorizando hasta el TTL.
-        _integrationTokenService.InvalidateActiveTokensCache();
-
-        await _auditService.LogAsync(
-            GetCurrentUserId(),
-            AuditActions.UpdateIntegrationToken,
-            "INTEGRATION_TOKENS",
-            token.Id,
-            HttpContext,
-            JsonSerializer.Serialize(new { before, after = request }),
-            cancellationToken);
-
-        return Ok(await BuildDetailAsync(token, cancellationToken));
     }
 
     [HttpPost("{id:guid}/revocar")]
@@ -333,7 +215,7 @@ public sealed class IntegracionesController : ControllerBase
         _rateLimitCleaner.ClearRateLimitsForToken(id);
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.RevokeIntegrationToken,
             "INTEGRATION_TOKENS",
             id,
@@ -366,7 +248,7 @@ public sealed class IntegracionesController : ControllerBase
             return BadRequest(new { error = "El token ya ha caducado: no se puede rotar." });
         }
 
-        var creatorId = GetCurrentUserId();
+        var creatorId = User.GetUserIdOrNull();
         if (!creatorId.HasValue)
         {
             return Unauthorized(new { error = "Usuario no autenticado" });
@@ -474,12 +356,21 @@ public sealed class IntegracionesController : ControllerBase
             return NotFound(new { error = "Token no encontrado" });
         }
 
-        token.DeletedAt = DateTime.UtcNow;
-        token.DeletedById = GetCurrentUserId();
+        // V-03.03: el borrado logico por si solo NO bastaba. La validacion usa
+        // una cache por hash (TTL IntegrationTokenTtl), asi que un token
+        // eliminado seguia autenticando hasta que su entrada caducara. Se deja
+        // ademas REVOCADO (mismo estado y fecha que Revocar/Rotar) y se
+        // invalida la cache de tokens activos para que deje de autorizar ya.
+        var now = DateTime.UtcNow;
+        token.Estado = EstadoTokenIntegracion.Revocado;
+        token.FechaRevocacion = now;
+        token.DeletedAt = now;
+        token.DeletedById = User.GetUserIdOrNull();
         await _dbContext.SaveChangesAsync(cancellationToken);
+        _integrationTokenService.InvalidateActiveTokensCache();
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.DeleteIntegrationToken,
             "INTEGRATION_TOKENS",
             token.Id,
@@ -488,34 +379,6 @@ public sealed class IntegracionesController : ControllerBase
             cancellationToken);
 
         return Ok(new { message = "Token eliminado" });
-    }
-
-    [HttpGet("{id:guid}/auditoria")]
-    public async Task<IActionResult> Auditoria(Guid id, [FromQuery] int top = 100, CancellationToken cancellationToken = default)
-    {
-        var exists = await _dbContext.IntegrationTokens.IgnoreQueryFilters().AnyAsync(x => x.Id == id, cancellationToken);
-        if (!exists)
-        {
-            return NotFound(new { error = "Token no encontrado" });
-        }
-
-        var data = await _dbContext.AuditoriaIntegraciones
-            .Where(x => x.TokenId == id)
-            .OrderByDescending(x => x.Timestamp)
-            .Take(Math.Clamp(top, 1, 500))
-            .Select(x => new
-            {
-                x.Id,
-                x.Endpoint,
-                x.Metodo,
-                x.CodigoRespuesta,
-                x.Timestamp,
-                x.TiempoEjecucionMs,
-                x.IpAddress
-            })
-            .ToListAsync(cancellationToken);
-
-        return Ok(data);
     }
 
     [HttpGet("{id:guid}/metricas")]
@@ -589,44 +452,18 @@ public sealed class IntegracionesController : ControllerBase
             .Where(x => tokenIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, x => x.Nombre, cancellationToken);
 
-        return Ok(new PaginatedResponse<IntegrationAuditItemResponse>
+        return Ok(PaginatedResponseFactory.Create(rows.Select(x => new IntegrationAuditItemResponse
         {
-            Data = rows.Select(x => new IntegrationAuditItemResponse
-            {
-                Id = x.Id,
-                TokenId = x.TokenId,
-                TokenNombre = tokensById.GetValueOrDefault(x.TokenId),
-                Endpoint = x.Endpoint,
-                Metodo = x.Metodo,
-                CodigoRespuesta = x.CodigoRespuesta,
-                Timestamp = x.Timestamp,
-                TiempoEjecucionMs = x.TiempoEjecucionMs,
-                IpAddress = x.IpAddress?.ToString()
-            }).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
-    }
-
-    /// <summary>
-    /// S-23: en el PUT, `FechaExpiracion` null significa "no cambiar". Antes, un
-    /// PUT que solo renombraba el token le renovaba la caducidad a 90 dias sin
-    /// que el admin hubiera pedido nada. Solo se toca la caducidad si el request
-    /// la informa o si confirma explicitamente que el token no caduca.
-    /// </summary>
-    private DateTime? ResolveExpirationForUpdate(SaveIntegrationTokenRequest request, IntegrationToken token)
-    {
-        if (request.SinExpiracionConfirmada || request.FechaExpiracion.HasValue)
-        {
-            return _integrationTokenService.ResolveExpiration(
-                request.FechaExpiracion,
-                request.SinExpiracionConfirmada,
-                request.SinExpiracionTextoConfirmacion);
-        }
-
-        return token.FechaExpiracion;
+            Id = x.Id,
+            TokenId = x.TokenId,
+            TokenNombre = tokensById.GetValueOrDefault(x.TokenId),
+            Endpoint = x.Endpoint,
+            Metodo = x.Metodo,
+            CodigoRespuesta = x.CodigoRespuesta,
+            Timestamp = x.Timestamp,
+            TiempoEjecucionMs = x.TiempoEjecucionMs,
+            IpAddress = x.IpAddress?.ToString()
+        }).ToList(), total, page, pageSize));
     }
 
     /// <summary>
@@ -876,9 +713,4 @@ public sealed class IntegracionesController : ControllerBase
         };
     }
 
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
-    }
 }

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Models;
@@ -10,6 +11,7 @@ using AtlasBalance.API.Validation;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AtlasBalance.API.Controllers;
 
@@ -87,7 +89,7 @@ public sealed class ExtractosController : ControllerBase
         var allowed = await GetAllowedAccountIds(userScope, ct, paisId);
         if (!allowed.Any())
         {
-            return Ok(new PaginatedResponse<ExtractoListItemResponse> { Data = [], Total = 0, Page = page, PageSize = pageSize, TotalPages = 0 });
+            return Ok(PaginatedResponseFactory.Create<ExtractoListItemResponse>([], 0, page, pageSize));
         }
 
         var desc = sortDir.Equals("desc", StringComparison.OrdinalIgnoreCase);
@@ -256,15 +258,9 @@ public sealed class ExtractosController : ControllerBase
             };
         }).ToList();
 
-        return Ok(new PaginatedResponse<ExtractoListItemResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize),
-            ColumnasDisponibles = columnasDisponibles
-        });
+        var response = PaginatedResponseFactory.Create(data, total, page, pageSize);
+        response.ColumnasDisponibles = columnasDisponibles;
+        return Ok(response);
     }
 
     [HttpPost]
@@ -302,7 +298,7 @@ public sealed class ExtractosController : ControllerBase
                 CuentaId = req.CuentaId,
                 Fecha = req.Fecha,
                 Concepto = req.Concepto?.Trim(),
-                Comentarios = NormalizeOptionalText(req.Comentarios),
+                Comentarios = TextNormalization.NormalizeOptionalText(req.Comentarios),
                 Monto = req.Monto,
                 Saldo = req.Saldo,
                 FilaNumero = fila,
@@ -419,7 +415,7 @@ public sealed class ExtractosController : ControllerBase
             if (req.Concepto is not null && !string.Equals(req.Concepto.Trim(), ex.Concepto, StringComparison.Ordinal)) { EnsureEditable(p, "concepto"); changes.Add(("concepto", ex.Concepto, req.Concepto.Trim())); ex.Concepto = req.Concepto.Trim(); }
             if (req.Comentarios is not null)
             {
-                var nextComentarios = NormalizeOptionalText(req.Comentarios);
+                var nextComentarios = TextNormalization.NormalizeOptionalText(req.Comentarios);
                 if (!string.Equals(nextComentarios, ex.Comentarios, StringComparison.Ordinal))
                 {
                     EnsureEditable(p, "comentarios");
@@ -534,7 +530,7 @@ public sealed class ExtractosController : ControllerBase
                 return BadRequest(new { error = "El desglose contiene lineas duplicadas." });
             }
 
-            var tercero = NormalizeOptionalText(line.TerceroNombre);
+            var tercero = TextNormalization.NormalizeOptionalText(line.TerceroNombre);
             if (tercero is null)
             {
                 return BadRequest(new { error = $"La linea {i + 1} necesita nombre de persona o tercero." });
@@ -545,7 +541,7 @@ public sealed class ExtractosController : ControllerBase
                 return BadRequest(new { error = $"La linea {i + 1} necesita un importe distinto de cero." });
             }
 
-            normalizedLines.Add(new NormalizedDesgloseLine(line.Id, i + 1, tercero, line.Importe, NormalizeOptionalText(line.Notas)));
+            normalizedLines.Add(new NormalizedDesgloseLine(line.Id, i + 1, tercero, line.Importe, TextNormalization.NormalizeOptionalText(line.Notas)));
         }
 
         var isRelational = _db.Database.IsRelational();
@@ -584,6 +580,16 @@ public sealed class ExtractosController : ControllerBase
             }
 
             var keptIds = normalizedLines.Where(x => x.Id.HasValue).Select(x => x.Id!.Value).ToHashSet();
+            // V-03.03: omitir lineas en el body equivale a BORRARLAS (soft
+            // delete). Hasta ahora bastaba con CanEdit + CanEditColumn("desglose"),
+            // asi que un usuario sin PuedeEliminarLineas podia vaciar el
+            // desglose. El permiso de borrado se exige ANTES de tocar nada; los
+            // upserts sin bajas siguen requiriendo solo edicion.
+            if (!p.CanDelete && activeCurrent.Any(x => !keptIds.Contains(x.Id)))
+            {
+                return Forbid();
+            }
+
             foreach (var line in activeCurrent.Where(x => !keptIds.Contains(x.Id)))
             {
                 line.DeletedAt = DateTime.UtcNow;
@@ -882,24 +888,6 @@ public sealed class ExtractosController : ControllerBase
         });
     }
 
-    [HttpDelete("{id:guid}")]
-    public async Task<IActionResult> Eliminar(Guid id, CancellationToken ct)
-    {
-        if (!TryGetUser(out var actor)) return Unauthorized(new { error = "Usuario no autenticado" });
-        var ex = await _db.Extractos.FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (ex is null) return NotFound(new { error = "Extracto no encontrado" });
-        var cuenta = await _db.Cuentas.FirstOrDefaultAsync(c => c.Id == ex.CuentaId, ct);
-        // S-8: el extracto EXISTE (lo acabamos de leer) pero su cuenta no es
-        // accesible (borrada): el actor no tiene permiso sobre el. El 404 queda
-        // para "no existe".
-        if (cuenta is null) return Forbid();
-        var p = await GetPermission(actor, cuenta, ct);
-        if (!p.CanDelete) return Forbid();
-        ApplyDelete(ex, actor);
-        await _db.SaveChangesAsync(ct);
-        return Ok(new { message = "Extracto eliminado" });
-    }
-
     [HttpPost("{id:guid}/restaurar")]
     [Authorize(Roles = "ADMIN,GERENTE")]
     public async Task<IActionResult> Restaurar(Guid id, CancellationToken ct)
@@ -918,10 +906,34 @@ public sealed class ExtractosController : ControllerBase
         ex.DeletedById = null;
         ex.UsuarioModificacionId = actor.Id;
         ex.FechaModificacion = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
+        // H3: al restaurar, la linea vuelve a entrar en los indices parciales
+        // (huella de importacion y fila_numero). Si el movimiento se reimporto
+        // mientras estaba en la papelera, el guardado choca con el indice
+        // unico: es un conflicto de negocio (409), no un fallo del servidor.
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException dup) when (EsViolacionUnica(dup))
+        {
+            // Se desvincula la entidad para que el DbContext no quede sucio con
+            // un guardado a medias. No se escribe auditoria: no hubo cambio.
+            _db.Entry(ex).State = EntityState.Detached;
+            return Conflict(new
+            {
+                error = "No se puede restaurar: ya existe un movimiento igual en la cuenta (se volvio a importar). Elimina el duplicado y vuelve a intentarlo."
+            });
+        }
         await SaveAudit(actor.Id, "extracto_restaurado", ex.Id, null, null, null, null, ct);
         return Ok(new { message = "Extracto restaurado" });
     }
+
+    // Violacion de indice unico en PostgreSQL (23505). Se mira solo el
+    // SqlState, no el ConstraintName: asi cubre tanto el indice de huella de
+    // importacion como el de fila_numero.
+    private static bool EsViolacionUnica(DbUpdateException exception)
+        => exception.InnerException is PostgresException pg
+           && pg.SqlState == PostgresErrorCodes.UniqueViolation;
 
     [HttpGet("{id:guid}/audit-celda")]
     public async Task<IActionResult> GetAuditCelda(Guid id, [FromQuery] string? columna = null, [FromQuery] int top = 50, CancellationToken ct = default)
@@ -1056,7 +1068,7 @@ public sealed class ExtractosController : ControllerBase
         return Ok(new
         {
             columnas_visibles = conjunto.Efectivo,
-            orden_columnas = ParseArray(pref?.OrdenColumnas),
+            orden_columnas = JsonArrayParser.ParseStringArray(pref?.OrdenColumnas),
             columnas_restringidas = conjunto.Admin
         });
     }
@@ -1123,7 +1135,7 @@ public sealed class ExtractosController : ControllerBase
         }
 
         var cuentaIds = entradas.Select(e => e.Cuenta.Id).ToList();
-        var meses = GetPeriodoMeses(NormalizePeriodo(periodo));
+        var meses = PeriodoHelper.GetMeses(PeriodoHelper.Normalize(periodo, "1m")!);
 
         // 1) Ultimo movimiento de cada cuenta (mayor fila_numero).
         var maxFilaPorCuenta = await _db.Extractos
@@ -1294,44 +1306,6 @@ public sealed class ExtractosController : ControllerBase
         }
 
         return resultados;
-    }
-
-    private static string NormalizePeriodo(string? periodo)
-    {
-        var normalized = (periodo ?? "1m").Trim().ToLowerInvariant();
-        return normalized switch
-        {
-            "1m" => "1m",
-            "3m" => "3m",
-            "6m" => "6m",
-            "9m" => "9m",
-            "12m" => "12m",
-            "18m" => "18m",
-            "24m" => "24m",
-            _ => "1m"
-        };
-    }
-
-    private static DateOnly GetPeriodStart(string periodo, DateOnly today)
-    {
-        return today.AddMonths(-GetPeriodoMeses(periodo));
-    }
-
-    // R-7: los meses del periodo se usan tanto para calcular el inicio de la
-    // ventana como para calcularla por cuenta en el resumen agrupado.
-    private static int GetPeriodoMeses(string periodo)
-    {
-        return periodo switch
-        {
-            "1m" => 1,
-            "3m" => 3,
-            "6m" => 6,
-            "9m" => 9,
-            "12m" => 12,
-            "18m" => 18,
-            "24m" => 24,
-            _ => 1
-        };
     }
 
     private static ExtractoDesgloseResumenResponse BuildDesgloseResumen(Extracto ex, IReadOnlyList<ExtractoDesgloseResponse> lineas)
@@ -1675,7 +1649,7 @@ public sealed class ExtractosController : ControllerBase
         foreach (var nivel in ScopesChain(scope, incluirAlcancesParciales: true))
         {
             var fila = prefRows.FirstOrDefault(p => MismoAlcance(p, nivel));
-            var columnas = ParseArray(fila?.ColumnasVisiblesAdmin);
+            var columnas = JsonArrayParser.ParseStringArray(fila?.ColumnasVisiblesAdmin);
             if (columnas is null) continue;
             if (resultado is null)
             {
@@ -1695,7 +1669,7 @@ public sealed class ExtractosController : ControllerBase
         foreach (var nivel in ScopesChain(scope))
         {
             var fila = prefRows.FirstOrDefault(p => MismoAlcance(p, nivel));
-            if (fila is not null) return ParseArray(fila.ColumnasVisibles);
+            if (fila is not null) return JsonArrayParser.ParseStringArray(fila.ColumnasVisibles);
         }
         return null;
     }
@@ -1779,7 +1753,7 @@ public sealed class ExtractosController : ControllerBase
         }
 
         var parsed = editableRows
-            .Select(row => ParseArray(prefRows.FirstOrDefault(pref => SameScope(pref, row))?.ColumnasEditables))
+            .Select(row => JsonArrayParser.ParseStringArray(prefRows.FirstOrDefault(pref => pref.SameScope(row))?.ColumnasEditables))
             .ToList();
         if (parsed.Any(x => x is null))
         {
@@ -1798,13 +1772,6 @@ public sealed class ExtractosController : ControllerBase
         return cols;
     }
 
-    private static bool SameScope(PreferenciaUsuarioCuenta preferencia, PermisoUsuario permiso)
-    {
-        return preferencia.PaisId == permiso.PaisId &&
-               preferencia.TitularId == permiso.TitularId &&
-               preferencia.CuentaId == permiso.CuentaId;
-    }
-
     private static void EnsureEditable(Perm p, string col)
     {
         if (CanEditColumn(p, col)) return;
@@ -1817,12 +1784,6 @@ public sealed class ExtractosController : ControllerBase
         return p.EditableCols.Contains(col.Trim(), StringComparer.OrdinalIgnoreCase);
     }
 
-    private static IReadOnlyList<string>? ParseArray(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        try { return JsonSerializer.Deserialize<List<string>>(json); } catch { return null; }
-    }
-
     private static bool IsBase(string col)
     {
         return col.Equals("fecha", StringComparison.OrdinalIgnoreCase)
@@ -1830,12 +1791,6 @@ public sealed class ExtractosController : ControllerBase
             || col.Equals("comentarios", StringComparison.OrdinalIgnoreCase)
             || col.Equals("monto", StringComparison.OrdinalIgnoreCase)
             || col.Equals("saldo", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string? NormalizeOptionalText(string? value)
-    {
-        var normalized = value?.Trim();
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 
     private static string ToExcel(int idx)
@@ -1853,8 +1808,7 @@ public sealed class ExtractosController : ControllerBase
     private bool TryGetUser(out Actor actor)
     {
         actor = default;
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        if (!Guid.TryParse(raw, out var id)) return false;
+        if (!User.TryGetUserId(out var id)) return false;
         var role = User.FindFirstValue(ClaimTypes.Role) ?? "";
         actor = new Actor { Id = id, IsAdmin = role.Equals("ADMIN", StringComparison.OrdinalIgnoreCase) };
         return true;

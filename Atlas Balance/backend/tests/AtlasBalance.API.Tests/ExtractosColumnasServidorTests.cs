@@ -57,15 +57,6 @@ public sealed class ExtractosColumnasServidorTests
         return controller;
     }
 
-    private sealed class NoOpAlertaService : IAlertaService
-    {
-        public Task EvaluateSaldoPostAsync(Guid cuentaId, Guid? actorUserId, CancellationToken cancellationToken)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<AlertaActivaItemResponse>> GetAlertasActivasAsync(UserAccessScope scope, Guid? paisId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<AlertaActivaItemResponse>>([]);
-    }
-
     /// <summary>
     /// Usuario GERENTE con permiso de ver una cuenta, un extracto con columna
     /// extra y la fila de preferencia del alcance (donde el administrador

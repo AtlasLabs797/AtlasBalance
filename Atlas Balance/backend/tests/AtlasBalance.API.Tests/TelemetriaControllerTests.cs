@@ -103,6 +103,37 @@ public sealed class TelemetriaControllerTests
         registros.Should().NotContain(record => record.Level == LogLevel.Error);
     }
 
+    [Fact]
+    public void Pii_En_Mensaje_Y_Stack_No_Debe_Quedar_En_Claro_En_El_Log()
+    {
+        var provider = new CapturingLoggerProvider();
+        var logger = provider.CreateTypedLogger<TelemetriaController>();
+        var controller = new TelemetriaController(logger, new MemoryCache(new MemoryCacheOptions()));
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext()
+        };
+
+        controller.RegistrarError(new ErrorClienteRequest
+        {
+            Mensaje = "Fallo al enviar a usuario@dominio.com",
+            Stack = "Error: boom en usuario@dominio.com (IBAN ES9121000418450200051332)",
+            ComponentStack = "en Componente",
+            Path = "/dashboard",
+            Timestamp = "2026-11-16T10:00:00Z"
+        });
+
+        var registro = provider.Records
+            .Where(record => record.Category == CategoriaTelemetria)
+            .Should().ContainSingle().Subject;
+
+        registro.Message.Should().NotContain("usuario@dominio.com",
+            "la PII del cliente no debe escribirse en claro en el log");
+        registro.Message.Should().NotContain("ES9121000418450200051332");
+        registro.Message.Should().Contain("u***@dominio.com");
+        registro.Message.Should().Contain("ES****[IBAN redactado]");
+    }
+
     private sealed class CapturingLoggerProvider : ILoggerProvider
     {
         private readonly List<LogRecord> _records = new();

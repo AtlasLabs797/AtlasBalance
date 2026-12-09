@@ -146,9 +146,13 @@ test('los importes de los extractos se pintan en la divisa real de la cuenta', (
 });
 
 test('la papelera pinta la paginacion real con el total y la pagina', () => {
+  // Los botones Anterior/Siguiente los pinta ahora el componente comun
+  // <Pagination>; la pagina lo usa con su total y su pagina reales.
+  const paginacion = readFileSync(new URL('../../src/components/common/Pagination.tsx', import.meta.url), 'utf8');
   assert.ok(source.includes('total_pages'), 'La pagina debe leer el total de paginas de la respuesta.');
   assert.ok(source.includes('total'), 'La pagina debe leer el total de registros.');
   assert.ok(/P[aá]gina\s*\{/.test(source), 'La pagina debe mostrar el numero de pagina.');
-  assert.ok(source.includes('Anterior'), 'La papelera debe permitir ir a la pagina anterior.');
-  assert.ok(source.includes('Siguiente'), 'La papelera debe permitir ir a la pagina siguiente.');
+  assert.ok(source.includes('<Pagination'), 'La papelera debe usar la barra de paginacion comun.');
+  assert.ok(paginacion.includes('Anterior'), 'La papelera debe permitir ir a la pagina anterior.');
+  assert.ok(paginacion.includes('Siguiente'), 'La papelera debe permitir ir a la pagina siguiente.');
 });

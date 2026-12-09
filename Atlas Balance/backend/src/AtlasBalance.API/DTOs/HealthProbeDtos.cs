@@ -1,8 +1,8 @@
 namespace AtlasBalance.API.DTOs;
 
 /// <summary>
-/// Respuesta minima de las sondas publicas. Los detalles de salud solo se
-/// sirven mediante el endpoint administrativo /api/sistema/salud.
+/// Respuesta minima de las sondas publicas: solo proyectan el estado y nunca
+/// exponen el detalle de la comprobacion.
 /// </summary>
 internal sealed record HealthStatusResponse(string Status);
 

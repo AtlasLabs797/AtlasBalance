@@ -29,6 +29,27 @@ function Quote-Argument {
     return "'" + ($Value -replace "'", "''") + "'"
 }
 
+function Get-UpdaterArguments {
+    param(
+        [string]$InstallPath,
+        [switch]$SkipBackup,
+        [switch]$PromptForDbOwnerCredentials,
+        [string]$DbOwnerUser = ""
+    )
+
+    $arguments = @{ InstallPath = $InstallPath }
+    if ($SkipBackup) {
+        $arguments["SkipBackup"] = $true
+    }
+    if ($PromptForDbOwnerCredentials) {
+        $arguments["PromptForDbOwnerCredentials"] = $true
+    }
+    if (-not [string]::IsNullOrWhiteSpace($DbOwnerUser)) {
+        $arguments["DbOwnerUser"] = $DbOwnerUser
+    }
+    return $arguments
+}
+
 $scriptPath = $MyInvocation.MyCommand.Path
 $packageRoot = if ([string]::IsNullOrWhiteSpace($PackagePath)) {
     Split-Path -Parent $PSScriptRoot
@@ -69,15 +90,8 @@ if (-not (Test-IsAdmin)) {
     exit 0
 }
 
-$updaterArgs = @("-InstallPath", $InstallPath)
-if ($SkipBackup) {
-    $updaterArgs += "-SkipBackup"
-}
-if ($PromptForDbOwnerCredentials) {
-    $updaterArgs += "-PromptForDbOwnerCredentials"
-}
-if (-not [string]::IsNullOrWhiteSpace($DbOwnerUser)) {
-    $updaterArgs += @("-DbOwnerUser", $DbOwnerUser)
-}
+$updaterArgs = Get-UpdaterArguments -InstallPath $InstallPath -SkipBackup:$SkipBackup -PromptForDbOwnerCredentials:$PromptForDbOwnerCredentials -DbOwnerUser $DbOwnerUser
 
+# Splatting con hashtable: un array pasaria los elementos de forma posicional
+# y "-InstallPath" acabaria como valor literal del primer parametro.
 & $updater @updaterArgs

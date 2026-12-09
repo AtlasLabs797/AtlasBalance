@@ -25,6 +25,7 @@ public sealed class TelemetriaController : ControllerBase
     private const int MaxMensaje = 500;
     private const int MaxStack = 4000;
     private const int MaxPath = 200;
+    private const int MaxTimestamp = 40;
 
     private readonly ILogger<TelemetriaController> _logger;
     private readonly IMemoryCache _cache;
@@ -57,12 +58,12 @@ public sealed class TelemetriaController : ControllerBase
         // que no indica ningun problema de la API.
         _logger.LogWarning(
             "Error no controlado en el frontend: mensaje={MensajeSafe} path={PathSafe} timestamp={TimestampSafe} ip={IpSafe} stack={StackSafe} componentStack={ComponentStackSafe}",
-            Recortar(request.Mensaje, MaxMensaje),
-            Recortar(request.Path, MaxPath),
-            Recortar(request.Timestamp, 40),
+            SanearYRedactar(request.Mensaje, MaxMensaje),
+            SanearYRedactar(request.Path, MaxPath),
+            SanearYRedactar(request.Timestamp, MaxTimestamp),
             LogScrubber.Scrub(HttpContext.Connection.RemoteIpAddress?.ToString()),
-            Recortar(request.Stack, MaxStack),
-            Recortar(request.ComponentStack, MaxStack));
+            SanearYRedactar(request.Stack, MaxStack),
+            SanearYRedactar(request.ComponentStack, MaxStack));
 
         return NoContent();
     }
@@ -100,4 +101,11 @@ public sealed class TelemetriaController : ControllerBase
         var plano = value.Replace("\r", " ").Replace("\n", " | ").Replace("\t", " ");
         return plano.Length <= maxLength ? plano : plano[..maxLength];
     }
+
+    // Los campos del cuerpo los controla el cliente y pueden traer PII (email,
+    // IBAN) en el mensaje, el stack o la ruta. Se recortan y despues se redacta
+    // la PII con el mismo tope de longitud, para que el log no guarde datos
+    // personales y a la vez no se pierda la traza larga del stack.
+    private static string SanearYRedactar(string? value, int maxLength)
+        => LogScrubber.RedactPii(Recortar(value, maxLength), maxLength) ?? "-";
 }

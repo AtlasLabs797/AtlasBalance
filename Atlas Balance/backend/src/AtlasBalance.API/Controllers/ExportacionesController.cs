@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Models;
@@ -119,14 +120,7 @@ public sealed class ExportacionesController : ControllerBase
             };
         }).ToList();
 
-        return Ok(new PaginatedResponse<ExportacionListItemResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(data, total, page, pageSize));
     }
 
     [HttpPost("manual")]
@@ -147,7 +141,7 @@ public sealed class ExportacionesController : ControllerBase
             var exportacion = await _exportacionService.ExportarCuentaAsync(
                 request.CuentaId,
                 TipoProceso.MANUAL,
-                GetCurrentUserId(),
+                User.GetUserIdOrNull(),
                 cancellationToken);
 
             return Ok(new
@@ -211,12 +205,6 @@ public sealed class ExportacionesController : ControllerBase
             stream,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             fileName);
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
     }
 
     private static bool IsAllowedExportFile(string filePath, string exportRoot)

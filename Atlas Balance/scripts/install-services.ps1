@@ -5,7 +5,7 @@ param(
     [string]$InstallPath = "C:\AtlasBalance",
     [string]$ApiPort = "443",
     [string]$ApiServiceAccount = "AtlasBalanceApiSvc",
-    [string]$WatchdogServiceAccount = "AtlasBalanceWatchdogSvc"
+    [string]$WatchdogServiceAccount = "AtlasBalanceWdogSvc"
 )
 
 $ErrorActionPreference = "Stop"

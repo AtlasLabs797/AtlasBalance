@@ -70,8 +70,8 @@
 
 /* Subtitulo estandar de cabecera: 14px (--type-body-sm), secundario, 8px bajo
    el titulo. El selector descendiente (0,2,0) gana a .dashboard-subtitle (13px)
-   y a .users-subtitle (hereda el cuerpo) cuando ambas clases van en el mismo
-   <p>. No fija max-width para no pisar .page-header__subtitle--narrow. */
+   cuando ambas clases van en el mismo <p>. No fija max-width para no pisar
+   .page-header__subtitle--narrow. */
 .page-header .page-header__subtitle {
   margin-top: var(--space-2);
   color: var(--text-secondary);
@@ -87,11 +87,10 @@
   text-transform: uppercase;
 }
 
-/* Las tres clases legacy de subtitulo siguen usandose fuera de las cabeceras
+/* Las dos clases legacy de subtitulo siguen usandose fuera de las cabeceras
    de pagina (tarjetas de dashboard, notas de cuenta, celdas de tabla). Antes las
    normalizaba el bloque de parches; se conservan aqui con el mismo reparto. */
 .dashboard-subtitle,
-.users-subtitle,
 .config-subtitle {
   max-width: 72ch;
   color: var(--text-secondary);

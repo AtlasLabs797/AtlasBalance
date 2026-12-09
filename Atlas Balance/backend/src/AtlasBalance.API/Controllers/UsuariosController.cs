@@ -1,5 +1,6 @@
 ﻿using System.Security.Claims;
 using System.Text.Json;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Constants;
@@ -16,8 +17,6 @@ namespace AtlasBalance.API.Controllers;
 [Route("api/usuarios")]
 public sealed class UsuariosController : ControllerBase
 {
-    private const int MaxPermisosPorUsuario = 500;
-
     private readonly AppDbContext _dbContext;
     private readonly IAuditService _auditService;
 
@@ -130,14 +129,7 @@ public sealed class UsuariosController : ControllerBase
 
         await AplicaPoliticaMfaAsync(data, cancellationToken);
 
-        return Ok(new PaginatedResponse<UsuarioListItemResponse>
-        {
-            Data = data,
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(data, total, page, pageSize));
     }
 
     [HttpGet("{id:guid}")]
@@ -215,282 +207,6 @@ public sealed class UsuariosController : ControllerBase
         }
     }
 
-    [HttpGet("{id:guid}/permisos")]
-    public async Task<IActionResult> ObtenerPermisos(Guid id, CancellationToken cancellationToken)
-    {
-        if (!await UsuarioExisteAsync(id, includeDeleted: true, cancellationToken))
-        {
-            return NotFound(new { error = "Usuario no encontrado" });
-        }
-
-        var permisos = await LoadPermisosAsync(id, cancellationToken);
-        return Ok(permisos);
-    }
-
-    [HttpPut("{id:guid}/permisos")]
-    public async Task<IActionResult> GuardarPermisos(Guid id, [FromBody] IReadOnlyList<SavePermisoUsuarioRequest> permisos, CancellationToken cancellationToken)
-    {
-        if (permisos is null || permisos.Count > MaxPermisosPorUsuario)
-        {
-            return BadRequest(new { error = $"No se pueden guardar mas de {MaxPermisosPorUsuario} permisos por usuario" });
-        }
-
-        var usuario = await _dbContext.Usuarios.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (usuario is null)
-        {
-            return NotFound(new { error = "Usuario no encontrado" });
-        }
-
-        var validation = await ValidatePermisosAsync(permisos, cancellationToken);
-        if (!validation.Ok)
-        {
-            return BadRequest(new { error = validation.Error });
-        }
-
-        var roleValidation = ValidateRolePermissions(usuario.Rol, permisos);
-        if (!roleValidation.Ok)
-        {
-            return BadRequest(new { error = roleValidation.Error });
-        }
-
-        // V-02.08: deteccion de redundancias. Antes se guardaban en silencio y
-        // solo ocupaban espacio en PERMISOS_USUARIO y en la auditoria de cambios.
-        // Ahora se devuelven al admin para que decida: el contrato es 409 + lista
-        // de pares (redundante, cubierta_por) ordenados por indice de entrada.
-        var redundancias = DetectPermisosRedundantes(permisos);
-        if (redundancias.Count > 0)
-        {
-            return Conflict(new
-            {
-                error = "Hay permisos redundantes. Quita los más restrictivos o amplía los más generales antes de guardar.",
-                redundantes = redundancias
-            });
-        }
-
-        var before = await LoadPermisosAuditSnapshotAsync(id, cancellationToken);
-        await UpsertPermisosAsync(id, permisos, cancellationToken);
-        var revokedRefreshTokens = await RotateAndRevokeSessionsAsync(usuario, DateTime.UtcNow, cancellationToken);
-        await _dbContext.SaveChangesAsync(cancellationToken);
-        var after = await LoadPermisosAuditSnapshotAsync(id, cancellationToken);
-
-        await _auditService.LogAsync(
-            GetCurrentUserId(),
-            AuditActions.CambioPermisos,
-            "USUARIOS",
-            id,
-            HttpContext,
-            JsonSerializer.Serialize(new { before, after, refresh_tokens_revocados = revokedRefreshTokens }),
-            cancellationToken);
-
-        return Ok(new { message = "Permisos actualizados" });
-    }
-
-    [HttpGet("{id:guid}/permisos/cuenta/{cuentaId:guid}")]
-    public async Task<IActionResult> ObtenerPermisoCuenta(Guid id, Guid cuentaId, CancellationToken cancellationToken)
-    {
-        if (!await UsuarioExisteAsync(id, includeDeleted: true, cancellationToken))
-        {
-            return NotFound(new { error = "Usuario no encontrado" });
-        }
-
-        var permiso = await _dbContext.PermisosUsuario
-            .Where(x => x.UsuarioId == id && x.CuentaId == cuentaId)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (permiso is null)
-        {
-            return NotFound(new { error = "Permiso no encontrado para la cuenta indicada" });
-        }
-
-        var preferencia = await _dbContext.PreferenciasUsuarioCuenta
-            .Where(x => x.UsuarioId == id && x.PaisId == permiso.PaisId && x.TitularId == permiso.TitularId && x.CuentaId == permiso.CuentaId)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        return Ok(MapPermiso(permiso, preferencia));
-    }
-
-    [HttpPut("{id:guid}/permisos/cuenta/{cuentaId:guid}")]
-    public async Task<IActionResult> GuardarPermisoCuenta(Guid id, Guid cuentaId, [FromBody] SavePermisoUsuarioRequest request, CancellationToken cancellationToken)
-    {
-        var usuario = await _dbContext.Usuarios.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (usuario is null)
-        {
-            return NotFound(new { error = "Usuario no encontrado" });
-        }
-
-        var normalizedRequest = new SavePermisoUsuarioRequest
-        {
-            CuentaId = cuentaId,
-            TitularId = request.TitularId,
-            PaisId = request.PaisId,
-            PuedeVerCuentas = request.PuedeVerCuentas,
-            PuedeAgregarLineas = request.PuedeAgregarLineas,
-            PuedeEditarLineas = request.PuedeEditarLineas,
-            PuedeEliminarLineas = request.PuedeEliminarLineas,
-            PuedeImportar = request.PuedeImportar,
-            PuedeVerDashboard = request.PuedeVerDashboard,
-            PuedeRevisarLineas = request.PuedeRevisarLineas,
-            PuedeAprobarImportaciones = request.PuedeAprobarImportaciones,
-            PuedeConciliar = request.PuedeConciliar,
-            PuedeCerrarConciliacion = request.PuedeCerrarConciliacion,
-            ColumnasVisibles = request.ColumnasVisibles,
-            ColumnasEditables = request.ColumnasEditables
-        };
-
-        var validation = await ValidatePermisosAsync([normalizedRequest], cancellationToken);
-        if (!validation.Ok)
-        {
-            return BadRequest(new { error = validation.Error });
-        }
-
-        var before = await LoadPermisosAuditSnapshotAsync(id, cancellationToken);
-
-        var existing = await _dbContext.PermisosUsuario
-            .Where(x => x.UsuarioId == id && x.CuentaId == cuentaId)
-            .ToListAsync(cancellationToken);
-        _dbContext.PermisosUsuario.RemoveRange(existing);
-
-        // S-2: la fila de preferencias NO se borra. Contiene la PREFERENCIA del
-        // usuario (ColumnasVisibles y OrdenColumnas), que el admin no escribe.
-        // Solo se actualizan las columnas que pertenecen al admin.
-        await AddPermisoAsync(id, normalizedRequest);
-        await AplicaColumnasAdminAsync(id, [normalizedRequest], limpiarAlcancesNoGestionados: false, cancellationToken);
-        var revokedRefreshTokens = await RotateAndRevokeSessionsAsync(usuario, DateTime.UtcNow, cancellationToken);
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
-        var after = await LoadPermisosAuditSnapshotAsync(id, cancellationToken);
-        await _auditService.LogAsync(
-            GetCurrentUserId(),
-            AuditActions.CambioPermisos,
-            "USUARIOS",
-            id,
-            HttpContext,
-            JsonSerializer.Serialize(new { before, after, cuenta_id = cuentaId, refresh_tokens_revocados = revokedRefreshTokens }),
-            cancellationToken);
-
-        return Ok(new { message = "Permiso de cuenta actualizado" });
-    }
-
-    [HttpGet("{id:guid}/emails")]
-    public async Task<IActionResult> ObtenerEmails(Guid id, CancellationToken cancellationToken)
-    {
-        if (!await UsuarioExisteAsync(id, includeDeleted: true, cancellationToken))
-        {
-            return NotFound(new { error = "Usuario no encontrado" });
-        }
-
-        return Ok(await LoadEmailsAsync(id, cancellationToken));
-    }
-
-    [HttpPost("{id:guid}/emails")]
-    public async Task<IActionResult> CrearEmail(Guid id, [FromBody] SaveUsuarioEmailRequest request, CancellationToken cancellationToken)
-    {
-        var usuario = await _dbContext.Usuarios.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (usuario is null)
-        {
-            return NotFound(new { error = "Usuario no encontrado" });
-        }
-
-        if (string.IsNullOrWhiteSpace(request.Email))
-        {
-            return BadRequest(new { error = "Email obligatorio" });
-        }
-
-        // V-02.08: sin validacion de formato, un email malformado almacenado
-        // rompia cada evaluacion de alertas (FormatException de MimeKit).
-        var normalizedEmail = NormalizeEmail(request.Email);
-        if (!TryValidateEmail(normalizedEmail, out var emailError))
-        {
-            return BadRequest(new { error = emailError });
-        }
-
-        var exists = await _dbContext.UsuarioEmails.AnyAsync(
-            x => x.UsuarioId == id && x.Email.ToLower() == normalizedEmail,
-            cancellationToken);
-        if (exists)
-        {
-            return Conflict(new { error = "Ese email ya existe para el usuario" });
-        }
-
-        var before = await LoadEmailsAsync(id, cancellationToken);
-        if (request.EsPrincipal)
-        {
-            var currentPrimary = await _dbContext.UsuarioEmails.Where(x => x.UsuarioId == id && x.EsPrincipal).ToListAsync(cancellationToken);
-            foreach (var item in currentPrimary)
-            {
-                item.EsPrincipal = false;
-            }
-        }
-
-        var shouldBePrimary = request.EsPrincipal || !await _dbContext.UsuarioEmails.AnyAsync(x => x.UsuarioId == id, cancellationToken);
-        var email = new UsuarioEmail
-        {
-            Id = Guid.NewGuid(),
-            UsuarioId = id,
-            Email = normalizedEmail,
-            EsPrincipal = shouldBePrimary
-        };
-
-        _dbContext.UsuarioEmails.Add(email);
-        var revokedRefreshTokens = await RotateAndRevokeSessionsAsync(usuario, DateTime.UtcNow, cancellationToken);
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
-        var after = await LoadEmailsAsync(id, cancellationToken);
-        await _auditService.LogAsync(
-            GetCurrentUserId(),
-            AuditActions.UpdateUsuario,
-            "USUARIOS",
-            id,
-            HttpContext,
-            JsonSerializer.Serialize(new { before, after, refresh_tokens_revocados = revokedRefreshTokens }),
-            cancellationToken);
-
-        return CreatedAtAction(nameof(ObtenerEmails), new { id }, new UsuarioEmailResponse
-        {
-            Id = email.Id,
-            Email = email.Email,
-            EsPrincipal = email.EsPrincipal
-        });
-    }
-
-    [HttpDelete("{id:guid}/emails/{emailId:guid}")]
-    public async Task<IActionResult> EliminarEmail(Guid id, Guid emailId, CancellationToken cancellationToken)
-    {
-        var usuario = await _dbContext.Usuarios.IgnoreQueryFilters().FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (usuario is null)
-        {
-            return NotFound(new { error = "Usuario no encontrado" });
-        }
-
-        var email = await _dbContext.UsuarioEmails.FirstOrDefaultAsync(x => x.Id == emailId && x.UsuarioId == id, cancellationToken);
-        if (email is null)
-        {
-            return NotFound(new { error = "Email no encontrado" });
-        }
-
-        var before = await LoadEmailsAsync(id, cancellationToken);
-        var wasPrimary = email.EsPrincipal;
-        _dbContext.UsuarioEmails.Remove(email);
-        var revokedRefreshTokens = await RotateAndRevokeSessionsAsync(usuario, DateTime.UtcNow, cancellationToken);
-        await _dbContext.SaveChangesAsync(cancellationToken);
-
-        if (wasPrimary)
-        {
-            await PromoteFirstEmailAsync(id, cancellationToken);
-        }
-
-        var after = await LoadEmailsAsync(id, cancellationToken);
-        await _auditService.LogAsync(
-            GetCurrentUserId(),
-            AuditActions.UpdateUsuario,
-            "USUARIOS",
-            id,
-            HttpContext,
-            JsonSerializer.Serialize(new { before, after, refresh_tokens_revocados = revokedRefreshTokens }),
-            cancellationToken);
-
-        return Ok(new { message = "Email eliminado" });
-    }
-
     [HttpPost]
     public async Task<IActionResult> Crear([FromBody] CreateUsuarioRequest request, CancellationToken cancellationToken)
     {
@@ -505,7 +221,8 @@ public sealed class UsuariosController : ControllerBase
         }
 
         var normalizedEmail = NormalizeEmail(request.Email);
-        // V-02.08: validar formato tambien en alta y edicion de usuario (ver CrearEmail).
+        // V-02.08: sin validacion de formato, un email malformado almacenado
+        // rompia cada evaluacion de alertas (FormatException de MimeKit).
         if (!TryValidateEmail(normalizedEmail, out var emailError))
         {
             return BadRequest(new { error = emailError });
@@ -529,10 +246,10 @@ public sealed class UsuariosController : ControllerBase
             return BadRequest(new { error = roleValidation.Error });
         }
 
-        // V-02.08: mismo chequeo de redundancia que PUT /usuarios/{id}/permisos.
-        // El alta real de usuario pasa los permisos por este endpoint, no por
-        // aquel, asi que sin esto la deteccion nunca se ejecutaba en el flujo
-        // de UsuarioModal.save.
+        // V-02.08: deteccion de redundancias. Antes se guardaban en silencio y
+        // solo ocupaban espacio en PERMISOS_USUARIO y en la auditoria de cambios.
+        // Ahora se devuelven al admin para que decida: el contrato es 409 + lista
+        // de pares (redundante, cubierta_por) ordenados por indice de entrada.
         var redundanciasCrear = DetectPermisosRedundantes(request.Permisos);
         if (redundanciasCrear.Count > 0)
         {
@@ -571,7 +288,7 @@ public sealed class UsuariosController : ControllerBase
         await UpsertPermisosAsync(usuario.Id, request.Permisos, cancellationToken);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), AuditActions.CreateUsuario, "USUARIOS", usuario.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), AuditActions.CreateUsuario, "USUARIOS", usuario.Id, HttpContext,
             JsonSerializer.Serialize(new
             {
                 nuevo = new
@@ -590,7 +307,7 @@ public sealed class UsuariosController : ControllerBase
         if (request.Permisos.Count > 0)
         {
             await _auditService.LogAsync(
-                GetCurrentUserId(),
+                User.GetUserIdOrNull(),
                 AuditActions.CambioPermisos,
                 "USUARIOS",
                 usuario.Id,
@@ -648,10 +365,10 @@ public sealed class UsuariosController : ControllerBase
             return BadRequest(new { error = roleValidation.Error });
         }
 
-        // V-02.08: mismo chequeo de redundancia que PUT /usuarios/{id}/permisos.
-        // La edicion real de usuario pasa los permisos por este endpoint, no por
-        // aquel, asi que sin esto la deteccion nunca se ejecutaba en el flujo
-        // de UsuarioModal.save.
+        // V-02.08: deteccion de redundancias. Antes se guardaban en silencio y
+        // solo ocupaban espacio en PERMISOS_USUARIO y en la auditoria de cambios.
+        // Ahora se devuelven al admin para que decida: el contrato es 409 + lista
+        // de pares (redundante, cubierta_por) ordenados por indice de entrada.
         var redundanciasActualizar = DetectPermisosRedundantes(permisos);
         if (redundanciasActualizar.Count > 0)
         {
@@ -663,7 +380,8 @@ public sealed class UsuariosController : ControllerBase
         }
 
         var normalizedEmail = NormalizeEmail(request.Email);
-        // V-02.08: validar formato tambien en edicion de usuario (ver CrearEmail).
+        // V-02.08: sin validacion de formato, un email malformado almacenado
+        // rompia cada evaluacion de alertas (FormatException de MimeKit).
         if (!TryValidateEmail(normalizedEmail, out var emailError))
         {
             return BadRequest(new { error = emailError });
@@ -677,7 +395,7 @@ public sealed class UsuariosController : ControllerBase
             return Conflict(new { error = "Ya existe un usuario con ese email" });
         }
 
-        var actorId = GetCurrentUserId();
+        var actorId = User.GetUserIdOrNull();
         var removesAdminAccess = usuario.Rol == RolUsuario.ADMIN &&
             (!activo || rol != RolUsuario.ADMIN);
         if (removesAdminAccess && !await HasAnotherActiveAdminAsync(usuario.Id, cancellationToken))
@@ -720,6 +438,12 @@ public sealed class UsuariosController : ControllerBase
                 return BadRequest(new { error = resetPasswordError });
             }
             var now = DateTime.UtcNow;
+            // V-03.03: si el admin fija una contrasena nueva, el usuario tiene que
+            // cambiarla en su proximo acceso. El admin conoce la contrasena que
+            // acaba de elegir y podria seguir entrando con ella; sin esto el
+            // reset dejaba una sesion utilizable por el admin sin pasar por el
+            // cambio de contrasena.
+            usuario.PrimerLogin = true;
             usuario.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.PasswordNueva, workFactor: 12);
             UserSessionState.RotateAfterPasswordChange(usuario, now);
             revokedRefreshTokens = await RevokeActiveRefreshTokensAsync(usuario.Id, now, cancellationToken);
@@ -761,14 +485,14 @@ public sealed class UsuariosController : ControllerBase
             permisos = permisos
         };
 
-        await _auditService.LogAsync(GetCurrentUserId(), AuditActions.UpdateUsuario, "USUARIOS", usuario.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), AuditActions.UpdateUsuario, "USUARIOS", usuario.Id, HttpContext,
             JsonSerializer.Serialize(new { before, after, refresh_tokens_revocados = revokedRefreshTokens }), cancellationToken);
 
         if (passwordChanged)
         {
             await _auditService.LogAsync(
-                GetCurrentUserId(),
-                AuditActions.PasswordReset,
+                User.GetUserIdOrNull(),
+                AuditActions.LoginAccessReset,
                 "USUARIOS",
                 usuario.Id,
                 HttpContext,
@@ -779,7 +503,7 @@ public sealed class UsuariosController : ControllerBase
         if (JsonSerializer.Serialize(before.permisos) != JsonSerializer.Serialize(after.permisos))
         {
             await _auditService.LogAsync(
-                GetCurrentUserId(),
+                User.GetUserIdOrNull(),
                 AuditActions.CambioPermisos,
                 "USUARIOS",
                 usuario.Id,
@@ -805,7 +529,7 @@ public sealed class UsuariosController : ControllerBase
             return NotFound(new { error = "Usuario no encontrado" });
         }
 
-        var actorId = GetCurrentUserId();
+        var actorId = User.GetUserIdOrNull();
         if (actorId == id)
         {
             return BadRequest(new { error = "No puedes eliminar tu propio usuario" });
@@ -874,7 +598,7 @@ public sealed class UsuariosController : ControllerBase
             usuario.DeletedById
         };
 
-        await _auditService.LogAsync(GetCurrentUserId(), AuditActions.RestoreUsuario, "USUARIOS", usuario.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), AuditActions.RestoreUsuario, "USUARIOS", usuario.Id, HttpContext,
             JsonSerializer.Serialize(new { before, after, refresh_tokens_revocados = revokedRefreshTokens }), cancellationToken);
 
         return Ok(new { message = "Usuario restaurado" });
@@ -908,7 +632,7 @@ public sealed class UsuariosController : ControllerBase
         usuario.LockedUntil = null;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), AuditActions.AccountUnlocked, "USUARIOS", usuario.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), AuditActions.AccountUnlocked, "USUARIOS", usuario.Id, HttpContext,
             JsonSerializer.Serialize(new { before, after = new { failed_login_attempts = 0, locked_until = (DateTime?)null } }), cancellationToken);
 
         return Ok(new { message = "Usuario desbloqueado" });
@@ -921,6 +645,24 @@ public sealed class UsuariosController : ControllerBase
         if (usuario is null)
         {
             return NotFound(new { error = "Usuario no encontrado" });
+        }
+
+        // V-03.03: un admin no puede revocarse su propio MFA desde aqui. La via
+        // correcta es deshabilitarlo desde su perfil, que exige confirmar la
+        // contrasena; por este endpoint un admin comprometido (o un token
+        // robado) podria dejar la cuenta sin segundo factor.
+        var actorId = User.GetUserIdOrNull();
+        if (actorId == id)
+        {
+            return BadRequest(new { error = "No puedes revocar tu propio MFA desde aqui. Hazlo desde tu perfil." });
+        }
+
+        // V-03.03: revocar el MFA de un admin activo le deja el acceso con un solo
+        // factor. Si es el ultimo admin activo, la organizacion se queda sin
+        // nadie con MFA verificado.
+        if (usuario.Rol == RolUsuario.ADMIN && usuario.Activo && !await HasAnotherActiveAdminAsync(usuario.Id, cancellationToken))
+        {
+            return BadRequest(new { error = "Debe quedar al menos un administrador activo con MFA." });
         }
 
         var before = new
@@ -956,7 +698,7 @@ public sealed class UsuariosController : ControllerBase
         };
 
         await _auditService.LogAsync(
-            GetCurrentUserId(),
+            User.GetUserIdOrNull(),
             AuditActions.MfaRevoked,
             "USUARIOS",
             usuario.Id,
@@ -1128,43 +870,6 @@ public sealed class UsuariosController : ControllerBase
         permiso.PuedeConciliar ||
         permiso.PuedeCerrarConciliacion;
 
-    private async Task<bool> UsuarioExisteAsync(Guid id, bool includeDeleted, CancellationToken cancellationToken)
-    {
-        var query = includeDeleted ? _dbContext.Usuarios.IgnoreQueryFilters() : _dbContext.Usuarios;
-        return await query.AnyAsync(u => u.Id == id, cancellationToken);
-    }
-
-    private async Task<List<UsuarioEmailResponse>> LoadEmailsAsync(Guid usuarioId, CancellationToken cancellationToken)
-    {
-        return await _dbContext.UsuarioEmails
-            .Where(x => x.UsuarioId == usuarioId)
-            .OrderByDescending(x => x.EsPrincipal)
-            .ThenBy(x => x.Email)
-            .Select(x => new UsuarioEmailResponse
-            {
-                Id = x.Id,
-                Email = x.Email,
-                EsPrincipal = x.EsPrincipal
-            })
-            .ToListAsync(cancellationToken);
-    }
-
-    private async Task PromoteFirstEmailAsync(Guid usuarioId, CancellationToken cancellationToken)
-    {
-        var nextPrimary = await _dbContext.UsuarioEmails
-            .Where(x => x.UsuarioId == usuarioId)
-            .OrderBy(x => x.Email)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        if (nextPrimary is null)
-        {
-            return;
-        }
-
-        nextPrimary.EsPrincipal = true;
-        await _dbContext.SaveChangesAsync(cancellationToken);
-    }
-
     private async Task<int> RevokeActiveRefreshTokensAsync(Guid usuarioId, DateTime revokedAt, CancellationToken cancellationToken)
     {
         var activeRefreshTokens = await _dbContext.RefreshTokens
@@ -1199,7 +904,7 @@ public sealed class UsuariosController : ControllerBase
 
         return permisos.Select(permiso =>
         {
-            var preferencia = preferencias.FirstOrDefault(pref => SameScope(pref, permiso));
+            var preferencia = preferencias.FirstOrDefault(pref => pref.SameScope(permiso));
             return MapPermiso(permiso, preferencia);
         }).ToList();
     }
@@ -1218,7 +923,7 @@ public sealed class UsuariosController : ControllerBase
 
         var snapshot = permisos.Select(permiso =>
         {
-            var preferencia = preferencias.FirstOrDefault(pref => SameScope(pref, permiso));
+            var preferencia = preferencias.FirstOrDefault(pref => pref.SameScope(permiso));
             return new
             {
                 permiso.CuentaId,
@@ -1428,30 +1133,6 @@ public sealed class UsuariosController : ControllerBase
         });
     }
 
-    private static bool SameScope(PreferenciaUsuarioCuenta preferencia, PermisoUsuario permiso)
-    {
-        return preferencia.PaisId == permiso.PaisId &&
-               preferencia.TitularId == permiso.TitularId &&
-               preferencia.CuentaId == permiso.CuentaId;
-    }
-
-    private static IReadOnlyList<string>? ParseJsonArray(string? rawJson)
-    {
-        if (string.IsNullOrWhiteSpace(rawJson))
-        {
-            return null;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<List<string>>(rawJson);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     private static PermisoUsuarioResponse MapPermiso(PermisoUsuario permiso, PreferenciaUsuarioCuenta? preferencia)
     {
         return new PermisoUsuarioResponse
@@ -1473,8 +1154,8 @@ public sealed class UsuariosController : ControllerBase
             PuedeCerrarConciliacion = permiso.PuedeCerrarConciliacion,
             // S-2: el DTO que edita el modal del admin lleva la REGLA del admin
             // (ColumnasVisiblesAdmin). El nombre del campo JSON no cambia.
-            ColumnasVisibles = ParseJsonArray(preferencia?.ColumnasVisiblesAdmin),
-            ColumnasEditables = ParseJsonArray(preferencia?.ColumnasEditables)
+            ColumnasVisibles = JsonArrayParser.ParseStringArray(preferencia?.ColumnasVisiblesAdmin),
+            ColumnasEditables = JsonArrayParser.ParseStringArray(preferencia?.ColumnasEditables)
         };
     }
 
@@ -1500,12 +1181,6 @@ public sealed class UsuariosController : ControllerBase
                 ? query.OrderByDescending(u => u.FechaCreacion)
                 : query.OrderBy(u => u.FechaCreacion)
         };
-    }
-
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
     }
 
     private Task<bool> HasAnotherActiveAdminAsync(Guid excludedUserId, CancellationToken cancellationToken)

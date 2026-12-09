@@ -27,251 +27,6 @@ public sealed class CuentasControllerTests
     }
 
     [Fact]
-    public async Task Resumen_Should_Anchor_Selected_Period_To_Latest_Movement()
-    {
-        await using var db = BuildDbContext();
-        var userId = Guid.NewGuid();
-        var titularId = Guid.NewGuid();
-        var cuentaId = Guid.NewGuid();
-        var latestMovement = DateOnly.FromDateTime(DateTime.UtcNow.Date).AddMonths(-2);
-        var periodStart = latestMovement.AddMonths(-1);
-
-        db.Usuarios.Add(new Usuario
-        {
-            Id = userId,
-            Email = "admin.cuenta.resumen@test.local",
-            PasswordHash = "hash",
-            NombreCompleto = "Admin Cuenta Resumen",
-            Rol = RolUsuario.ADMIN,
-            Activo = true,
-            PrimerLogin = false
-        });
-        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Resumen", Tipo = TipoTitular.EMPRESA });
-        db.Cuentas.Add(new Cuenta
-        {
-            Id = cuentaId,
-            TitularId = titularId,
-            Nombre = "Cuenta Resumen",
-            Iban = "ES9121000418450200051332",
-            BancoNombre = "CaixaBank",
-            Divisa = "EUR",
-            Activa = true
-        });
-        db.Extractos.AddRange(
-            new Extracto
-            {
-                Id = Guid.NewGuid(),
-                CuentaId = cuentaId,
-                Fecha = periodStart.AddDays(-1),
-                Monto = 999m,
-                Saldo = 999m,
-                FilaNumero = 1
-            },
-            new Extracto
-            {
-                Id = Guid.NewGuid(),
-                CuentaId = cuentaId,
-                Fecha = periodStart,
-                Monto = 100m,
-                Saldo = 1099m,
-                FilaNumero = 2
-            },
-            new Extracto
-            {
-                Id = Guid.NewGuid(),
-                CuentaId = cuentaId,
-                Fecha = latestMovement,
-                Monto = -30m,
-                Saldo = 1069m,
-                FilaNumero = 3
-            });
-        await db.SaveChangesAsync();
-
-        var controller = BuildController(db, userId);
-
-        var result = await controller.Resumen(cuentaId, "1m", CancellationToken.None);
-
-        var ok = result.Should().BeOfType<OkObjectResult>().Subject;
-        var summary = ok.Value.Should().BeOfType<CuentaResumenResponse>().Subject;
-        summary.CuentaId.Should().Be(cuentaId);
-        summary.CuentaNombre.Should().Be("Cuenta Resumen");
-        // V-02-07: el resumen enmascara el IBAN (respuesta agregada, no se usa para editar).
-        summary.Iban.Should().Be("********************1332");
-        summary.BancoNombre.Should().Be("CaixaBank");
-        summary.TitularId.Should().Be(titularId);
-        summary.TitularNombre.Should().Be("Titular Resumen");
-        summary.TipoCuenta.Should().Be(nameof(TipoCuenta.NORMAL));
-        summary.SaldoActual.Should().Be(1069m);
-        summary.IngresosMes.Should().Be(100m);
-        summary.EgresosMes.Should().Be(30m);
-    }
-
-    [Fact]
-    public async Task Resumen_Should_Use_Highest_FilaNumero_As_CurrentSaldo()
-    {
-        await using var db = BuildDbContext();
-        var userId = Guid.NewGuid();
-        var titularId = Guid.NewGuid();
-        var cuentaId = Guid.NewGuid();
-
-        db.Usuarios.Add(new Usuario
-        {
-            Id = userId,
-            Email = "admin.cuenta.actual@test.local",
-            PasswordHash = "hash",
-            NombreCompleto = "Admin Cuenta Actual",
-            Rol = RolUsuario.ADMIN,
-            Activo = true,
-            PrimerLogin = false
-        });
-        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Actual", Tipo = TipoTitular.EMPRESA });
-        db.Cuentas.Add(new Cuenta
-        {
-            Id = cuentaId,
-            TitularId = titularId,
-            Nombre = "Cuenta Actual",
-            Divisa = "EUR",
-            Activa = true
-        });
-        db.Extractos.AddRange(
-            new Extracto
-            {
-                Id = Guid.NewGuid(),
-                CuentaId = cuentaId,
-                Fecha = new DateOnly(2026, 5, 10),
-                Concepto = "Movimiento con fecha posterior",
-                Monto = 20m,
-                Saldo = 20m,
-                FilaNumero = 1
-            },
-            new Extracto
-            {
-                Id = Guid.NewGuid(),
-                CuentaId = cuentaId,
-                Fecha = new DateOnly(2026, 4, 30),
-                Concepto = "Movimiento importado ultimo",
-                Monto = 80m,
-                Saldo = 100m,
-                FilaNumero = 2
-            });
-        await db.SaveChangesAsync();
-
-        var controller = BuildController(db, userId);
-
-        var result = await controller.Resumen(cuentaId, "1m", CancellationToken.None);
-
-        var summary = result.Should().BeOfType<OkObjectResult>().Subject.Value
-            .Should().BeOfType<CuentaResumenResponse>().Subject;
-        summary.SaldoActual.Should().Be(100m);
-    }
-
-    [Fact]
-    public async Task Resumen_Should_Expose_PlazoFijo_Metadata()
-    {
-        await using var db = BuildDbContext();
-        var userId = Guid.NewGuid();
-        var titularId = Guid.NewGuid();
-        var cuentaId = Guid.NewGuid();
-        var referenciaId = Guid.NewGuid();
-
-        db.Usuarios.Add(new Usuario
-        {
-            Id = userId,
-            Email = "admin.cuenta.plazo.resumen@test.local",
-            PasswordHash = "hash",
-            NombreCompleto = "Admin Cuenta Plazo Resumen",
-            Rol = RolUsuario.ADMIN,
-            Activo = true,
-            PrimerLogin = false
-        });
-        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Plazo", Tipo = TipoTitular.AUTONOMO });
-        db.Cuentas.AddRange(
-            new Cuenta { Id = referenciaId, TitularId = titularId, Nombre = "Cuenta Referencia", Divisa = "EUR", TipoCuenta = TipoCuenta.NORMAL, Activa = true },
-            new Cuenta { Id = cuentaId, TitularId = titularId, Nombre = "Deposito Resumen", Divisa = "EUR", TipoCuenta = TipoCuenta.PLAZO_FIJO, Activa = true, Notas = "Notas cuenta" });
-        db.PlazosFijos.Add(new PlazoFijo
-        {
-            Id = Guid.NewGuid(),
-            CuentaId = cuentaId,
-            CuentaReferenciaId = referenciaId,
-            FechaInicio = new DateOnly(2026, 4, 25),
-            FechaVencimiento = new DateOnly(2026, 10, 25),
-            InteresPrevisto = 150m,
-            Renovable = true,
-            Estado = EstadoPlazoFijo.PROXIMO_VENCER,
-            Notas = "Notas plazo",
-            FechaCreacion = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync();
-
-        var controller = BuildController(db, userId);
-
-        var result = await controller.Resumen(cuentaId, "1m", CancellationToken.None);
-
-        var summary = result.Should().BeOfType<OkObjectResult>().Subject.Value
-            .Should().BeOfType<CuentaResumenResponse>().Subject;
-        summary.TipoCuenta.Should().Be(nameof(TipoCuenta.PLAZO_FIJO));
-        summary.PlazoFijo.Should().NotBeNull();
-        summary.PlazoFijo!.CuentaReferenciaNombre.Should().Be("Cuenta Referencia");
-        summary.PlazoFijo.FechaVencimiento.Should().Be(new DateOnly(2026, 10, 25));
-        summary.PlazoFijo.Estado.Should().Be(nameof(EstadoPlazoFijo.PROXIMO_VENCER));
-        summary.Notas.Should().Be("Notas cuenta");
-    }
-
-    [Fact]
-    public async Task Resumen_Should_Hide_PlazoFijo_Reference_Account_When_User_Cannot_Access_It()
-    {
-        await using var db = BuildDbContext();
-        var userId = Guid.NewGuid();
-        var titularId = Guid.NewGuid();
-        var cuentaId = Guid.NewGuid();
-        var referenciaId = Guid.NewGuid();
-
-        db.Usuarios.Add(new Usuario
-        {
-            Id = userId,
-            Email = "gerente.plazo.resumen@test.local",
-            PasswordHash = "hash",
-            NombreCompleto = "Gerente Plazo",
-            Rol = RolUsuario.GERENTE,
-            Activo = true,
-            PrimerLogin = false
-        });
-        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Plazo", Tipo = TipoTitular.EMPRESA });
-        db.Cuentas.AddRange(
-            new Cuenta { Id = referenciaId, TitularId = titularId, Nombre = "Cuenta Referencia Privada", Divisa = "EUR", TipoCuenta = TipoCuenta.NORMAL, Activa = true },
-            new Cuenta { Id = cuentaId, TitularId = titularId, Nombre = "Deposito Gerente", Divisa = "EUR", TipoCuenta = TipoCuenta.PLAZO_FIJO, Activa = true });
-        db.PermisosUsuario.Add(new PermisoUsuario
-        {
-            Id = Guid.NewGuid(),
-            UsuarioId = userId,
-            CuentaId = cuentaId,
-            PuedeVerCuentas = true
-        });
-        db.PlazosFijos.Add(new PlazoFijo
-        {
-            Id = Guid.NewGuid(),
-            CuentaId = cuentaId,
-            CuentaReferenciaId = referenciaId,
-            FechaInicio = new DateOnly(2026, 4, 25),
-            FechaVencimiento = new DateOnly(2026, 10, 25),
-            Renovable = true,
-            Estado = EstadoPlazoFijo.ACTIVO,
-            FechaCreacion = DateTime.UtcNow
-        });
-        await db.SaveChangesAsync();
-
-        var controller = BuildController(db, userId, RolUsuario.GERENTE);
-
-        var result = await controller.Resumen(cuentaId, "1m", CancellationToken.None);
-
-        var summary = result.Should().BeOfType<OkObjectResult>().Subject.Value
-            .Should().BeOfType<CuentaResumenResponse>().Subject;
-        summary.PlazoFijo.Should().NotBeNull();
-        summary.PlazoFijo!.CuentaReferenciaId.Should().BeNull();
-        summary.PlazoFijo.CuentaReferenciaNombre.Should().BeNull();
-    }
-
-    [Fact]
     public async Task Obtener_Should_Return_Forbid_When_Cuenta_Is_Outside_User_Scope()
     {
         await using var db = BuildDbContext();
@@ -313,52 +68,6 @@ public sealed class CuentasControllerTests
 
         permitida.Should().BeOfType<OkObjectResult>();
         bloqueada.Should().BeOfType<ForbidResult>();
-    }
-
-    [Fact]
-    public async Task Resumen_Should_Return_Forbid_When_Cuenta_Is_Outside_User_Scope()
-    {
-        await using var db = BuildDbContext();
-        var userId = Guid.NewGuid();
-        var titularPermitidoId = Guid.NewGuid();
-        var titularBloqueadoId = Guid.NewGuid();
-        var cuentaBloqueadaId = Guid.NewGuid();
-
-        db.Usuarios.Add(new Usuario
-        {
-            Id = userId,
-            Email = "gerente.idor.resumen@test.local",
-            PasswordHash = "hash",
-            NombreCompleto = "Gerente IDOR Resumen",
-            Rol = RolUsuario.GERENTE,
-            Activo = true,
-            PrimerLogin = false
-        });
-        db.Titulares.AddRange(
-            new Titular { Id = titularPermitidoId, Nombre = "Titular Permitido", Tipo = TipoTitular.EMPRESA },
-            new Titular { Id = titularBloqueadoId, Nombre = "Titular Bloqueado", Tipo = TipoTitular.EMPRESA });
-        db.Cuentas.Add(new Cuenta
-        {
-            Id = cuentaBloqueadaId,
-            TitularId = titularBloqueadoId,
-            Nombre = "Cuenta Bloqueada",
-            Divisa = "EUR",
-            Activa = true
-        });
-        db.PermisosUsuario.Add(new PermisoUsuario
-        {
-            Id = Guid.NewGuid(),
-            UsuarioId = userId,
-            TitularId = titularPermitidoId,
-            PuedeVerCuentas = true
-        });
-        await db.SaveChangesAsync();
-
-        var controller = BuildController(db, userId, RolUsuario.GERENTE);
-
-        var result = await controller.Resumen(cuentaBloqueadaId, "1m", CancellationToken.None);
-
-        result.Should().BeOfType<ForbidResult>();
     }
 
     [Fact]
@@ -845,6 +554,56 @@ public sealed class CuentasControllerTests
         item.Iban.Should().Be("********************1332");
     }
 
+    // V-03.03: el detalle devolvia el numero de cuenta EN CLARO a cualquier
+    // usuario con permiso de lectura (el listado ya lo enmascaraba).
+    [Theory]
+    [InlineData(RolUsuario.GERENTE)]
+    [InlineData(RolUsuario.EMPLEADO)]
+    public async Task Obtener_Should_Mask_NumeroCuenta_For_NonAdmin(RolUsuario role)
+    {
+        await using var db = BuildDbContext();
+        var userId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+
+        db.Usuarios.Add(new Usuario
+        {
+            Id = userId,
+            Email = $"{role}.detalle.numero@test.local".ToLowerInvariant(),
+            PasswordHash = "hash",
+            NombreCompleto = "Usuario Numero Cuenta",
+            Rol = role,
+            Activo = true,
+            PrimerLogin = false
+        });
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Numero", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta
+        {
+            Id = cuentaId,
+            TitularId = titularId,
+            Nombre = "Cuenta Numero",
+            NumeroCuenta = "1234567890",
+            Divisa = "EUR",
+            Activa = true
+        });
+        db.PermisosUsuario.Add(new PermisoUsuario
+        {
+            Id = Guid.NewGuid(),
+            UsuarioId = userId,
+            TitularId = titularId,
+            PuedeVerCuentas = true
+        });
+        await db.SaveChangesAsync();
+
+        var controller = BuildController(db, userId, role);
+
+        var result = await controller.Obtener(cuentaId, false, CancellationToken.None);
+
+        var item = result.Should().BeOfType<OkObjectResult>().Subject.Value
+            .Should().BeOfType<CuentaListItemResponse>().Subject;
+        item.NumeroCuenta.Should().Be("******7890");
+    }
+
     [Fact]
     public async Task Actualizar_Should_Keep_Stored_Iban_When_Request_Iban_Is_Masked()
     {
@@ -882,14 +641,5 @@ public sealed class CuentasControllerTests
             .Should().BeOfType<PaginatedResponse<CuentaListItemResponse>>().Subject.Data.Should().HaveCount(1);
         gerenteResult.Should().BeOfType<OkObjectResult>().Subject.Value
             .Should().BeOfType<PaginatedResponse<CuentaListItemResponse>>().Subject.Data.Should().BeEmpty();
-    }
-
-    private sealed class NoOpPlazoFijoService : IPlazoFijoService
-    {
-        public Task<int> ProcesarVencimientosAsync(DateOnly hoy, CancellationToken cancellationToken)
-            => Task.FromResult(0);
-
-        public Task<PlazoFijoResponse> RenovarAsync(Guid cuentaId, RenovarPlazoFijoRequest request, Guid? actorUserId, HttpContext httpContext, CancellationToken cancellationToken)
-            => Task.FromResult(new PlazoFijoResponse { CuentaId = cuentaId });
     }
 }

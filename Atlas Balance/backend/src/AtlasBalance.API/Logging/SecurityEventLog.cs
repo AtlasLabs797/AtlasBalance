@@ -56,8 +56,8 @@ public sealed class SecurityEventLog : ISecurityEventLog
         AuditActions.MfaRevoked,
         AuditActions.MfaPolicyUpdated,
         AuditActions.AccountLocked,
-        AuditActions.PasswordChanged,
-        AuditActions.PasswordReset,
+        AuditActions.LoginAccessChanged,
+        AuditActions.LoginAccessReset,
         AuditActions.RefreshTokenReuseDetected,
         AuditActions.SessionIpChanged,
         AuditActions.CreateUsuario,
@@ -113,34 +113,29 @@ public sealed class SecurityEventLog : ISecurityEventLog
 
         var critico = AccionesCriticas.Contains(auditoria.TipoAccion);
 
-        // Los campos van por plantilla estructurada (no interpolados) para que
-        // Serilog los emita como propiedades y no haya inyeccion de log.
-        // DetallesJson NO se incluye: puede llevar valores de negocio y ya vive
-        // en la BD; aqui solo interesa el quien/que/cuando/donde.
+        // El contexto completo se conserva en la auditoria firmada. El espejo
+        // omite cabeceras HTTP libres y detalles de negocio.
 #pragma warning disable CA2254
-        var plantilla = "SECURITY {TipoAccion} usuario={UsuarioId} entidad={EntidadTipo}/{EntidadId} ip={Ip} origen={Origen} sesion={SessionId} ua={UserAgent} ts={TimestampUtc} id={AuditoriaId}";
+        var plantilla = "SECURITY {TipoAccion} usuario={UsuarioId} entidad={EntidadTipo}/{EntidadId} ip={Ip} origen={Origen} sesion={SessionId} ts={TimestampUtc} id={AuditoriaId}";
         var args = new object?[]
         {
             LogScrubber.Scrub(auditoria.TipoAccion),
             auditoria.UsuarioId,
             LogScrubber.Scrub(auditoria.EntidadTipo),
-            auditoria.EntidadId,
-            AuditSigner.NormalizarIp(auditoria.IpAddress),
+            LogScrubber.Scrub(auditoria.EntidadId?.ToString("D")),
+            LogScrubber.Scrub(AuditSigner.NormalizarIp(auditoria.IpAddress)),
             LogScrubber.Scrub(auditoria.Origen),
             LogScrubber.Scrub(auditoria.SessionId),
-            LogScrubber.RedactPii(auditoria.UserAgent),
             auditoria.Timestamp.ToString("O", CultureInfo.InvariantCulture),
             auditoria.Id
         };
 
         if (critico)
         {
-            // codeql[cs/log-forging] OK: campos saneados con LogScrubber (sin CR/LF/TAB, max 256).
             _logger.LogError(plantilla, args);
         }
         else
         {
-            // codeql[cs/log-forging] OK: campos saneados con LogScrubber (sin CR/LF/TAB, max 256).
             _logger.LogWarning(plantilla, args);
         }
 #pragma warning restore CA2254
@@ -174,13 +169,12 @@ public sealed class SecurityEventLog : ISecurityEventLog
 
             var mensaje = string.Create(CultureInfo.InvariantCulture, $"""
                 Atlas Balance - evento de seguridad
-                Accion:    {auditoria.TipoAccion}
+                Accion:    {LogScrubber.Scrub(auditoria.TipoAccion)}
                 Usuario:   {auditoria.UsuarioId}
-                Entidad:   {auditoria.EntidadTipo}/{auditoria.EntidadId}
+                Entidad:   {LogScrubber.Scrub(auditoria.EntidadTipo)}/{auditoria.EntidadId}
                 IP:        {AuditSigner.NormalizarIp(auditoria.IpAddress)}
-                Origen:    {auditoria.Origen}
-                Sesion:    {auditoria.SessionId}
-                UserAgent: {auditoria.UserAgent}
+                Origen:    {LogScrubber.Scrub(auditoria.Origen)}
+                Sesion:    {LogScrubber.Scrub(auditoria.SessionId)}
                 UTC:       {auditoria.Timestamp:O}
                 Auditoria: {auditoria.Id}
                 """);

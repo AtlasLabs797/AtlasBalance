@@ -432,28 +432,228 @@ public sealed class WatchdogOperationsServiceTests
         }
     }
 
-    private sealed class CapturingLogger<T> : ILogger<T>
+    [Fact]
+    public async Task TryStartUpdateAsync_Should_Return_SigningKeyMissing_Code_And_Log_It()
     {
-        private readonly List<LogRecord> _records = new();
-
-        public IReadOnlyList<LogRecord> Records => _records;
-
-        public IDisposable BeginScope<TState>(TState state) where TState : notnull => NullScope.Instance;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        var root = CreateTempDirectory();
+        try
         {
-            var formatted = formatter(state, exception);
-            _records.Add(new LogRecord(logLevel, eventId, formatted, exception));
+            var updateRoot = Path.Combine(root, "updates");
+            var packageRoot = Path.Combine(updateRoot, "V-99.00-win-x64");
+            var zipPath = Path.Combine(updateRoot, "V-99.00-win-x64.zip");
+            var installPath = Path.Combine(root, "install");
+            CreateReleasePackage(packageRoot, "V-99.00");
+            Directory.CreateDirectory(installPath);
+            File.WriteAllBytes(zipPath, BuildMinimalZip());
+            File.WriteAllBytes($"{zipPath}.sig", [1, 2, 3]);
+
+            var logger = new CapturingLogger<WatchdogOperationsService>();
+            var service = CreateServiceWithKey(new FakeWatchdogStateStore(), updateRoot, installPath, publicKeyPem: "", logger);
+
+            var result = await service.TryStartUpdateAsync(packageRoot, installPath, zipPath, CancellationToken.None);
+
+            result.Accepted.Should().BeFalse();
+            result.Code.Should().Be(WatchdogUpdateCodes.SigningKeyMissing);
+            result.Message.Should().Contain("ReleaseSigningPublicKeyPem");
+            result.Message.Should().NotContain(root);
+            logger.Records.Should().Contain(r => r.Level == LogLevel.Error && r.FormattedMessage.Contains("signing_key_missing"));
         }
-
-        public sealed record LogRecord(LogLevel Level, EventId EventId, string FormattedMessage, Exception? Exception);
-
-        private sealed class NullScope : IDisposable
+        finally
         {
-            public static readonly NullScope Instance = new();
-            public void Dispose() { }
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TryStartUpdateAsync_Should_Return_SigningKeyInvalid_Code_For_Unparseable_Key()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var updateRoot = Path.Combine(root, "updates");
+            var packageRoot = Path.Combine(updateRoot, "V-99.00-win-x64");
+            var zipPath = Path.Combine(updateRoot, "V-99.00-win-x64.zip");
+            var installPath = Path.Combine(root, "install");
+            CreateReleasePackage(packageRoot, "V-99.00");
+            Directory.CreateDirectory(installPath);
+            File.WriteAllBytes(zipPath, BuildMinimalZip());
+            File.WriteAllBytes($"{zipPath}.sig", [1, 2, 3]);
+
+            var service = CreateServiceWithKey(new FakeWatchdogStateStore(), updateRoot, installPath, publicKeyPem: "not a pem");
+
+            var result = await service.TryStartUpdateAsync(packageRoot, installPath, zipPath, CancellationToken.None);
+
+            result.Accepted.Should().BeFalse();
+            result.Code.Should().Be(WatchdogUpdateCodes.SigningKeyInvalid);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TryStartUpdateAsync_Should_Return_IntegrityFailed_For_Bad_Signature()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var updateRoot = Path.Combine(root, "updates");
+            var packageRoot = Path.Combine(updateRoot, "V-99.00-win-x64");
+            var zipPath = Path.Combine(updateRoot, "V-99.00-win-x64.zip");
+            var installPath = Path.Combine(root, "install");
+            CreateReleasePackage(packageRoot, "V-99.00");
+            Directory.CreateDirectory(installPath);
+            File.WriteAllBytes(zipPath, BuildMinimalZip());
+            File.WriteAllBytes($"{zipPath}.sig", [1, 2, 3]);
+            using var rsa = RSA.Create(2048);
+
+            var service = CreateServiceWithKey(new FakeWatchdogStateStore(), updateRoot, installPath, rsa.ExportSubjectPublicKeyInfoPem());
+
+            var result = await service.TryStartUpdateAsync(packageRoot, installPath, zipPath, CancellationToken.None);
+
+            result.Accepted.Should().BeFalse();
+            result.Code.Should().Be(WatchdogUpdateCodes.IntegrityFailed);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TryStartUpdateAsync_Should_Return_OperationInProgress_When_Lock_Is_Held()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var updateRoot = Path.Combine(root, "updates");
+            var packageRoot = Path.Combine(updateRoot, "V-99.00-win-x64");
+            var zipPath = Path.Combine(updateRoot, "V-99.00-win-x64.zip");
+            var installPath = Path.Combine(root, "install");
+            CreateReleasePackage(packageRoot, "V-99.00");
+            Directory.CreateDirectory(installPath);
+            var publicKey = CreateSignedZip(zipPath);
+
+            var service = CreateServiceWithKey(new FakeWatchdogStateStore(), updateRoot, installPath, publicKey);
+            var operationLock = (SemaphoreSlim)typeof(WatchdogOperationsService)
+                .GetField("_operationLock", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .GetValue(service)!;
+            await operationLock.WaitAsync();
+            try
+            {
+                var result = await service.TryStartUpdateAsync(packageRoot, installPath, zipPath, CancellationToken.None);
+
+                result.Accepted.Should().BeFalse();
+                result.Code.Should().Be(WatchdogUpdateCodes.OperationInProgress);
+            }
+            finally
+            {
+                operationLock.Release();
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TryStartUpdateAsync_Should_Return_InvalidPaths_And_Log_When_Source_Is_Outside_Root()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var updateRoot = Path.Combine(root, "updates");
+            var outsidePackage = Path.Combine(root, "elsewhere", "V-99.00-win-x64");
+            var installPath = Path.Combine(root, "install");
+            Directory.CreateDirectory(updateRoot);
+            CreateReleasePackage(outsidePackage, "V-99.00");
+            Directory.CreateDirectory(installPath);
+
+            var logger = new CapturingLogger<WatchdogOperationsService>();
+            var service = CreateServiceWithKey(new FakeWatchdogStateStore(), updateRoot, installPath, "x", logger);
+
+            var result = await service.TryStartUpdateAsync(outsidePackage, installPath, Path.Combine(updateRoot, "a.zip"), CancellationToken.None);
+
+            result.Code.Should().Be(WatchdogUpdateCodes.InvalidPaths);
+            logger.Records.Should().Contain(r => r.Level == LogLevel.Warning && r.FormattedMessage.Contains("fuera de WatchdogSettings:UpdateSourceRoot"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GetUpdateReadiness_Should_Report_Missing_Key()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var service = CreateServiceWithKey(new FakeWatchdogStateStore(), root, root, publicKeyPem: "");
+
+            var readiness = service.GetUpdateReadiness();
+
+            readiness.SigningKeyConfigured.Should().BeFalse();
+            readiness.SigningKeyValid.Should().BeFalse();
+            readiness.SigningKeyFingerprint.Should().BeNull();
+            readiness.Ready.Should().BeFalse();
+            readiness.Problems.Should().Contain(WatchdogUpdateCodes.SigningKeyMissing);
+            readiness.UpdateSourceRootExists.Should().BeTrue();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GetUpdateReadiness_Should_Report_Valid_Key_With_Fingerprint_And_Never_The_Key()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            using var rsa = RSA.Create(2048);
+            var pem = rsa.ExportSubjectPublicKeyInfoPem();
+            var expected = Convert.ToHexString(SHA256.HashData(rsa.ExportSubjectPublicKeyInfo())).ToLowerInvariant();
+            var service = CreateServiceWithKey(new FakeWatchdogStateStore(), root, root, pem);
+
+            var readiness = service.GetUpdateReadiness();
+
+            readiness.SigningKeyConfigured.Should().BeTrue();
+            readiness.SigningKeyValid.Should().BeTrue();
+            readiness.SigningKeyFingerprint.Should().Be(expected);
+            readiness.Problems.Should().NotContain(WatchdogUpdateCodes.SigningKeyMissing);
+            var json = System.Text.Json.JsonSerializer.Serialize(readiness);
+            json.Should().NotContain("BEGIN PUBLIC KEY");
+            json.Should().NotContain(pem.Split('\n')[1]);
+            json.Should().Contain("signing_key_fingerprint");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GetUpdateReadiness_Should_Report_Invalid_Key()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var service = CreateServiceWithKey(new FakeWatchdogStateStore(), root, root, "garbage");
+
+            var readiness = service.GetUpdateReadiness();
+
+            readiness.SigningKeyConfigured.Should().BeTrue();
+            readiness.SigningKeyValid.Should().BeFalse();
+            readiness.SigningKeyFingerprint.Should().BeNull();
+            readiness.Problems.Should().Contain(WatchdogUpdateCodes.SigningKeyInvalid);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
         }
     }
 }

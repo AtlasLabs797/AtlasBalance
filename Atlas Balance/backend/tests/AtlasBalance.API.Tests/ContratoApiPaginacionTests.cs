@@ -35,97 +35,6 @@ public sealed class ContratoApiPaginacionTests
     }
 
     // -----------------------------------------------------------------------
-    // GET /api/importacion/lotes/{id}/filas
-    // -----------------------------------------------------------------------
-
-    [Fact]
-    public async Task ListarLoteFilas_Should_Paginar_Y_Traer_El_Total_Real_Del_Lote()
-    {
-        await using var db = BuildDbContext();
-        var userId = Guid.NewGuid();
-        var titular = new Titular { Id = Guid.NewGuid(), Nombre = "Titular Contrato", Tipo = TipoTitular.EMPRESA };
-        var cuenta = new Cuenta { Id = Guid.NewGuid(), TitularId = titular.Id, Nombre = "Cuenta Contrato", Divisa = "EUR", Activa = true };
-        db.Titulares.Add(titular);
-        db.Cuentas.Add(cuenta);
-        db.PermisosUsuario.Add(new PermisoUsuario
-        {
-            Id = Guid.NewGuid(),
-            UsuarioId = userId,
-            CuentaId = cuenta.Id,
-            PuedeVerCuentas = true,
-            PuedeImportar = true
-        });
-
-        var lote = new ImportacionLote
-        {
-            Id = Guid.NewGuid(),
-            CuentaId = cuenta.Id,
-            UsuarioCreadorId = userId,
-            Estado = "validado"
-        };
-        db.ImportacionLotes.Add(lote);
-        db.ImportacionLoteFilas.AddRange(
-            new ImportacionLoteFila { Id = Guid.NewGuid(), LoteId = lote.Id, Indice = 1, Valida = true, Estado = "validada" },
-            new ImportacionLoteFila { Id = Guid.NewGuid(), LoteId = lote.Id, Indice = 2, Valida = true, Estado = "validada" },
-            new ImportacionLoteFila { Id = Guid.NewGuid(), LoteId = lote.Id, Indice = 3, Valida = false, Estado = "error" });
-        await db.SaveChangesAsync();
-
-        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
-        var rol = RolUsuario.EMPLEADO.ToString();
-
-        var primera = await service.ListarLoteFilasAsync(userId, rol, lote.Id, 1, 2, "indice", "asc", CancellationToken.None);
-
-        primera.Data.Should().HaveCount(2);
-        primera.Total.Should().Be(3, "el total cuenta todas las filas del lote, no solo las de la pagina");
-        primera.TotalPages.Should().Be(2);
-        primera.Page.Should().Be(1);
-        primera.PageSize.Should().Be(2);
-        primera.Data.Select(x => x.Indice).Should().Equal(1, 2);
-
-        var segunda = await service.ListarLoteFilasAsync(userId, rol, lote.Id, 2, 2, "indice", "asc", CancellationToken.None);
-
-        segunda.Data.Should().ContainSingle();
-        segunda.Data[0].Indice.Should().Be(3);
-        segunda.Total.Should().Be(3);
-        segunda.TotalPages.Should().Be(2);
-    }
-
-    [Fact]
-    public async Task ListarLoteFilas_Con_SortDir_Desc_Debe_Invertir_El_Orden()
-    {
-        await using var db = BuildDbContext();
-        var userId = Guid.NewGuid();
-        var titular = new Titular { Id = Guid.NewGuid(), Nombre = "Titular Orden", Tipo = TipoTitular.EMPRESA };
-        var cuenta = new Cuenta { Id = Guid.NewGuid(), TitularId = titular.Id, Nombre = "Cuenta Orden", Divisa = "EUR", Activa = true };
-        db.Titulares.Add(titular);
-        db.Cuentas.Add(cuenta);
-        db.PermisosUsuario.Add(new PermisoUsuario
-        {
-            Id = Guid.NewGuid(),
-            UsuarioId = userId,
-            CuentaId = cuenta.Id,
-            PuedeImportar = true
-        });
-
-        var lote = new ImportacionLote { Id = Guid.NewGuid(), CuentaId = cuenta.Id, UsuarioCreadorId = userId };
-        db.ImportacionLotes.Add(lote);
-        db.ImportacionLoteFilas.AddRange(
-            new ImportacionLoteFila { Id = Guid.NewGuid(), LoteId = lote.Id, Indice = 1 },
-            new ImportacionLoteFila { Id = Guid.NewGuid(), LoteId = lote.Id, Indice = 2 },
-            new ImportacionLoteFila { Id = Guid.NewGuid(), LoteId = lote.Id, Indice = 3 });
-        await db.SaveChangesAsync();
-
-        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
-        var rol = RolUsuario.EMPLEADO.ToString();
-
-        var asc = await service.ListarLoteFilasAsync(userId, rol, lote.Id, 1, 3, "indice", "asc", CancellationToken.None);
-        var desc = await service.ListarLoteFilasAsync(userId, rol, lote.Id, 1, 3, "indice", "desc", CancellationToken.None);
-
-        asc.Data.Select(x => x.Indice).Should().Equal(1, 2, 3);
-        desc.Data.Select(x => x.Indice).Should().Equal(3, 2, 1);
-    }
-
-    // -----------------------------------------------------------------------
     // GET /api/importacion/lotes
     // -----------------------------------------------------------------------
 
@@ -451,6 +360,25 @@ public sealed class ContratoApiPaginacionTests
         pageDesc.Data.Select(x => x.Nombre).Should().Equal("Gamma", "Beta", "Alfa");
         pageDesc.Total.Should().Be(3);
         pageDesc.TotalPages.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Paises_Should_Devolver_TotalPages_Cero_Cuando_No_Hay_Resultados()
+    {
+        await using var db = BuildDbContext();
+
+        var controller = new PaisesController(db, TestUserAccess.Create(db), TestAuditService.Create(db))
+        {
+            ControllerContext = BuildControllerContext(Guid.NewGuid())
+        };
+
+        var result = await controller.Listar(cancellationToken: CancellationToken.None);
+
+        var page = result.Should().BeOfType<OkObjectResult>().Subject.Value
+            .Should().BeOfType<PaginatedResponse<PaisResponse>>().Subject;
+
+        page.Total.Should().Be(0);
+        page.TotalPages.Should().Be(0);
     }
 
     [Fact]
@@ -788,15 +716,6 @@ public sealed class ContratoApiPaginacionTests
             HasPermissions = true,
             HasGlobalAccess = true
         });
-
-    private sealed class NoOpPlazoFijoService : IPlazoFijoService
-    {
-        public Task<int> ProcesarVencimientosAsync(DateOnly hoy, CancellationToken cancellationToken)
-            => Task.FromResult(0);
-
-        public Task<PlazoFijoResponse> RenovarAsync(Guid cuentaId, RenovarPlazoFijoRequest request, Guid? actorUserId, HttpContext httpContext, CancellationToken cancellationToken)
-            => Task.FromResult(new PlazoFijoResponse { CuentaId = cuentaId });
-    }
 
     private sealed class StubUserAccessService : IUserAccessService
     {

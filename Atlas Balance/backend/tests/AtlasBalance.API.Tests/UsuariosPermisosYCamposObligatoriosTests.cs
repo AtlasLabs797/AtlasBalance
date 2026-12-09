@@ -336,11 +336,8 @@ public class UsuariosPermisosYCamposObligatoriosTests
     // S-2 (lado admin): la regla del admin no pisa la preferencia del usuario
     // -----------------------------------------------------------------------
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GuardarPermisos_Con_ColumnasVisibles_Debe_Guardar_La_Whitelist_Del_Admin(
-        bool individualAccount)
+    [Fact]
+    public async Task Actualizar_Con_ColumnasVisibles_Debe_Guardar_La_Whitelist_Del_Admin()
     {
         await using var db = BuildDbContext();
         var (usuario, pais, titular, cuenta) = await SeedAsync(db);
@@ -360,18 +357,29 @@ public class UsuariosPermisosYCamposObligatoriosTests
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildControllerContext(Guid.NewGuid());
 
-        var request = new SavePermisoUsuarioRequest
+        var request = new UpdateUsuarioRequest
         {
-            CuentaId = cuenta.Id,
-            TitularId = titular.Id,
-            PaisId = pais.Id,
-            PuedeVerCuentas = true,
-            ColumnasVisibles = ["fecha", "monto"]
+            Email = usuario.Email,
+            NombreCompleto = usuario.NombreCompleto,
+            Rol = usuario.Rol,
+            Activo = usuario.Activo,
+            PrimerLogin = usuario.PrimerLogin,
+            PuedeUsarIa = usuario.PuedeUsarIa,
+            Emails = [usuario.Email],
+            Permisos =
+            [
+                new SavePermisoUsuarioRequest
+                {
+                    CuentaId = cuenta.Id,
+                    TitularId = titular.Id,
+                    PaisId = pais.Id,
+                    PuedeVerCuentas = true,
+                    ColumnasVisibles = ["fecha", "monto"]
+                }
+            ]
         };
 
-        var result = individualAccount
-            ? await controller.GuardarPermisoCuenta(usuario.Id, cuenta.Id, request, CancellationToken.None)
-            : await controller.GuardarPermisos(usuario.Id, [request], CancellationToken.None);
+        var result = await controller.Actualizar(usuario.Id, request, CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
 
@@ -386,11 +394,8 @@ public class UsuariosPermisosYCamposObligatoriosTests
             .Should().Equal("monto", "fecha", "concepto");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task GuardarPermisos_No_Debe_Destruir_La_Preferencia_Ni_El_Orden_Del_Usuario(
-        bool individualAccount)
+    [Fact]
+    public async Task Actualizar_No_Debe_Destruir_La_Preferencia_Ni_El_Orden_Del_Usuario()
     {
         await using var db = BuildDbContext();
         var (usuario, pais, titular, cuenta) = await SeedAsync(db);
@@ -409,20 +414,31 @@ public class UsuariosPermisosYCamposObligatoriosTests
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildControllerContext(Guid.NewGuid());
 
-        var request = new SavePermisoUsuarioRequest
+        var request = new UpdateUsuarioRequest
         {
-            CuentaId = cuenta.Id,
-            TitularId = titular.Id,
-            PaisId = pais.Id,
-            PuedeVerCuentas = true,
-            // El admin envia su regla de columnas: es justo el caso que antes
-            // pisaba la preferencia del usuario.
-            ColumnasVisibles = ["fecha", "monto"]
+            Email = usuario.Email,
+            NombreCompleto = usuario.NombreCompleto,
+            Rol = usuario.Rol,
+            Activo = usuario.Activo,
+            PrimerLogin = usuario.PrimerLogin,
+            PuedeUsarIa = usuario.PuedeUsarIa,
+            Emails = [usuario.Email],
+            Permisos =
+            [
+                new SavePermisoUsuarioRequest
+                {
+                    CuentaId = cuenta.Id,
+                    TitularId = titular.Id,
+                    PaisId = pais.Id,
+                    PuedeVerCuentas = true,
+                    // El admin envia su regla de columnas: es justo el caso que antes
+                    // pisaba la preferencia del usuario.
+                    ColumnasVisibles = ["fecha", "monto"]
+                }
+            ]
         };
 
-        var result = individualAccount
-            ? await controller.GuardarPermisoCuenta(usuario.Id, cuenta.Id, request, CancellationToken.None)
-            : await controller.GuardarPermisos(usuario.Id, [request], CancellationToken.None);
+        var result = await controller.Actualizar(usuario.Id, request, CancellationToken.None);
 
         result.Should().BeOfType<OkObjectResult>();
 
@@ -434,7 +450,7 @@ public class UsuariosPermisosYCamposObligatoriosTests
     }
 
     [Fact]
-    public async Task ObtenerPermisos_Debe_Devolver_La_Whitelist_Del_Admin()
+    public async Task Obtener_Debe_Devolver_La_Whitelist_Del_Admin()
     {
         await using var db = BuildDbContext();
         var (usuario, pais, titular, cuenta) = await SeedAsync(db);
@@ -453,12 +469,12 @@ public class UsuariosPermisosYCamposObligatoriosTests
         var controller = new UsuariosController(db, TestAuditService.Create(db));
         controller.ControllerContext = BuildControllerContext(Guid.NewGuid());
 
-        var result = await controller.ObtenerPermisos(usuario.Id, CancellationToken.None);
+        var result = await controller.Obtener(usuario.Id, false, CancellationToken.None);
 
         var ok = result.Should().BeOfType<OkObjectResult>().Subject;
-        var permisos = ok.Value.Should().BeAssignableTo<IReadOnlyList<PermisoUsuarioResponse>>().Subject;
-        permisos.Should().ContainSingle();
-        permisos[0].ColumnasVisibles.Should().Equal("fecha", "monto");
+        var detalle = ok.Value.Should().BeOfType<UsuarioDetalleResponse>().Subject;
+        detalle.Permisos.Should().ContainSingle();
+        detalle.Permisos[0].ColumnasVisibles.Should().Equal("fecha", "monto");
     }
 
     [Fact]

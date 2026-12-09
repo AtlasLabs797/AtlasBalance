@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Models;
@@ -69,14 +70,7 @@ public sealed class FormatosImportacionController : ControllerBase
             .Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        return Ok(new PaginatedResponse<FormatoImportacionResponse>
-        {
-            Data = data.Select(MapToResponse).ToList(),
-            Total = total,
-            Page = page,
-            PageSize = pageSize,
-            TotalPages = (int)Math.Ceiling(total / (double)pageSize)
-        });
+        return Ok(PaginatedResponseFactory.Create(data.Select(MapToResponse).ToList(), total, page, pageSize));
     }
 
     [HttpGet("{id:guid}")]
@@ -116,14 +110,14 @@ public sealed class FormatosImportacionController : ControllerBase
             Divisa = request.Divisa!.Trim().ToUpperInvariant(),
             MapeoJson = NormalizeMapeoJson(request.MapeoJson),
             Activo = request.Activo,
-            UsuarioCreadorId = GetCurrentUserId(),
+            UsuarioCreadorId = User.GetUserIdOrNull(),
             FechaCreacion = DateTime.UtcNow
         };
 
         _dbContext.FormatosImportacion.Add(formato);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "formato_importacion_creado", "FORMATOS_IMPORTACION", formato.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "formato_importacion_creado", "FORMATOS_IMPORTACION", formato.Id, HttpContext,
             JsonSerializer.Serialize(new { formato.Nombre, formato.BancoNombre, formato.Divisa }), cancellationToken);
 
         return CreatedAtAction(nameof(Obtener), new { id = formato.Id }, new { id = formato.Id });
@@ -155,7 +149,7 @@ public sealed class FormatosImportacionController : ControllerBase
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "formato_importacion_actualizado", "FORMATOS_IMPORTACION", formato.Id, HttpContext,
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "formato_importacion_actualizado", "FORMATOS_IMPORTACION", formato.Id, HttpContext,
             JsonSerializer.Serialize(new { formato.Nombre, formato.BancoNombre, formato.Divisa, formato.Activo }), cancellationToken);
 
         return Ok(new { message = "Formato actualizado" });
@@ -172,10 +166,10 @@ public sealed class FormatosImportacionController : ControllerBase
 
         formato.Activo = false;
         formato.DeletedAt = DateTime.UtcNow;
-        formato.DeletedById = GetCurrentUserId();
+        formato.DeletedById = User.GetUserIdOrNull();
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "formato_importacion_eliminado", "FORMATOS_IMPORTACION", formato.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "formato_importacion_eliminado", "FORMATOS_IMPORTACION", formato.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Formato eliminado" });
     }
@@ -194,7 +188,7 @@ public sealed class FormatosImportacionController : ControllerBase
         formato.DeletedById = null;
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        await _auditService.LogAsync(GetCurrentUserId(), "formato_importacion_restaurado", "FORMATOS_IMPORTACION", formato.Id, HttpContext, null, cancellationToken);
+        await _auditService.LogAsync(User.GetUserIdOrNull(), "formato_importacion_restaurado", "FORMATOS_IMPORTACION", formato.Id, HttpContext, null, cancellationToken);
 
         return Ok(new { message = "Formato restaurado" });
     }
@@ -478,9 +472,4 @@ public sealed class FormatosImportacionController : ControllerBase
             : throw new InvalidOperationException("Tipo de monto invalido");
     }
 
-    private Guid? GetCurrentUserId()
-    {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        return Guid.TryParse(raw, out var userId) ? userId : null;
-    }
 }

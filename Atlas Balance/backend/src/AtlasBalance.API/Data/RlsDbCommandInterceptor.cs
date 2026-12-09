@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Security.Claims;
+using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Middleware;
 using AtlasBalance.API.Models;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -225,7 +226,7 @@ public sealed class RlsDbCommandInterceptor : DbCommandInterceptor
         }
 
         if (httpContext.User.Identity?.IsAuthenticated == true &&
-            TryGetUserId(httpContext.User, out var userId))
+            httpContext.User.TryGetUserId(out var userId))
         {
             var isAdmin = httpContext.User.IsInRole(nameof(RolUsuario.ADMIN));
             var path = httpContext.Request.Path;
@@ -256,12 +257,6 @@ public sealed class RlsDbCommandInterceptor : DbCommandInterceptor
         }
 
         return RlsSessionContext.Anonymous();
-    }
-
-    private static bool TryGetUserId(ClaimsPrincipal user, out Guid userId)
-    {
-        var raw = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
-        return Guid.TryParse(raw, out userId);
     }
 
     private static DbCommand CreateContextCommand(DbCommand sourceCommand, RlsSessionContext context, string contextSecret)

@@ -26,7 +26,13 @@ public sealed class LogScrubberTests
 
         output.Should().NotContain("\r");
         output.Should().NotContain("\n");
-        output.Should().Be("Mozilla/5.0  2026-01-01 FAKE LOG ENTRY  ");
+        output.Should().Be("Mozilla/5.0 2026-01-01 FAKE LOG ENTRY ");
+    }
+
+    [Fact]
+    public void Scrub_Should_Keep_Unicode_Line_Separators_Out_Of_Logs()
+    {
+        LogScrubber.Scrub("uno\u0085dos\u2028tres\u2029cuatro").Should().Be("uno dos tres cuatro");
     }
 
     [Fact]
@@ -44,6 +50,14 @@ public sealed class LogScrubberTests
 
         output.Should().NotBeNull();
         output!.Length.Should().Be(256);
+    }
+
+    [Fact]
+    public void Scrub_Should_Neutralize_Control_Chars()
+    {
+        // ESC (secuencia de color ANSI) y NUL: sin neutralizar podrian falsear
+        // el render de la consola o colar un terminador en el fichero de log.
+        LogScrubber.Scrub("a\u001b[31mb\0c").Should().Be("a [31mb c");
     }
 
     [Fact]
@@ -98,5 +112,57 @@ public sealed class LogScrubberTests
     {
         var input = "192.168.1.42 - GET /api/usuarios";
         LogScrubber.RedactPii(input).Should().Be(input);
+    }
+
+    [Fact]
+    public void RedactPii_Should_Mask_Email_And_Iban_In_The_Same_Text()
+    {
+        var input = "Error al enviar a usuario@dominio.com desde ES9121000418450200051332";
+
+        var output = LogScrubber.RedactPii(input);
+
+        output.Should().NotContain("usuario@dominio.com");
+        output.Should().NotContain("ES9121000418450200051332");
+        output.Should().Contain("u***@dominio.com");
+        output.Should().Contain("ES****[IBAN redactado]");
+    }
+
+    [Fact]
+    public void RedactPii_Should_Truncate_At_256_By_Default()
+    {
+        var output = LogScrubber.RedactPii(new string('a', 500));
+
+        output.Should().NotBeNull();
+        output!.Length.Should().Be(256);
+    }
+
+    [Fact]
+    public void RedactPii_Should_Neutralize_Line_Endings_And_Control_Chars()
+    {
+        var output = LogScrubber.RedactPii("linea1\r\nlinea2\u001b[31m");
+
+        output.Should().NotBeNull();
+        output.Should().NotContain("\r");
+        output.Should().NotContain("\n");
+        output.Should().NotContain("\u001b");
+    }
+
+    [Fact]
+    public void RedactPii_Should_Neutralize_Without_Truncating_At_256()
+    {
+        var output = LogScrubber.RedactPii(new string('a', 500) + "\n", 4000);
+
+        output.Should().NotBeNull();
+        output!.Length.Should().Be(501, "RedactPii respeta su propio maxLength, no el tope de 256 de Scrub");
+        output.Should().NotContain("\n");
+    }
+
+    [Fact]
+    public void RedactPii_Should_Respect_Custom_MaxLength()
+    {
+        var output = LogScrubber.RedactPii(new string('a', 500), 4000);
+
+        output.Should().NotBeNull();
+        output!.Length.Should().Be(500, "con tope propio no se recorta a 256");
     }
 }
