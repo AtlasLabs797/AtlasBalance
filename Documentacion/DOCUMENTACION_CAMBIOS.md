@@ -10,6 +10,7 @@
   - Tras el cherry-pick: `npm run lint` OK; E2E visuales `states.spec.ts` + `capture.spec.ts` en local 26 OK, 1 `fixme` (revocar token busy, preexistente).
   - `AtlasBalance.API.Tests` sin Postgres 1385/1385 OK; `AtlasBalance.Caching.Tests` 13/13 OK. Los tests Postgres (Testcontainers) solo se ejecutan en el workflow de release.
 - Segundo intento de release (run 48880147626): la auditoria NuGet ya pasa, pero fallan dos E2E visuales porque el aviso de alertas tapa el boton primario. Causa: el hotfix `d278618` de V-03.02 (fila propia para el aviso) solo estaba en la rama `V-03.02`, nunca en `main`. Se trae con `cherry-pick -x`; era el unico commit de esa rama que faltaba. Decision visual: se recupera la de V-03.02 (el aviso ocupa su propia fila y no se superpone a los controles).
+- Publicacion: tercer intento del workflow `Release` (run 48886762016, commit `293ba51`) en verde, incluidos los tests Postgres con Testcontainers y los E2E visuales. GitHub Release `V-03.03-win-x64` marcada como Latest con `AtlasBalance-V-03.03-win-x64.zip` (113 MB) y `.zip.sig`; paquete firmado y compilado con el SDK 10.0.405. Notas de la release redactadas por MiniMax M4 y revisadas.
 - Pendientes: quitar el pin cuando `Microsoft.IdentityModel.Tokens` dependa de una version parcheada.
 - Entorno: los `obj` de los proyectos de tests siguen con ACL de otra cuenta; restore y tests con `-p:ArtifactsPath=.artifacts/bcl-pin`.
 
