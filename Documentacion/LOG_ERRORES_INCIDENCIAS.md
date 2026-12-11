@@ -1,5 +1,11 @@
 ## 2026-12-11 - V-03.03 - Release bloqueada por la auditoria NuGet
 
+### E2E visual: el aviso de alertas vuelve a tapar botones
+
+- **Sintoma:** segundo intento del workflow `Release` (run 48880147626): fallan `6a /backups tema oscuro` y `capturas light 1440` porque `.alert-banner--warning` intercepta clic y hover sobre `.button-primary` ("Nuevo titular").
+- **Causa:** la release V-03.02 se publico desde `d278618` (rama `V-03.02`), un hotfix que daba fila propia al aviso. Ese commit nunca se fusiono en `main` y V-03.03 parte de `main`: la regresion vuelve en V-03.03. El CI normal no ejecuta los E2E visuales, solo el workflow de release.
+- **Solucion:** `cherry-pick -x d278618` en `V-03.03`. Es el unico commit de `V-03.02` que faltaba (`git log --cherry-pick --right-only HEAD...origin/V-03.02`).
+
 ### GHSA-jhxf-6qff-p2jg en Microsoft.Bcl.Cryptography 10.0.2
 
 - **Sintoma:** el workflow `Release` (run 48876681987) falla en `Audit NuGet vulnerabilities`: `Microsoft.Bcl.Cryptography` 10.0.2, transitiva, severidad alta. El CI del 2026-12-08 sobre el mismo commit habia pasado.

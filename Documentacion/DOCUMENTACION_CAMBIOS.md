@@ -7,7 +7,9 @@
   - `Check-VersionAlignment.ps1 -ExpectedVersion V-03.03` OK.
   - Lockfiles: el diff solo toca las entradas de `Microsoft.Bcl.Cryptography`; `restore --locked-mode` OK en los 4 proyectos.
   - `dotnet list package --vulnerable --include-transitive`: 0 en los 4 proyectos.
+  - Tras el cherry-pick: `npm run lint` OK; E2E visuales `states.spec.ts` + `capture.spec.ts` en local 26 OK, 1 `fixme` (revocar token busy, preexistente).
   - `AtlasBalance.API.Tests` sin Postgres 1385/1385 OK; `AtlasBalance.Caching.Tests` 13/13 OK. Los tests Postgres (Testcontainers) solo se ejecutan en el workflow de release.
+- Segundo intento de release (run 48880147626): la auditoria NuGet ya pasa, pero fallan dos E2E visuales porque el aviso de alertas tapa el boton primario. Causa: el hotfix `d278618` de V-03.02 (fila propia para el aviso) solo estaba en la rama `V-03.02`, nunca en `main`. Se trae con `cherry-pick -x`; era el unico commit de esa rama que faltaba. Decision visual: se recupera la de V-03.02 (el aviso ocupa su propia fila y no se superpone a los controles).
 - Pendientes: quitar el pin cuando `Microsoft.IdentityModel.Tokens` dependa de una version parcheada.
 - Entorno: los `obj` de los proyectos de tests siguen con ACL de otra cuenta; restore y tests con `-p:ArtifactsPath=.artifacts/bcl-pin`.
 
