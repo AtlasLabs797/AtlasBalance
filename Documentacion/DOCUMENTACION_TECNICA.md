@@ -11,6 +11,12 @@ La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el val
 
 # Documentacion tecnica
 
+## 2026-12-11 - V-03.03 - Pin de Microsoft.Bcl.Cryptography 10.0.16
+
+- Que: `AtlasBalance.API.csproj` referencia directamente `Microsoft.Bcl.Cryptography` 10.0.16; los `packages.lock.json` de la API y de los dos proyectos de tests se regeneran.
+- Por que: GHSA-jhxf-6qff-p2jg (CVE-2026-128145, DoS) afecta a 10.0.0-10.0.15 y la version transitiva era 10.0.2 (via `Microsoft.IdentityModel.Tokens`). El gate de auditoria NuGet de `release.yml` bloqueaba la release.
+- Como: pin directo, igual que `Newtonsoft.Json`. Quitarlo cuando `Microsoft.IdentityModel.Tokens` dependa de una version parcheada. El runtime del paquete self-contained lo fija el SDK que instala CI (10.0.405 -> runtime 10.0.16), no `global.json` (10.0.112 con `rollForward: latestFeature`).
+
 ## 2026-12-08 - V-03.03 - Alertas de GitHub: segunda pasada
 
 Revision de los PRs y alertas abiertos en GitHub (calculados sobre `main`, que aun no tiene V-03.03). Los PRs de Dependabot #40 (axios 1.20.0) y #41 (source-map-js 1.2.2) quedan obsoletos: `main` ya tiene axios 1.21.1 y source-map-js 1.2.2. Las alertas de react-router (#42-#47) y minimatch #41 se cierran con el bump de V-03.03; CodeQL #44 y los `log-forging` ya estaban resueltos en V-03.03 y #40 (`cleartext-storage`) era un falso positivo por el nombre de las constantes.

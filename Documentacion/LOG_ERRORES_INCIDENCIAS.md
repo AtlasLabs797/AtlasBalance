@@ -1,3 +1,11 @@
+## 2026-12-11 - V-03.03 - Release bloqueada por la auditoria NuGet
+
+### GHSA-jhxf-6qff-p2jg en Microsoft.Bcl.Cryptography 10.0.2
+
+- **Sintoma:** el workflow `Release` (run 48876681987) falla en `Audit NuGet vulnerabilities`: `Microsoft.Bcl.Cryptography` 10.0.2, transitiva, severidad alta. El CI del 2026-12-08 sobre el mismo commit habia pasado.
+- **Causa:** advisory publicado el 2026-12-10 (CVE-2026-128145, DoS en .NET, versiones 10.0.0-10.0.15). La dependencia llega por `Microsoft.IdentityModel.Tokens` 8.19.2 (JwtBearer).
+- **Solucion:** `PackageReference` directo a `Microsoft.Bcl.Cryptography` 10.0.16 en `AtlasBalance.API.csproj` (mismo patron que el pin de `Newtonsoft.Json`) y lockfiles regenerados. El runtime embebido en el paquete self-contained ya era 10.0.16: CI instala el SDK 10.0.405 (`rollForward: latestFeature`), asi que `global.json` no cambia.
+
 ## 2026-12-08 - V-03.03 - Revision final antes del PR
 
 ### Test RLS de avisos de admin dependiente del orden

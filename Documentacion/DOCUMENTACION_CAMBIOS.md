@@ -1,3 +1,16 @@
+# 2026-12-11 - V-03.03 - Release: pin de Microsoft.Bcl.Cryptography por GHSA-jhxf-6qff-p2jg
+
+- Trabajo: primer intento de publicar la release `V-03.03-win-x64` con el workflow `Release` (run 48876681987). Fallo en `Audit NuGet vulnerabilities` por un advisory publicado el 2026-12-10 (CVE-2026-128145, DoS en .NET 10.0.0-10.0.15) sobre `Microsoft.Bcl.Cryptography` 10.0.2, transitiva de `Microsoft.IdentityModel.Tokens`. Se fija la version 10.0.16 con `PackageReference` directo y se regeneran los lockfiles. El runtime del paquete self-contained ya sale parcheado: CI instala el SDK 10.0.405 (runtime 10.0.16) por el `rollForward: latestFeature` de `global.json`. Orquestacion con MiniMax: M3.1 Flash para alineacion de versiones, auditoria y tests; M4 para las notas de la release y la regeneracion de lockfiles; todo revisado aqui.
+- Archivos: `Atlas Balance/backend/src/AtlasBalance.API/AtlasBalance.API.csproj`, `packages.lock.json` de la API y de `AtlasBalance.API.Tests` y `AtlasBalance.Caching.Tests`; documentacion `DOCUMENTACION_TECNICA.md`, `LOG_ERRORES_INCIDENCIAS.md`, `Versiones/v-03.03.md` y esta bitacora.
+- Decision visual: ninguna.
+- Verificacion:
+  - `Check-VersionAlignment.ps1 -ExpectedVersion V-03.03` OK.
+  - Lockfiles: el diff solo toca las entradas de `Microsoft.Bcl.Cryptography`; `restore --locked-mode` OK en los 4 proyectos.
+  - `dotnet list package --vulnerable --include-transitive`: 0 en los 4 proyectos.
+  - `AtlasBalance.API.Tests` sin Postgres 1385/1385 OK; `AtlasBalance.Caching.Tests` 13/13 OK. Los tests Postgres (Testcontainers) solo se ejecutan en el workflow de release.
+- Pendientes: quitar el pin cuando `Microsoft.IdentityModel.Tokens` dependa de una version parcheada.
+- Entorno: los `obj` de los proyectos de tests siguen con ACL de otra cuenta; restore y tests con `-p:ArtifactsPath=.artifacts/bcl-pin`.
+
 # 2026-12-08 - V-03.03 - Revision final antes del PR
 
 - Trabajo: revision final de la rama `V-03.03` frente a `main` antes de abrir el PR. Revision de bugs y seguridad delegada en MiniMax (M4 para el backend; M3.1 Flash para frontend, scripts y workflows); cada hallazgo se verifico contra el codigo.
