@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { EmptyState } from '@/components/common/EmptyState';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
@@ -9,6 +9,7 @@ import { usePaisScopeStore } from '@/stores/paisScopeStore';
 import type { PeriodoDashboard, TitularConCuentas } from '@/types';
 import { extractErrorMessage } from '@/utils/errorMessage';
 import { formatCurrency, formatDateTime } from '@/utils/formatters';
+import { crearSecuenciaPeticion, type SecuenciaPeticion } from '@/utils/peticionSecuencial';
 import '@/styles/layout/routes/titular-detail.css';
 
 export default function TitularDetailPage() {
@@ -19,16 +20,31 @@ export default function TitularDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const selectedPaisId = usePaisScopeStore((state) => state.selectedPaisId);
 
+  // Una respuesta que llega fuera de orden (el usuario cambia de periodo
+  // mientras la peticion esta en vuelo) no debe pisar la vigente ni apagar su
+  // estado de carga.
+  const secuenciaRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+
   useEffect(() => {
     if (!id) return;
+    const secuencia = secuenciaRef.current.siguiente();
     setLoading(true);
     setError(null);
     void api.get<TitularConCuentas>(`/extractos/titulares/${id}/cuentas`, {
       params: { periodo, paisId: selectedPaisId || undefined },
     })
-      .then((res) => setData(res.data))
-      .catch((err) => setError(extractErrorMessage(err, 'No se pudo cargar el titular')))
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!secuenciaRef.current.esActual(secuencia)) return;
+        setData(res.data);
+      })
+      .catch((err) => {
+        if (!secuenciaRef.current.esActual(secuencia)) return;
+        setError(extractErrorMessage(err, 'No se pudo cargar el titular'));
+      })
+      .finally(() => {
+        if (!secuenciaRef.current.esActual(secuencia)) return;
+        setLoading(false);
+      });
   }, [id, periodo, selectedPaisId]);
 
   if (loading) return <PageSkeleton rows={3} />;

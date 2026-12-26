@@ -2,9 +2,26 @@
 
 En Extractos y en el detalle de cuenta, las filas con alerta tienen fondo amarillo y se pueden desplazar las columnas desde las barras superior e inferior. En «Columnas» se puede mostrar u ocultar cada columna y cambiar su posicion con las flechas; la aplicacion guarda la preferencia para el usuario y el ambito. La primera vez tras actualizar, las columnas adicionales con datos pueden volver a aparecer aunque antes estuvieran ocultas; puedes ocultarlas de nuevo. El detalle incluye busqueda por concepto o comentarios y fechas; los filtros bajo las cabeceras actuan sobre la pagina cargada. La tabla de cuenta comienza en «Revision»; usa «Edicion avanzada» para modificar movimientos si tienes permiso. Al volver a revision se deshace la seleccion de movimientos.
 
-Documento vigente para `V-03.02`. Las menciones `Desde V-XX.YY` conservan la
+Documento vigente para `V-03.04`. Las menciones `Desde V-XX.YY` conservan la
 version en la que se introdujo cada comportamiento; no son una referencia a una
 version anterior instalada.
+
+## Novedades de uso (V-03.04)
+
+- **Importar y confirmar son ahora dos permisos separados.** Con «Importar extractos» preparas la importacion; con «Confirmar importaciones» (antes «Aprobar importaciones») haces que los movimientos entren en la cuenta. Con las dos casillas puedes hacer todo. Al actualizar, revisa en Usuarios a quien solo tenga «Importar extractos»: ya no podra confirmar.
+- **Importacion: nueva pestana «Pendientes».** Quien puede confirmar ve ahi las importaciones que esperan, de todas sus cuentas. Con «Descartar» quitas las que no valen.
+- **Las cuentas inactivas ya no suman en el dashboard.** Salen de los totales y de los graficos, tambien de los meses anteriores. La cuenta y sus movimientos siguen en «Cuentas»; si la reactivas, vuelve a sumar.
+- **Plazos fijos vencidos: un solo correo.** Se avisa por correo una vez, no cada dia. El plazo aparece en Alertas, en la campana y en el aviso flotante hasta que lo renuevas o desactivas la cuenta.
+- **En el movil ya puedes bajar hasta el final de cualquier pantalla.** Antes, lo que no cabia en la pantalla no se podia ver.
+- **El aviso de saldo bajo esta ahora abajo a la izquierda.** Antes tapaba botones como «Nueva cuenta» o «Crear copia manual».
+- **Desglose: ya se pueden quitar lineas.** Antes daba error al guardar.
+- **Alertas: no pierdes lo que estabas escribiendo.** Guardar una alerta de una cuenta ya no borra los cambios sin guardar de la alerta global.
+- **Revision y Papelera: el mensaje del resultado se queda en pantalla**, en lugar de desaparecer al momento.
+- **Importacion: si falla el servidor, te lo decimos.** Cuando el problema es interno, el mensaje dice que tus filas no son la causa y que no se ha guardado nada.
+- **Dashboard al dia.** Los saldos se actualizan despues de importar, editar o borrar movimientos. En la evolucion tambien se avisa si falta el tipo de cambio de alguna divisa.
+- **Usuario y desglose: si falta un dato, vas directo al campo** que hay que corregir.
+- **Teclado:** el buscador (Ctrl K) y el chat de IA devuelven el cursor a donde estabas al cerrarlos. En el detalle de una cuenta, con las flechas llegas a la casilla de cada movimiento; pulsa Intro y despues Espacio para marcarla.
+- Si tu equipo tiene activada la opcion de reducir animaciones, los graficos ya la respetan.
 
 ## Novedades de uso (V-03.03)
 
@@ -592,7 +609,7 @@ En ese mismo dashboard de cuenta, dentro de `Desglose de la cuenta`, ahora puede
 
 La renovacion de un plazo fijo es manual desde `Cuentas` con la accion `Renovar`. Atlas Balance no mueve dinero ni crea transferencias por ti. Bien: una app de tesoreria que inventa movimientos automaticamente es una bomba.
 
-Del aviso de vencimiento de un plazo fijo se ocupa el sistema, cada dia. Si el correo electronico no sale (servidor de correo caido, destinatario rejecting), el aviso **se reintenta al dia siguiente**: un plazo proximo a vencer no se queda sin avisar porque fallara un envio. El administrador recibe una notificacion por cada plazo afectado, no una sola por grupo de vencimientos.
+Del aviso de vencimiento de un plazo fijo se ocupa el sistema, cada dia. Si el correo electronico no sale (servidor de correo caido, destinatario rejecting), el aviso **se reintenta al dia siguiente**: un plazo proximo a vencer no se queda sin avisar porque fallara un envio. Cuando el correo de vencido sale, no se repite. El administrador recibe una notificacion por cada plazo afectado, no una sola por grupo de vencimientos.
 
 ## Alertas
 
@@ -812,11 +829,14 @@ Si un codigo de vinculacion de Google Drive expira o falla, Atlas Balance deja d
 
 ## Importacion por lotes V-02-02
 
-La pantalla `Importacion` se divide en `Nueva`, `Historial` y `Lote`.
+La pantalla `Importacion` se divide en `Nueva`, `Pendientes`, `Historial` y `Lote`. Cada persona ve las pestanas que permiten sus permisos; en todos los casos hace falta tambien «Ver cuentas».
 
-- `Nueva`: elige cuenta, pega datos o carga archivo, revisa mapeo, valida y confirma.
+- `Nueva`: elige cuenta, pega los datos y pulsa `Validar datos`. El lote queda guardado. Necesita el permiso «Importar extractos».
+- `Pendientes`: importaciones preparadas que faltan por confirmar. Pulsa `Revisar`, comprueba las filas y pulsa `Confirmar importacion`. Necesita el permiso «Confirmar importaciones».
 - `Historial`: lista lotes importados, validados o revertidos.
 - `Lote`: muestra evidencia del lote, SHA-256, resumen de filas, advertencias y acciones.
+
+Los movimientos no entran en la cuenta hasta que alguien confirma. Quien confirma elige que filas entran. Cada vez que se pulsa `Validar datos` se guarda un lote: si corriges los datos y validas de nuevo, en `Pendientes` quedan las dos versiones. Pulsa `Descartar` en la que no vale: no borra movimientos, solo la quita de pendientes. Puede hacerlo quien confirma o quien la preparo. En las cuentas de plazo fijo no hay lote: el movimiento se registra al momento con el permiso «Importar extractos».
 
 Las filas con advertencias no se seleccionan por defecto. Si decides importarlas, tienes que marcar la aceptacion de advertencias. Esto no es burocracia: evita meter lineas dudosas por accidente.
 
@@ -988,7 +1008,7 @@ translucido que deja intuir el contenido que hay debajo.
 
 ### Alertas
 
-El aviso de saldo bajo de la parte superior ahora **distingue la gravedad**: si
+El aviso flotante de saldo bajo ahora **distingue la gravedad**: si
 solo hay cuentas por debajo de su minimo, sale en ambar; si alguna cuenta esta
 directamente en negativo, sale en rojo y lo dice en el texto.
 
@@ -1066,7 +1086,7 @@ Pulsa Ctrl+K (⌘K en Mac) o usa el buscador superior y escribe el nombre de un 
 
 ## Aviso de saldos
 
-Cuando una cuenta queda por debajo del minimo, aparece un aviso flotante sobre la pagina. Puedes abrir «Revisar alertas» u ocultarlo con su boton.
+Cuando una cuenta queda por debajo del minimo, aparece un aviso flotante abajo a la izquierda. Puedes abrir las alertas con «Ver» u ocultarlo con su boton.
 
 ## Signos de cifras (V-03.02)
 

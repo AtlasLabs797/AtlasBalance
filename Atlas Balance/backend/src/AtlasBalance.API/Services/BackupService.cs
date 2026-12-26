@@ -142,7 +142,9 @@ public sealed class BackupService : IBackupService
             catch (Exception ex)
             {
                 backup.Notas = "Copia local correcta; subida a Google Drive fallida.";
-                await _dbContext.SaveChangesAsync(cancellationToken);
+                // A-03: el token de la peticion puede venir ya cancelado (apagado
+                // del servicio o timeout) y con el esta nota no se guardaria.
+                await _dbContext.SaveChangesAsync(CancellationToken.None);
                 _logger.LogWarning(ex, "Backup local {BackupId} correcto, pero fallo la subida a Google Drive", backup.Id);
             }
 

@@ -314,7 +314,9 @@ public sealed class GoogleDriveBackupService : IGoogleDriveBackupService
             copy.ErrorCode = ClassifyError(ex);
             copy.ErrorMessage = BuildSafeErrorMessage(ex);
             connection.LastError = copy.ErrorMessage;
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            // El token de la peticion puede venir ya cancelado: con el, este
+            // guardado falla y la copia se queda en PENDING para siempre.
+            await _dbContext.SaveChangesAsync(CancellationToken.None);
             _logger.LogWarning(ex, "Fallo al subir backup {BackupId} a Google Drive", backup.Id);
             throw new InvalidOperationException("La copia local se creo, pero no se pudo subir a Google Drive.", ex);
         }
@@ -500,6 +502,11 @@ public sealed class GoogleDriveBackupService : IGoogleDriveBackupService
         });
 
         await _dbContext.SaveChangesAsync(cancellationToken);
+
+        // La copia ya esta registrada: si falla la auditoria el dump no puede
+        // borrarse, o se perderia el fichero de un backup marcado como SUCCESS.
+        keepDump = true;
+
         await _auditService.LogAsync(
             userId,
             AuditActions.BackupCloudImport,
@@ -509,7 +516,6 @@ public sealed class GoogleDriveBackupService : IGoogleDriveBackupService
             JsonSerializer.Serialize(new { provider = ProviderName, file_id = fileId, file_name = metadata.Name }),
             cancellationToken);
 
-        keepDump = true;
         return backup;
         }
         finally

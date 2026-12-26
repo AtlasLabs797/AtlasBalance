@@ -84,7 +84,7 @@ public enum UserAccessAction
     /// <summary>Revisar lineas: `puede_revisar_lineas` o `puede_editar_lineas`.</summary>
     Revisar,
 
-    /// <summary>Aprobar una importacion: `puede_aprobar_importaciones` o `puede_importar`.</summary>
+    /// <summary>Confirmar (aprobar) una importacion: estricto, `puede_aprobar_importaciones`. Importar no basta.</summary>
     AprobarImportacion,
 
     /// <summary>Eliminar lineas (borrado masivo, p. ej. revertir un lote): `puede_eliminar_lineas`.</summary>
@@ -115,7 +115,7 @@ public sealed class UserAccessService : IUserAccessService
                                          p.PuedeRevisarLineas ||
                                          p.PuedeAprobarImportaciones,
             [UserAccessAction.Revisar] = p => p.PuedeRevisarLineas || p.PuedeEditarLineas,
-            [UserAccessAction.AprobarImportacion] = p => p.PuedeAprobarImportaciones || p.PuedeImportar,
+            [UserAccessAction.AprobarImportacion] = p => p.PuedeAprobarImportaciones,
             [UserAccessAction.EliminarLineas] = p => p.PuedeEliminarLineas
         };
 

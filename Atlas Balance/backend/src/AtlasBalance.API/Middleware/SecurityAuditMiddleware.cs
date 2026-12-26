@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using AtlasBalance.API.Authorization;
 using AtlasBalance.API.Constants;
+using AtlasBalance.API.Data;
 using AtlasBalance.API.Logging;
 using AtlasBalance.API.Services;
 using Microsoft.Extensions.Caching.Memory;
@@ -109,7 +110,13 @@ public sealed class SecurityAuditMiddleware
             return;
         }
 
-        var auditService = context.RequestServices.GetRequiredService<IAuditService>();
+        // La fila la escribe el servidor en su propio nombre: con el contexto RLS de
+        // una peticion anonima o de integracion, AUDITORIAS rechaza el INSERT (42501)
+        // y el rastro se perdia. Scope de DI propio para que el DbContext elevado
+        // solo contenga esta fila y no cambios pendientes de la peticion.
+        await using var scope = context.RequestServices.CreateAsyncScope();
+        using var rlsScope = RlsDbCommandInterceptor.SystemContextScope.Enter();
+        var auditService = scope.ServiceProvider.GetRequiredService<IAuditService>();
         var detalles = JsonSerializer.Serialize(new
         {
             metodo = context.Request.Method,

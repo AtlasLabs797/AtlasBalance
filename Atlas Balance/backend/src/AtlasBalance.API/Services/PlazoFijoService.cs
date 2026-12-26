@@ -59,9 +59,12 @@ public sealed class PlazoFijoService : IPlazoFijoService
             // entregado. FechaUltimaNotificacion solo se actualiza cuando el email
             // y la notificacion de admin se completaron, asi que si sigue a null el
             // aviso nunca salio y hay que reintentarlo (sin repetir el mismo dia).
+            // El de "vencido" sale una sola vez: ya se envio si la ultima
+            // notificacion es del dia del vencimiento o posterior.
             var debeNotificar = item.Plazo.FechaUltimaNotificacion != hoy &&
                 (estadoCambio
-                 || nuevoEstado.Value == EstadoPlazoFijo.VENCIDO
+                 || (nuevoEstado.Value == EstadoPlazoFijo.VENCIDO
+                     && (item.Plazo.FechaUltimaNotificacion == null || item.Plazo.FechaUltimaNotificacion < item.Plazo.FechaVencimiento))
                  || (nuevoEstado.Value == EstadoPlazoFijo.PROXIMO_VENCER && item.Plazo.FechaUltimaNotificacion == null));
 
             item.Plazo.Estado = nuevoEstado.Value;
@@ -185,7 +188,7 @@ public sealed class PlazoFijoService : IPlazoFijoService
         plazo.Notas = TextNormalization.NormalizeOptionalText(request.Notas);
         plazo.Estado = EstadoPlazoFijo.ACTIVO;
         plazo.FechaUltimaNotificacion = null;
-        plazo.FechaRenovacion = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        plazo.FechaRenovacion = FechasOperativas.HoyLocal();
         plazo.FechaModificacion = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync(cancellationToken);

@@ -177,6 +177,7 @@ public sealed class AuditSaveChangesInterceptor : SaveChangesInterceptor
         var entries = dbContext.ChangeTracker.Entries()
             .Where(e => EntidadesAuditables.Contains(e.Entity.GetType()))
             .Where(e => e.State == EntityState.Added || e.State == EntityState.Modified || e.State == EntityState.Deleted)
+            .Where(e => !EsSoloUsoDeTokenIntegracion(e))
             .ToList();
 
         if (entries.Count == 0)
@@ -203,6 +204,15 @@ public sealed class AuditSaveChangesInterceptor : SaveChangesInterceptor
             }
         }
     }
+
+    // Cada peticion de integracion actualiza la fecha y la IP de ultimo uso del token.
+    // Ese uso ya queda en AUDITORIA_INTEGRACIONES, y en contexto de integracion la RLS
+    // de AUDITORIAS rechaza el INSERT (42501), lo que tumbaba la peticion entera.
+    internal static bool EsSoloUsoDeTokenIntegracion(EntityEntry entry) =>
+        entry.Entity is IntegrationToken &&
+        entry.State == EntityState.Modified &&
+        entry.Properties.Where(p => p.IsModified).All(p =>
+            p.Metadata.Name is nameof(IntegrationToken.FechaUltimaUso) or nameof(IntegrationToken.LastUsedIpAddress));
 
     private Auditoria? ConstruirAuditoria(EntityEntry entry, Guid? usuarioId, string? ip, DateTime timestamp, AuditRequestInfo contexto)
     {

@@ -293,7 +293,7 @@ test('2c Desglose con cambios: apilado Escape -> ConfirmDialog -> Escape', async
   const addLine = page.getByRole('button', { name: 'Añadir línea' });
   await expect(addLine, 'el usuario admin debe poder editar el desglose').toBeEnabled();
   await addLine.click();
-  await page.getByLabel('Persona de la linea 1').fill('Persona Demo');
+  await page.getByLabel('Persona de la línea 1').fill('Persona Demo');
 
   await page.keyboard.press('Escape');
   await expect(confirmar, 'con cambios, Escape abre el ConfirmDialog "Cerrar desglose"').toBeVisible();

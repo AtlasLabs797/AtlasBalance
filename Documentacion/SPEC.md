@@ -2579,7 +2579,7 @@ lote_hash                     VARCHAR(64) NOT NULL          -- hash del lote (co
 idempotency_key               VARCHAR(128)                  -- nullable; clave de la validación
 confirmacion_idempotency_key  VARCHAR(128)                  -- nullable; clave de la confirmación
 confirmacion_response_json    JSONB                         -- nullable; respuesta cacheada de la confirmación
-estado                        VARCHAR(24) NOT NULL          -- 'validado' | 'validado_con_errores' | 'confirmado' | 'revertido'
+estado                        VARCHAR(24) NOT NULL          -- 'validado' | 'validado_con_errores' | 'confirmado' | 'revertido' | 'descartado' | 'error'
 filas_total                   INTEGER NOT NULL
 filas_validas                 INTEGER NOT NULL
 filas_error                   INTEGER NOT NULL

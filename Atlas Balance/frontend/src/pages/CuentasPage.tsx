@@ -19,6 +19,7 @@ import { SaldoPorDivisaCard } from '@/components/dashboard/SaldoPorDivisaCard';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
+import { useInvalidateAfterMutation } from '@/hooks/queries/useInvalidateAfterMutation';
 import api from '@/services/api';
 import { QUERY_STALE_TIMES } from '@/services/queryClient';
 import { queryKeys } from '@/queries/queryKeys';
@@ -38,6 +39,7 @@ import type {
 } from '@/types';
 import { extractErrorMessage } from '@/utils/errorMessage';
 import { formatCurrency, formatDate, parseStrictDecimal } from '@/utils/formatters';
+import { crearSecuenciaPeticion, type SecuenciaPeticion } from '@/utils/peticionSecuencial';
 import '@/styles/layout/routes/cuentas.css';
 
 const TitularSaldoBarChart = lazy(() => import('@/components/dashboard/TitularSaldoBarChart'));
@@ -175,6 +177,7 @@ export default function CuentasPage() {
   const [auxError, setAuxError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const invalidate = useInvalidateAfterMutation();
   const [periodo, setPeriodo] = useState<PeriodoDashboard>('1m');
   const [divisaPrincipal, setDivisaPrincipal] = useState('EUR');
   const [saldosCuentaRows, setSaldosCuentaRows] = useState<DashboardCuentaRow[]>([]);
@@ -297,13 +300,23 @@ export default function CuentasPage() {
   );
   const accountCatalogsReady = titulares.length > 0 && divisas.length > 0 && !auxError;
 
+  // Una respuesta que llega fuera de orden (el usuario cambia de filtro o de
+  // pagina mientras la peticion esta en vuelo) no debe pisar la vigente ni
+  // apagar su estado de carga.
+  const secuenciaAuxRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+  const secuenciaCuentasRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+
   const loadAuxData = async () => {
+    const secuencia = secuenciaAuxRef.current.siguiente();
     setAuxError(null);
     try {
       const [titularesRes, divisasRes] = await Promise.all([
         api.get<PaginatedResponse<Titular>>('/titulares', { params: { page: 1, pageSize: 500, sortBy: 'nombre', sortDir: 'asc' } }),
         api.get<DivisaOption[]>('/cuentas/divisas-activas'),
       ]);
+      if (!secuenciaAuxRef.current.esActual(secuencia)) {
+        return;
+      }
       setTitulares(titularesRes.data.data ?? []);
       setDivisas(divisasRes.data ?? []);
 
@@ -311,6 +324,9 @@ export default function CuentasPage() {
         const { data } = await api.get<PaginatedResponse<FormatoOption>>('/formatos-importacion', {
           params: { page: 1, pageSize: 500, sortBy: 'nombre', sortDir: 'asc' },
         });
+        if (!secuenciaAuxRef.current.esActual(secuencia)) {
+          return;
+        }
         setFormatos(data.data ?? []);
       } else {
         setFormatos([]);
@@ -324,11 +340,15 @@ export default function CuentasPage() {
         }));
       }
     } catch (err) {
+      if (!secuenciaAuxRef.current.esActual(secuencia)) {
+        return;
+      }
       setAuxError(extractErrorMessage(err, 'No se pudieron cargar titulares, divisas o formatos. Revisa la conexión antes de crear o editar cuentas.'));
     }
   };
 
   const loadData = async () => {
+    const secuencia = secuenciaCuentasRef.current.siguiente();
     setLoading(true);
     setError(null);
     try {
@@ -346,12 +366,20 @@ export default function CuentasPage() {
           sortDir: 'desc',
         },
       });
+      if (!secuenciaCuentasRef.current.esActual(secuencia)) {
+        return;
+      }
       setItems(data.data ?? []);
       setTotalPages(Math.max(data.total_pages ?? 1, 1));
     } catch (err) {
+      if (!secuenciaCuentasRef.current.esActual(secuencia)) {
+        return;
+      }
       setError(extractErrorMessage(err, 'No se pudieron cargar cuentas'));
     } finally {
-      setLoading(false);
+      if (secuenciaCuentasRef.current.esActual(secuencia)) {
+        setLoading(false);
+      }
     }
   };
 
@@ -561,7 +589,7 @@ export default function CuentasPage() {
       }
       resetForm();
       setIsFormModalOpen(false);
-      await loadData();
+      await Promise.all([loadData(), invalidate('cuentaUpdate')]);
     } catch (err) {
       // B-14: 409 = conflicto de dominio (p. ej. cuenta con extractos y cambio
       // de divisa). El mensaje del backend se muestra tal cual; el texto de
@@ -582,7 +610,7 @@ export default function CuentasPage() {
     try {
       await api.delete(`/cuentas/${deleteCandidate.id}`);
       setDeleteCandidate(null);
-      await loadData();
+      await Promise.all([loadData(), invalidate('cuentaDelete')]);
     } catch (err) {
       setError(extractErrorMessage(err, 'No se pudo eliminar cuenta'));
     } finally {
@@ -594,7 +622,7 @@ export default function CuentasPage() {
     if (!isAdmin) return;
     try {
       await api.post(`/cuentas/${id}/restaurar`);
-      await loadData();
+      await Promise.all([loadData(), invalidate('cuentaRestaurar')]);
     } catch (err) {
       setError(extractErrorMessage(err, 'No se pudo restaurar cuenta'));
     }
@@ -650,6 +678,8 @@ export default function CuentasPage() {
                   puntos={evolucion.puntos}
                   divisa={principal.divisa_principal}
                   colors={principal.chart_colors}
+                  divisasSinTipoCambio={evolucion.divisas_sin_tipo_cambio}
+                  divisasYaAvisadas={saldosDivisa?.divisas_sin_tipo_cambio}
                 />
               ) : null}
 

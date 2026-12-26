@@ -302,6 +302,49 @@ public sealed class BackupServiceTests
         }
     }
 
+    // -----------------------------------------------------------------------
+    // V-03.04: la nota de "subida a Google Drive fallida" se guardaba con el
+    // token de la peticion. Si venia cancelado, el backup local correcto se
+    // quedaba sin su nota.
+    // -----------------------------------------------------------------------
+
+    [Fact]
+    public async Task CreateBackupAsync_Should_Save_The_GoogleDrive_Failure_Note_When_The_Request_Is_Cancelled()
+    {
+        var recorder = new SaveChangesTokenRecorder();
+        await using var db = BuildDbContext(recorder);
+        var backupDirectory = CreateBackupDirectory("atlas-balance-backup-drive-cancel-test");
+        try
+        {
+            db.Configuraciones.Add(new Configuracion { Clave = "backup_path", Valor = backupDirectory });
+            await db.SaveChangesAsync();
+
+            using var cts = new CancellationTokenSource();
+            var service = new BackupService(
+                db,
+                new ConfigurationBuilder().Build(),
+                TestAuditService.Create(db),
+                new CancellingGoogleDriveBackupService(cts),
+                NullLogger<BackupService>.Instance,
+                async (path, token) =>
+                {
+                    await File.WriteAllTextAsync(path, "volcado completo");
+                    return (true, (string?)null);
+                });
+
+            var backup = await service.CreateBackupAsync(TipoProceso.MANUAL, null, cts.Token);
+
+            backup.Notas.Should().Be("Copia local correcta; subida a Google Drive fallida.");
+            var reloaded = await db.Backups.IgnoreQueryFilters().SingleAsync();
+            reloaded.Notas.Should().Be("Copia local correcta; subida a Google Drive fallida.");
+            recorder.CanceledTokens.Should().NotContain(true, "el estado no puede depender del token cancelado de la peticion");
+        }
+        finally
+        {
+            DeleteBackupDirectory(backupDirectory);
+        }
+    }
+
     // El constructor de pruebas de BackupService no debe romper la resolucion
     // por DI que hace Program.cs (`AddScoped<IBackupService, BackupService>()`).
     [Fact]
@@ -403,6 +446,45 @@ public sealed class BackupServiceTests
         {
             UploadedPath = backupPath;
             return Task.CompletedTask;
+        }
+
+        public Task UploadBackupByIdAsync(Guid backupId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<GoogleDriveBackupFileResponse>> ListFilesAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<Backup> ImportAsync(string fileId, Guid? userId, HttpContext? httpContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task DeleteRemoteBackupCopyAsync(BackupCloudCopy copy, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    // V-03.04: cancela la peticion y falla, como cuando se apaga el servicio
+    // en mitad de la subida a Google Drive.
+    private sealed class CancellingGoogleDriveBackupService : IGoogleDriveBackupService
+    {
+        private readonly CancellationTokenSource _cts;
+
+        public CancellingGoogleDriveBackupService(CancellationTokenSource cts) => _cts = cts;
+
+        public Task<GoogleDriveLinkStartResponse> StartLinkAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<GoogleDriveLinkStatusResponse> PollLinkAsync(Guid sessionId, Guid? userId, HttpContext? httpContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task DisconnectAsync(Guid? userId, HttpContext? httpContext, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<GoogleDriveLinkStatusResponse> TestConnectionAsync(CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task UploadBackupAsync(Backup backup, string backupPath, CancellationToken cancellationToken)
+        {
+            _cts.Cancel();
+            throw new InvalidOperationException("Fallo simulado de subida a Google Drive.");
         }
 
         public Task UploadBackupByIdAsync(Guid backupId, CancellationToken cancellationToken) =>

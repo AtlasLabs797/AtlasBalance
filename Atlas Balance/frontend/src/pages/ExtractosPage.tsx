@@ -677,7 +677,7 @@ export default function ExtractosPage() {
                 : row,
             ),
           );
-          setDesgloseError(`${message} Se recargo la version vigente.`);
+          setDesgloseError(`${message} Se recargó la versión vigente.`);
         } catch {
           setDesgloseError(message);
         }
@@ -719,6 +719,7 @@ export default function ExtractosPage() {
             <button
               type="button"
               className={modo === 'revision' ? 'active' : ''}
+              aria-pressed={modo === 'revision'}
               onClick={() => setModo('revision')}
             >
               Revisión
@@ -726,6 +727,7 @@ export default function ExtractosPage() {
             <button
               type="button"
               className={modo === 'edicion' ? 'active' : ''}
+              aria-pressed={modo === 'edicion'}
               onClick={() => setModo('edicion')}
             >
               Edición avanzada

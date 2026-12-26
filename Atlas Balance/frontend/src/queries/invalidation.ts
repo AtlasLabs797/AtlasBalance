@@ -26,13 +26,25 @@ export function invalidateExtractosFamilia(qc: QueryClientApi): Promise<void> {
   return qc.invalidateQueries({ queryKey: extractosPrefixes });
 }
 
+// Tras un cambio que altera saldos, el dashboard se queda con datos viejos
+// hasta que vence su staleTime (15 s): hay que invalidarlo tambien.
+export function invalidateExtractosYDashboard(qc: QueryClientApi): Promise<void> {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: extractosPrefixes }),
+    qc.invalidateQueries({ queryKey: dashboardPrefixes }),
+  ]).then(() => undefined);
+}
+
 export function invalidateAlertasFamilia(qc: QueryClientApi): Promise<void> {
   return qc.invalidateQueries({ queryKey: alertasPrefixes });
 }
 
+// Desactivar una cuenta o renovar un plazo cambia los totales y las alertas.
 export function invalidateCuentasFamilia(qc: QueryClientApi): Promise<void> {
   return Promise.all([
     qc.invalidateQueries({ queryKey: cuentasPrefixes }),
+    qc.invalidateQueries({ queryKey: dashboardPrefixes }),
+    qc.invalidateQueries({ queryKey: alertasPrefixes }),
     qc.invalidateQueries({ queryKey: catalogoPrefixes }),
   ]).then(() => undefined);
 }
@@ -54,17 +66,18 @@ export const mutationInvalidation = {
   // Importaciones y extractos: la operacion toca casi todo.
   // Crear un lote solo cambia catalogos (y el historial), no los agregados.
   importacionLoteCrear: (qc: QueryClientApi) => qc.invalidateQueries({ queryKey: catalogoPrefixes }),
-  importarConfirmar: invalidateExtractosFamilia,
+  importarConfirmar: invalidateExtractosYDashboard,
   // LOTE 6 (S-2): los extractos que borra una reversion caen en la papelera,
   // asi que su cache tambien queda obsoleta.
   importarRevertir: (qc: QueryClientApi) => Promise.all([
     qc.invalidateQueries({ queryKey: extractosPrefixes }),
     qc.invalidateQueries({ queryKey: papeleraPrefixes }),
+    qc.invalidateQueries({ queryKey: dashboardPrefixes }),
   ]).then(() => undefined),
-  extractoCreate: invalidateExtractosFamilia,
-  extractoUpdate: invalidateExtractosFamilia,
-  extractoDelete: invalidateExtractosFamilia,
-  extractoRestaurar: invalidateExtractosFamilia,
+  extractoCreate: invalidateExtractosYDashboard,
+  extractoUpdate: invalidateExtractosYDashboard,
+  extractoDelete: invalidateExtractosYDashboard,
+  extractoRestaurar: invalidateExtractosYDashboard,
   extractoCheck: invalidateExtractosFamilia,
   extractoFlag: invalidateExtractosFamilia,
   extractoDesglose: (qc: QueryClientApi) => invalidateExtractosFamilia(qc),

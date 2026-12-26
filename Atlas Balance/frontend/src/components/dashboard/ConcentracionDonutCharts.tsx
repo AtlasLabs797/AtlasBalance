@@ -5,6 +5,7 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import type { TooltipContentProps } from 'recharts';
 import type { NameType, ValueType } from 'recharts/types/component/DefaultTooltipContent';
 import type { DashboardConcentracionBanco, DashboardSaldoTitular } from '@/types';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { formatCompactCurrency, formatCurrency, formatPercent } from '@/utils/formatters';
 
 // La referencia visual limita cada donut a cuatro partes visibles; el resto se
@@ -132,6 +133,7 @@ interface DonutPanelProps {
 }
 
 function DonutPanel({ title, data, total, divisa, ariaLabel }: DonutPanelProps) {
+  const reducedMotion = usePrefersReducedMotion();
   const formattedTotal = formatDonutTotal(total, divisa);
 
   return (
@@ -154,6 +156,7 @@ function DonutPanel({ title, data, total, divisa, ariaLabel }: DonutPanelProps) 
                 paddingAngle={data.length > 1 ? 3 : 0}
                 cornerRadius={10}
                 strokeWidth={0}
+                isAnimationActive={!reducedMotion}
               >
                 {data.map((entry, index) => (
                   <Cell key={entry.name} fill={sliceColor(entry, index)} />

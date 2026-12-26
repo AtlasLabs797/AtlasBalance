@@ -33,6 +33,7 @@ import type {
 } from '@/types';
 import { extractErrorMessage } from '@/utils/errorMessage';
 import { formatCurrency } from '@/utils/formatters';
+import { crearSecuenciaPeticion, type SecuenciaPeticion } from '@/utils/peticionSecuencial';
 import '@/styles/layout/routes/titulares.css';
 
 const TitularSaldoBarChart = lazy(() => import('@/components/dashboard/TitularSaldoBarChart'));
@@ -192,7 +193,13 @@ export default function TitularesPage() {
 
   const saldoDivisa = principal?.divisa_principal ?? divisaPrincipal;
 
+  // Una respuesta que llega fuera de orden (el usuario cambia de filtro o de
+  // pagina mientras la peticion esta en vuelo) no debe pisar la vigente ni
+  // apagar su estado de carga.
+  const secuenciaTitularesRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+
   const loadTitulares = async () => {
+    const secuencia = secuenciaTitularesRef.current.siguiente();
     setLoading(true);
     setError(null);
     try {
@@ -208,12 +215,20 @@ export default function TitularesPage() {
           sortDir: 'asc',
         },
       });
+      if (!secuenciaTitularesRef.current.esActual(secuencia)) {
+        return;
+      }
       setItems(data.data ?? []);
       setTotalPages(Math.max(data.total_pages ?? 1, 1));
     } catch (err) {
+      if (!secuenciaTitularesRef.current.esActual(secuencia)) {
+        return;
+      }
       setError(extractErrorMessage(err, 'No se pudieron cargar titulares'));
     } finally {
-      setLoading(false);
+      if (secuenciaTitularesRef.current.esActual(secuencia)) {
+        setLoading(false);
+      }
     }
   };
 
@@ -417,6 +432,7 @@ export default function TitularesPage() {
                   puntos={evolucion.puntos}
                   divisa={principal.divisa_principal}
                   colors={principal.chart_colors}
+                  divisasSinTipoCambio={evolucion.divisas_sin_tipo_cambio}
                 />
               ) : null}
 

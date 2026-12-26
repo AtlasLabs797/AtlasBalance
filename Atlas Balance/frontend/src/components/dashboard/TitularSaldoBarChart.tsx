@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import { formatCurrency } from '@/utils/formatters';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { DashboardTooltip } from './DashboardTooltip';
 
 export interface TitularSaldoBarChartRow {
@@ -49,6 +50,7 @@ function truncateLabel(label: string, max: number): string {
 }
 
 export default function TitularSaldoBarChart({ rows, divisa }: TitularSaldoBarChartProps) {
+  const reducedMotion = usePrefersReducedMotion();
   const chartLabel = rows.length > 0
     ? `Saldos por titular en ${divisa}. ${rows.map((row) => `${row.titular_nombre}: ${formatCurrency(row.total_convertido, divisa)}`).join('; ')}.`
     : `Sin saldos por titular en ${divisa}.`;
@@ -84,7 +86,7 @@ export default function TitularSaldoBarChart({ rows, divisa }: TitularSaldoBarCh
               )}
               cursor={{ fill: 'var(--chart-grid)', opacity: 0.4 }}
             />
-            <Bar dataKey="total_convertido" name="Saldo total" fill="var(--accent-solid)">
+            <Bar dataKey="total_convertido" name="Saldo total" fill="var(--accent-solid)" isAnimationActive={!reducedMotion}>
               {rows.map((item) => (
                 <Cell
                   key={item.titular_id}

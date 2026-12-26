@@ -112,7 +112,10 @@ public sealed class DashboardService : IDashboardService
         var targetCurrency = await ResolveDivisaPrincipalAsync(divisaPrincipal, cancellationToken);
         var chartColors = await ResolveChartColorsAsync(cancellationToken);
         var cuentas = await GetScopedCuentasAsync(scope, titularId, paisId, cancellationToken);
-        if (paisId.HasValue && cuentas.Count == 0)
+        // Un titular con todas sus cuentas inactivas existe: sale a cero, no como 404.
+        if (paisId.HasValue && cuentas.Count == 0 && !await _dbContext.Cuentas.AsNoTracking().AnyAsync(
+                c => c.TitularId == titularId && c.PaisId == paisId && (scope.GlobalAccess || scope.CuentaIds.Contains(c.Id)),
+                cancellationToken))
         {
             throw new DashboardAccessException("Titular no encontrado para el pais seleccionado", StatusCodes.Status404NotFound);
         }
@@ -244,11 +247,12 @@ public sealed class DashboardService : IDashboardService
                 Periodo = normalizedPeriodo,
                 Granularidad = normalizedPeriodo == "1m" ? "diaria" : "semanal",
                 DivisaPrincipal = targetCurrency,
+                DivisasSinTipoCambio = [],
                 Puntos = []
             };
         }
 
-        var now = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var now = FechasOperativas.HoyLocal();
         var start = PeriodoHelper.GetStart(normalizedPeriodo, now);
         var buckets = BuildBuckets(start, now, normalizedPeriodo == "1m");
 
@@ -270,6 +274,17 @@ public sealed class DashboardService : IDashboardService
             if (string.Equals(divisa, targetCurrency, StringComparison.OrdinalIgnoreCase)) return amount;
             return tasaPorDivisa.TryGetValue(divisa, out var t) && t > 0m ? amount * t : 0m;
         }
+
+        // Lote 5 (B-1): mismo criterio que GetPrincipalAsync. Una divisa sin
+        // tasa utilizable suma 0 en silencio; se lista para que el usuario sepa
+        // que el total no la incluye.
+        var divisasSinTipoCambio = cuentas
+            .Select(x => x.Divisa)
+            .Where(x => !string.Equals(x, targetCurrency, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(divisa => !tasaPorDivisa.TryGetValue(divisa, out var tasa) || tasa <= 0m)
+            .OrderBy(divisa => divisa, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         // Convencion de saldo (V-02-04): saldo "a fecha de corte" (snapshot historico
         // con filtro Fecha < start) ordena por Fecha DESC como criterio primario, para
@@ -413,6 +428,7 @@ public sealed class DashboardService : IDashboardService
             InmovilizadoInicioPeriodo = Decimal.Round(inmovilizadoInicioPeriodo, 2),
             IngresosAnterior = Decimal.Round(ingresosAnterior, 2),
             EgresosAnterior = Decimal.Round(egresosAnterior, 2),
+            DivisasSinTipoCambio = divisasSinTipoCambio,
             Puntos = points
         };
     }
@@ -576,7 +592,7 @@ public sealed class DashboardService : IDashboardService
                     : 0m;
         }
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         var periodStart = today.AddMonths(-1);
 
         var monthRows = await _dbContext.Extractos
@@ -701,7 +717,7 @@ public sealed class DashboardService : IDashboardService
             })
             .ToListAsync(cancellationToken);
 
-        var hoy = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var hoy = FechasOperativas.HoyLocal();
         decimal interesesConvertidos = 0m;
         // V-02-05 (HIGH-3): agrupar por divisa y convertir en bulk; las tasas faltantes
         // se omiten (0) en vez de abortar el dashboard.
@@ -739,7 +755,8 @@ public sealed class DashboardService : IDashboardService
 
     private async Task<IReadOnlyList<CuentaScopeItem>> GetScopedCuentasAsync(DashboardScope scope, Guid? titularId, Guid? paisId, CancellationToken cancellationToken)
     {
-        var query = from cuenta in _dbContext.Cuentas.AsNoTracking()
+        // Las cuentas inactivas no cuentan en ningun total ni grafico del dashboard.
+        var query = from cuenta in _dbContext.Cuentas.AsNoTracking().Where(c => c.Activa)
                     join titular in _dbContext.Titulares.AsNoTracking() on cuenta.TitularId equals titular.Id
                     join pais in _dbContext.Paises.AsNoTracking().IgnoreQueryFilters() on cuenta.PaisId equals pais.Id into paises
                     from pais in paises.DefaultIfEmpty()

@@ -175,6 +175,7 @@ const importContexto = {
   cuentas: cuentasBase.filter((c) => c.tipo_cuenta !== 'PLAZO_FIJO').map((c) => ({
     id: c.id, nombre: c.nombre, titular_nombre: c.titular_nombre, divisa: c.divisa, pais_id: c.pais_id,
     es_efectivo: c.es_efectivo, tipo_cuenta: c.tipo_cuenta, formato_id: null, formato_predefinido: null,
+    puede_importar: true, puede_aprobar_importaciones: true,
   })),
 };
 
@@ -366,7 +367,7 @@ const routes: Array<[RegExp, Handler]> = [
   [/^\/auth\/me$/, () => ({ usuario: primerLoginActivo ? { ...usuario, primer_login: true } : usuario, permisos: [] })],
   [/^\/auth\/mfa\/trusted-devices$/, () => mfaDispositivosFixture],
   [/^\/auth\/(logout|refresh-token)$/, () => ({ csrf_token: 'x'.repeat(43) + '=', usuario, permisos: [] })],
-  [/^\/alertas\/activas$/, () => [{ alerta_id: ID(701), cuenta_id: CTA[1], titular_id: TIT[0], cuenta_nombre: 'Nominas Santander', titular_nombre: titulares[0].nombre, saldo_actual: 12980.1, saldo_minimo: 15000, divisa: 'EUR' }]],
+  [/^\/alertas\/activas$/, () => [{ tipo: 'SALDO_BAJO', fecha_vencimiento: null, alerta_id: ID(701), cuenta_id: CTA[1], titular_id: TIT[0], cuenta_nombre: 'Nominas Santander', titular_nombre: titulares[0].nombre, saldo_actual: 12980.1, saldo_minimo: 15000, divisa: 'EUR' }]],
   [/^\/notificaciones-admin\/resumen$/, () => ({ exportaciones_pendientes: 1, total_pendientes: 1 })],
   [/^\/paises$/, (u) => paged(paises, 1, Number(u.searchParams.get('pageSize') ?? 500))],
   [/^\/sistema\/version-disponible$/, () => ({ version_actual: '3.2.0', version_disponible: null, actualizacion_disponible: false, instalable: false, bloqueos: [], asset_zip_nombre: null, asset_zip_detectado: false, firma_detectada: false, digest_presente: false, clave_publica_configurada: true, watchdog_disponible: true, mensaje: null })],
@@ -424,6 +425,7 @@ const routes: Array<[RegExp, Handler]> = [
   ])],
   [/^\/formatos-importacion\/columnas-extra-sugeridas$/, () => ({ data: [] })],
   [/^\/importacion\/contexto$/, () => importContexto],
+  [/^\/importacion\/lotes\/pendientes$/, () => paged(lotesImportacionFixture.filter((l) => l.estado.startsWith('validado')))],
   [/^\/importacion\/lotes$/, (u) => {
     const cuentaId = u.searchParams.get('cuentaId');
     const filtrados = cuentaId ? lotesImportacionFixture.filter((l) => l.cuenta_id === cuentaId) : lotesImportacionFixture;

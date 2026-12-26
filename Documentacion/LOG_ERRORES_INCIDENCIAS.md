@@ -1,3 +1,85 @@
+## 2026-12-26 - V-03.04 - Quien solo podia aprobar importaciones no podia confirmar ninguna
+
+- **Sintoma:** un usuario con "Aprobar importaciones" y sin "Importar" veia "No tienes cuentas habilitadas para importar". Al reves, "Importar" bastaba para confirmar, asi que la casilla de aprobar no servia de nada.
+- **Causa:** tres bloqueos: el contexto solo devolvia cuentas con `puede_importar`, `ConfirmarCoreAsync` volvia a exigir ese permiso y la funcion RLS `can_write_cuenta` no incluia `puede_aprobar_importaciones`.
+- **Solucion:** permisos independientes en el servicio, migracion `20261226110000_AllowImportApproverRlsWrites` y pestana "Pendientes".
+- **Verificacion:** `RowLevelSecurityImportacionPermisosTests` (una persona prepara y otra confirma, con y sin la migracion) e `ImportacionServiceTests` (las tres combinaciones).
+
+## 2026-12-26 - V-03.04 - Cuentas inactivas, plazos vencidos y campana en movil
+
+- **Cuentas inactivas en los totales.** Causa: `DashboardService.GetScopedCuentasAsync` no filtraba por `Activa`. Solucion: filtro en esa consulta, que alimenta totales, graficos, evolucion y desgloses.
+- **Correo diario por plazo vencido.** Causa: el job avisaba siempre que el estado fuera `VENCIDO`. Solucion: solo avisa si la ultima notificacion es anterior al vencimiento o no existe; si el envio falla, se repite en la siguiente ejecucion.
+- **Dashboard y alertas sin refrescar al guardar una cuenta.** Causa: `CuentasPage` no invalidaba ninguna cache. Solucion: guardar, eliminar o restaurar una cuenta y renovar un plazo invalidan dashboard y alertas.
+- **Menu de la campana cortado en movil.** Causa: estaba anclado al boton, que no llega al borde. Solucion: se ancla a la barra superior.
+- **El aviso flotante contaba mal.** Con una cuenta en negativo y dos bajo minimo decia "3 cuentas en negativo". Ahora cuenta cada grupo por separado.
+- **Verificacion:** pruebas nuevas en `DashboardServicePermisosLecturaTests`, `PlazoFijoServiceTests`, `AlertaServiceTests`, `tests/alertasActivas.test.ts` y `e2e/visual/accesibilidad.spec.ts`.
+
+## 2026-12-26 - V-03.04 - Revision integral
+
+### Quitar una linea de un desglose fallaba para todos los roles (42501)
+
+- **Sintoma:** borrar una linea de `EXTRACTOS_DESGLOSES` devolvia error de base de datos, tambien al administrador. `EXTRACTOS_COLUMNAS_EXTRA` tenia el mismo defecto, pero latente: ningun endpoint borra columnas extra. Roto desde la migracion `20260731091000` (V-02.07).
+- **Causa:** un UPDATE con WHERE exige que la fila resultante pase alguna policy aplicable a SELECT. Todas filtraban `deleted_at IS NULL`, asi que al marcar la fila como borrada PostgreSQL rechazaba la operacion.
+- **Solucion:** migracion `20261226100000_FixSoftDeleteHijosExtractoRls`. La lectura admite la fila borrada solo para admin/sistema y para quien la borro con permiso de escritura en el extracto. Una fila borrada sigue sin poder modificarse. En la misma migracion, `extractos_desgloses_write` se separa por comando y `cuentas_write`, `titulares_write` y `paises_write` usan `(SELECT ...)`.
+- **Verificacion:** `RowLevelSecuritySoftDeleteTests` (falla sin la migracion), resto de clases RLS y test de drift; Up/Down probados.
+
+### Los 401/403 anonimos no se guardaban en AUDITORIAS (42501)
+
+- **Sintoma:** violaciones RLS sobre `AUDITORIAS` en el log de PostgreSQL y rechazos sin rastro en la auditoria.
+- **Causa:** la policy de insercion no admite los contextos `anonymous` ni `integration`. Fallaban dos escrituras: la de `SecurityAuditMiddleware` y la de `resolver-nombres` en la integracion OpenClaw. Ademas, cada peticion de integracion generaba una fila de auditoria automatica solo por actualizar la fecha e IP de uso del token.
+- **Solucion:** las dos escrituras del servidor usan `SystemContextScope` (el middleware, con su propio scope de DI). `AuditSaveChangesInterceptor` ignora los cambios que solo tocan `FechaUltimaUso` y `LastUsedIpAddress`.
+- **Verificacion:** `RowLevelSecurityAuditoriaServidorTests` reproduce los dos casos. No se puede saber cual de los dos causo cada error del 23/11.
+
+### La cache del dashboard no se invalidaba al guardar
+
+- **Sintoma:** tras un cambio, el dashboard, la configuracion y los permisos podian servir datos viejos hasta caducar la cache, salvo donde el codigo invalidaba a mano.
+- **Causa:** `DashboardCacheInvalidationInterceptor` miraba el ChangeTracker en `SavedChanges`, cuando EF ya ha pasado todas las entradas a `Unchanged`.
+- **Solucion:** se captura en `SavingChanges` y se aplica en `SavedChanges`. Cada guardado descarta lo pendiente del anterior: EF no llama a `SaveChangesFailed` en los conflictos de concurrencia. El mero uso de un token de integracion no invalida su cache.
+- **Verificacion:** `DashboardCacheInvalidationInterceptorTests`.
+
+### "Hoy" en UTC en calculos de negocio
+
+- **Sintoma:** entre las 00:00 y las 02:00 (hora local) los vencimientos y periodos del dashboard se calculaban con el dia anterior.
+- **Causa:** `DateTime.UtcNow` en `DashboardService`, `PlazoFijoVencimientoJob`, `PlazoFijoService` y `CuentasController`.
+- **Solucion:** `FechasOperativas.HoyLocal()`. La integracion OpenClaw sigue en UTC (contrato externo).
+
+### Confirmar un lote: 409 generico, cancelacion y cuelgue
+
+- **Sintoma:** un fallo de base de datos se mostraba como si las filas fueran incorrectas; cerrar la pagina durante la confirmacion dejaba el lote en "error"; un fichero de varios MB podia colgar la peticion.
+- **Causa:** `ConfirmarLoteAsync` respondia 409 a todo, trataba la cancelacion como fallo, y `TruncarContenidoOriginal` recortaba caracter a caracter (coste cuadratico).
+- **Solucion:** los errores de PostgreSQL responden 500 con codigo `importacion_error_base_datos` y mensaje propio, y se registran en el log con el id del lote; la cancelacion se propaga sin tocar el lote; el recorte es lineal y no parte emojis.
+- **Verificacion:** casos nuevos en `ImportacionServiceTests` y `tests/errorMessage.test.ts` (la pantalla muestra el mensaje del servidor).
+
+### Copias de seguridad: fichero borrado y estado a medias
+
+- **Sintoma:** al importar una copia desde Google Drive, si fallaba la auditoria se borraba el fichero de una copia ya registrada como correcta. Si la peticion se cancelaba durante una subida, la copia quedaba en `PENDING` o sin nota.
+- **Causa:** `keepDump` se activaba despues de auditar; los guardados del `catch` usaban el token ya cancelado.
+- **Solucion:** `keepDump` se activa tras guardar el registro y los guardados del `catch` usan `CancellationToken.None`.
+
+### En movil no se podia desplazar la pagina
+
+- **Sintoma:** por debajo de 768 px, lo que quedaba bajo la ventana era inalcanzable (los estilos que lo provocan parecen venir del commit `c74e9ea`, de agosto).
+- **Causa:** `.app-shell` mide `100dvh` con `overflow: hidden`; en movil pasa a `display: block` y `.app-main`, sin altura, crecia con el contenido. Ningun contenedor desplazaba.
+- **Solucion:** `height: 100%` en `.app-main` en movil: desplaza `.app-content`, como en escritorio.
+- **Verificacion:** `e2e/visual/accesibilidad.spec.ts`, desplazamiento con rueda a 390, 768 y 1440 px. A 390 falla con los estilos anteriores.
+
+### El aviso de saldo tapaba el boton principal
+
+- **Sintoma:** con una cuenta bajo minimo no se podia pulsar "Nueva cuenta", "Crear copia manual", "Nuevo usuario" y otros controles de la derecha hasta ocultar el aviso.
+- **Causa:** aviso flotante arriba a la derecha (V-03.02) sin comprobacion visual.
+- **Solucion:** flota abajo a la izquierda y se reserva hueco al final del contenido.
+- **Verificacion:** el mismo spec recorre 16 pantallas a 1440 y 390 px sin controles tapados en la cabecera ni al final de la pagina.
+
+### Interfaz: textos y avisos que se perdian
+
+- **Sintoma y solucion:**
+  - Alertas: guardar una alerta por cuenta o por tipo borraba lo escrito sin guardar en la global. Solo se recarga al abrir y al guardar la global.
+  - Revision y Papelera: el mensaje del resultado desaparecia al recargar la lista. Ahora se conserva.
+  - Extractos: el borrador de la nota de alerta podia pisar la nota que otro usuario acababa de guardar. Se descarta si el servidor cambia.
+  - Importar o editar movimientos no refrescaba el dashboard. Se invalida.
+  - Titulares, Cuentas, Formatos, Paises, Copias y detalle de titular podian pintar una respuesta antigua que llegaba tarde. Se ignora.
+  - Paleta de busqueda: el foco se escapaba del dialogo. Atrapa y devuelve el foco. `useDialogFocus` contaba como paradas de Tab los botones con `tabindex="-1"`.
+
 ## 2026-12-08 - V-03.03 - Revision final antes del PR
 
 ### Test RLS de avisos de admin dependiente del orden
@@ -412,7 +494,7 @@ Metodo: el orquestador confirmo las premisas leyendo el codigo citado y repartio
 
 - **Sintoma:** `CanApproveImportacionAsync`, `CanConciliarCuentaAsync` y `CanCerrarConciliacionAsync` de `UserAccessService` no tenian ningun llamador (solo la interfaz, la implementacion y dos fakes de test), y sus predicados **no coincidian** con los que de verdad se aplicaban: `CanConciliarCuentaAsync` admitia `puede_editar_lineas || puede_importar` y `CanCerrarConciliacionAsync` admitia `puede_conciliar`, mientras que `ConciliacionService` exigia `puede_conciliar` y `puede_cerrar_conciliacion` de forma estricta. Un cambio de politica de permisos tocaba tres sitios.
 - **Solucion:** una **fuente unica**: el enum `UserAccessAction` y un unico mapa `PermissionPredicates` en `UserAccessService` con el predicado de cada accion. `CanCuentaAsync(accion, ...)` es el unico chequeo booleano por cuenta y `GetCuentasAccesiblesAsync(accion, usuarioId)` es la version de conjunto (UNA query, sin N+1). `ConciliacionService` e `ImportacionService` dejan de reimplementar las reglas y consultan esa fuente; `ResolveAccessibleCuentas` desaparece de `ConciliacionService` y el enum privado `ImportacionPermissionMode` con `GrantsImportacionPermission` desaparece de `ImportacionService`. Se anade `GetScopeAsync(usuarioId, rol)` para los servicios que reciben esas dos piezas en vez de un `ClaimsPrincipal` (mismo bypass de ADMIN y mismo cache que la variante con principal).
-- **Regla que queda vigente (sin cambio observable):** conciliar = `puede_conciliar`; cerrar conciliacion = `puede_cerrar_conciliacion`; el alcance general de conciliacion = `puede_conciliar || puede_cerrar_conciliacion`; aprobar importacion = `puede_aprobar_importaciones || puede_importar`; revisar = `puede_revisar_lineas || puede_editar_lineas`.
+- **Regla que queda vigente (sin cambio observable):** conciliar = `puede_conciliar`; cerrar conciliacion = `puede_cerrar_conciliacion`; el alcance general de conciliacion = `puede_conciliar || puede_cerrar_conciliacion`; aprobar importacion = `puede_aprobar_importaciones || puede_importar` (desde V-03.04 solo `puede_aprobar_importaciones`); revisar = `puede_revisar_lineas || puede_editar_lineas`.
 - **Regresion:** `PermisosLote6Tests` (nuevo, 12 tests, dos de ellos de delegacion con un espia que registra que accion consulta cada servicio) y `TestUserAccess.cs` (fabbrica de un `UserAccessService` real para los tests que construyen los servicios a mano). Rojo con 3 fallos -> 12/12. `*Conciliacion*` 13/13, `*Importacion*` 79/79, `*UserAccess*` 19/19.
 - **Duplicacion que NO se unifico (fuera del encargo):** `ImportacionService.GetContextoAsync` mantiene su propia query de "cuentas importables" (`puede_importar` + `Activa` + filtro de pais + atajo de acceso global). Unificarla cambiaria la forma de la SQL y materializaria ids de cuenta.
 

@@ -12,7 +12,8 @@ import { useAuthStore } from '@/stores/authStore';
 import { usePaisScopeStore } from '@/stores/paisScopeStore';
 import type { TipoTitular } from '@/types';
 import { extractErrorMessage } from '@/utils/errorMessage';
-import { formatCurrency, formatDateTime, parseStrictDecimal } from '@/utils/formatters';
+import { esPlazoVencido, esSaldoNegativo } from '@/utils/alertasActivas';
+import { formatCurrency, formatDate, formatDateTime, parseStrictDecimal } from '@/utils/formatters';
 import '@/styles/layout/routes/alertas.css';
 
 interface AlertaContextoCuenta {
@@ -153,7 +154,11 @@ export default function AlertasPage() {
 
   const loadScopedAlertasActivas = () => loadAlertasActivas(selectedPaisId || undefined);
 
-  const loadConfiguracion = async () => {
+  // El formulario global solo se rehidrata en la carga inicial y tras guardar
+  // la propia alerta global: al guardar o borrar una alerta por cuenta o por
+  // tipo se recarga la lista, y rehidratar borraria lo escrito sin guardar en
+  // "Alerta global".
+  const loadConfiguracion = async ({ rehidratarGlobal = false }: { rehidratarGlobal?: boolean } = {}) => {
     if (!isAdmin) {
       return;
     }
@@ -170,7 +175,9 @@ export default function AlertasPage() {
       setCuentas(contextoRes.data.cuentas);
       setUsuarios(contextoRes.data.usuarios);
       setAlertas(alertasRes.data);
-      hydrateForms(alertasRes.data);
+      if (rehidratarGlobal) {
+        hydrateForms(alertasRes.data);
+      }
     } catch (loadError: unknown) {
       setError(extractErrorMessage(loadError, 'No se pudo cargar la configuración de alertas. Revisa la conexión con el servidor e inténtalo de nuevo.'));
     } finally {
@@ -191,7 +198,7 @@ export default function AlertasPage() {
       return;
     }
 
-    void loadConfiguracion();
+    void loadConfiguracion({ rehidratarGlobal: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- se ejecuta al cambiar rol admin
   }, [isAdmin]);
 
@@ -216,7 +223,7 @@ export default function AlertasPage() {
       }
 
       setFeedback('Alerta global guardada.');
-      await Promise.all([loadConfiguracion(), loadScopedAlertasActivas()]);
+      await Promise.all([loadConfiguracion({ rehidratarGlobal: true }), loadScopedAlertasActivas()]);
       await invalidate('alerta');
     } catch (saveError: unknown) {
       setError(extractErrorMessage(saveError, 'No se pudo guardar la alerta global. Revisa el saldo mínimo y los destinatarios e inténtalo de nuevo.'));
@@ -373,11 +380,11 @@ export default function AlertasPage() {
   return (
     <section className="alertas-page page">
       <header className="page-header page-header--static">
-        <h1 className="page-header__title">Alertas de saldo bajo</h1>
+        <h1 className="page-header__title">Alertas</h1>
         <p className="page-header__subtitle">
           {isAdmin
-            ? 'Configuración y seguimiento de cuentas por debajo del mínimo.'
-            : 'Estado actual de las cuentas por debajo del mínimo dentro de tu alcance.'}
+            ? 'Cuentas por debajo del mínimo, plazos fijos vencidos y configuración de avisos.'
+            : 'Cuentas por debajo del mínimo y plazos fijos vencidos dentro de tu alcance.'}
         </p>
       </header>
 
@@ -389,7 +396,7 @@ export default function AlertasPage() {
           <div>
             <h2>Alertas activas</h2>
             <p>
-              Se evalúan al crear o editar extractos. El banner superior y este listado usan la misma fuente.
+              El saldo se evalúa al crear o editar extractos. Un plazo fijo vencido sigue aquí hasta que se renueva. El aviso flotante y este listado usan la misma fuente.
             </p>
           </div>
           <button type="button" className="button-secondary button-sm" onClick={() => void loadScopedAlertasActivas()} disabled={activeLoading}>
@@ -404,14 +411,17 @@ export default function AlertasPage() {
         ) : null}
 
         {!activeError && !activeLoading && alertasActivas.length === 0 ? (
-          <p className="import-muted">No hay cuentas por debajo del mínimo en este momento.</p>
+          <p className="import-muted">No hay cuentas por debajo del mínimo ni plazos fijos vencidos en este momento.</p>
         ) : null}
 
         {alertasActivas.length > 0 ? (
           <ul className="alertas-notif-list">
             {alertasActivas.map((item) => {
-              const severity: 'danger' | 'warning' = item.saldo_actual < 0 ? 'danger' : 'warning';
-              const severityLabel = severity === 'danger' ? 'Cuenta en negativo' : 'Por debajo del mínimo';
+              const plazoVencido = esPlazoVencido(item);
+              const severity: 'danger' | 'warning' = esSaldoNegativo(item) ? 'danger' : 'warning';
+              const severityLabel = plazoVencido
+                ? 'Plazo fijo vencido'
+                : severity === 'danger' ? 'Cuenta en negativo' : 'Por debajo del mínimo';
 
               return (
                 <li
@@ -436,11 +446,15 @@ export default function AlertasPage() {
                         </dd>
                       </div>
                       <div className="alertas-notif-amount">
-                        <dt>Saldo mínimo</dt>
+                        <dt>{plazoVencido ? 'Vencimiento' : 'Saldo mínimo'}</dt>
                         <dd>
-                          <SignedAmount value={item.saldo_minimo}>
-                            {formatCurrency(item.saldo_minimo, item.divisa ?? 'EUR')}
-                          </SignedAmount>
+                          {plazoVencido ? (
+                            item.fecha_vencimiento ? formatDate(item.fecha_vencimiento) : 'Sin fecha'
+                          ) : (
+                            <SignedAmount value={item.saldo_minimo}>
+                              {formatCurrency(item.saldo_minimo, item.divisa ?? 'EUR')}
+                            </SignedAmount>
+                          )}
                         </dd>
                       </div>
                     </dl>

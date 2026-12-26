@@ -722,6 +722,9 @@ export interface DashboardEvolucion {
   ingresos_anterior: number;
   egresos_anterior: number;
   puntos: DashboardPuntoEvolucion[];
+  // Divisas que el backend deja fuera del total convertido por no tener tipo
+  // de cambio. Opcional: el servidor puede no enviarlo.
+  divisas_sin_tipo_cambio?: string[];
 }
 
 export interface DashboardChartColors {
@@ -829,6 +832,8 @@ export interface ImportCuentaContexto {
   tipo_cuenta: TipoCuenta;
   formato_id: string | null;
   formato_predefinido: ImportMapColumns | null;
+  puede_importar: boolean;
+  puede_aprobar_importaciones: boolean;
 }
 
 export interface ImportContextoResponse {

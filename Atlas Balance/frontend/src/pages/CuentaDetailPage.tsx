@@ -1008,10 +1008,10 @@ export default function CuentaDetailPage() {
           </span>
         </header>
         <div className="extractos-mode-toggle" role="group" aria-label="Modo de extractos">
-          <button type="button" className={modo === 'revision' ? 'active' : ''} disabled={actionLoading} onClick={() => { setModo('revision'); setSelectedRowIds(new Set()); }}>
+          <button type="button" className={modo === 'revision' ? 'active' : ''} aria-pressed={modo === 'revision'} disabled={actionLoading} onClick={() => { setModo('revision'); setSelectedRowIds(new Set()); }}>
             Revisión
           </button>
-          <button type="button" className={modo === 'edicion' ? 'active' : ''} disabled={actionLoading} onClick={() => setModo('edicion')}>
+          <button type="button" className={modo === 'edicion' ? 'active' : ''} aria-pressed={modo === 'edicion'} disabled={actionLoading} onClick={() => setModo('edicion')}>
             Edición avanzada
           </button>
         </div>

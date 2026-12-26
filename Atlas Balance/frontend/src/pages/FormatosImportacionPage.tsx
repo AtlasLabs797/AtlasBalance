@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { AppSelect } from '@/components/common/AppSelect';
 import { Combobox } from '@/components/common/Combobox';
@@ -13,6 +13,7 @@ import api from '@/services/api';
 import { useAuthStore } from '@/stores/authStore';
 import type { PaginatedResponse } from '@/types';
 import { extractErrorMessage } from '@/utils/errorMessage';
+import { crearSecuenciaPeticion, type SecuenciaPeticion } from '@/utils/peticionSecuencial';
 import '@/styles/layout/routes/formatos-importacion.css';
 
 interface ColumnaExtra {
@@ -133,19 +134,37 @@ export default function FormatosImportacionPage() {
   const [deleteCandidate, setDeleteCandidate] = useState<DeleteCandidate | null>(null);
   const [suggestedTags, setSuggestedTags] = useState<ComboboxOption[]>([]);
 
+  // Una respuesta que llega fuera de orden (el usuario cambia de filtro o de
+  // pagina mientras la peticion esta en vuelo) no debe pisar la vigente ni
+  // apagar su estado de carga.
+  const secuenciaSugeridasRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+  const secuenciaDivisasRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+  const secuenciaFormatosRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+
   const loadSuggestedTags = async () => {
+    const secuencia = secuenciaSugeridasRef.current.siguiente();
     try {
       const { data } = await api.get<{ data: string[] }>('/formatos-importacion/columnas-extra-sugeridas');
+      if (!secuenciaSugeridasRef.current.esActual(secuencia)) {
+        return;
+      }
       const nombres = (data?.data ?? []).filter((nombre) => !!nombre && !!nombre.trim());
       setSuggestedTags(nombres.map((nombre) => ({ value: nombre })));
     } catch {
+      if (!secuenciaSugeridasRef.current.esActual(secuencia)) {
+        return;
+      }
       setSuggestedTags([]);
     }
   };
 
   const loadDivisas = async () => {
+    const secuencia = secuenciaDivisasRef.current.siguiente();
     try {
       const { data } = await api.get<DivisaOption[]>('/cuentas/divisas-activas');
+      if (!secuenciaDivisasRef.current.esActual(secuencia)) {
+        return;
+      }
       setDivisas(data ?? []);
       if ((data?.length ?? 0) > 0) {
         setForm((prev) => ({
@@ -154,11 +173,15 @@ export default function FormatosImportacionPage() {
         }));
       }
     } catch {
+      if (!secuenciaDivisasRef.current.esActual(secuencia)) {
+        return;
+      }
       setDivisas([]);
     }
   };
 
   const loadData = async () => {
+    const secuencia = secuenciaFormatosRef.current.siguiente();
     setLoading(true);
     setError(null);
     try {
@@ -172,12 +195,20 @@ export default function FormatosImportacionPage() {
           sortDir: 'desc',
         },
       });
+      if (!secuenciaFormatosRef.current.esActual(secuencia)) {
+        return;
+      }
       setItems(data.data ?? []);
       setTotalPages(Math.max(data.total_pages ?? 1, 1));
     } catch (err) {
+      if (!secuenciaFormatosRef.current.esActual(secuencia)) {
+        return;
+      }
       setError(extractErrorMessage(err, 'No se pudieron cargar formatos'));
     } finally {
-      setLoading(false);
+      if (secuenciaFormatosRef.current.esActual(secuencia)) {
+        setLoading(false);
+      }
     }
   };
 

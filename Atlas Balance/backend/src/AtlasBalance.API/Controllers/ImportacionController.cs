@@ -56,6 +56,22 @@ public sealed class ImportacionController : ControllerBase
         }
     }
 
+    [HttpGet("lotes/pendientes")]
+    public async Task<IActionResult> ListarLotesPendientes(
+        [FromQuery] Guid? paisId = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TryGetActor(out var userId, out var rol))
+        {
+            return Unauthorized(new { error = "Usuario no autenticado" });
+        }
+
+        var result = await _importacionService.ListarLotesPendientesAsync(userId, rol, paisId, page, pageSize, cancellationToken);
+        return Ok(result);
+    }
+
     [HttpPost("lotes")]
     public async Task<IActionResult> CrearLote([FromBody] ImportacionLoteCrearRequest request, CancellationToken cancellationToken)
     {
@@ -105,6 +121,25 @@ public sealed class ImportacionController : ControllerBase
         try
         {
             var result = await _importacionService.ConfirmarLoteAsync(userId, rol, id, request, HttpContext, cancellationToken);
+            return Ok(result);
+        }
+        catch (ImportacionException ex)
+        {
+            return StatusCode(ex.StatusCode, new { error = ex.Message, code = ex.Code });
+        }
+    }
+
+    [HttpPost("lotes/{id:guid}/descartar")]
+    public async Task<IActionResult> DescartarLote(Guid id, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var userId, out var rol))
+        {
+            return Unauthorized(new { error = "Usuario no autenticado" });
+        }
+
+        try
+        {
+            var result = await _importacionService.DescartarLoteAsync(userId, rol, id, HttpContext, cancellationToken);
             return Ok(result);
         }
         catch (ImportacionException ex)

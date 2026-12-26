@@ -39,3 +39,19 @@ export function buildAvisoDivisasSinTipoCambio(
       : 'No hay tipo de cambio para esas divisas.'
   };
 }
+
+// Evita el mismo aviso dos veces en la misma pagina: si arriba ya se avisa de
+// esas mismas divisas, la tarjeta de evolucion no lo repite.
+export function avisoDivisasYaMostrado(
+  divisas: string[] | null | undefined,
+  divisasYaAvisadas: string[] | null | undefined
+): boolean {
+  const propias = normalizarDivisasSinTipoCambio(divisas);
+  const avisadas = normalizarDivisasSinTipoCambio(divisasYaAvisadas);
+
+  if (propias.length === 0 || propias.length !== avisadas.length) {
+    return false;
+  }
+
+  return propias.every((divisa, indice) => divisa === avisadas[indice]);
+}

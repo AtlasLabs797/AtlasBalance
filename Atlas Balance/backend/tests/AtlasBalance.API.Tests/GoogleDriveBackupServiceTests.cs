@@ -3,6 +3,7 @@ using FluentAssertions;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.Models;
 using AtlasBalance.API.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
@@ -157,23 +158,157 @@ public sealed class GoogleDriveBackupServiceTests
         copy.ErrorMessage.Should().NotBeNullOrWhiteSpace();
     }
 
-    private static AppDbContext BuildDbContext()
+    // -----------------------------------------------------------------------
+    // V-03.04: el dump solo se borraba cuando la auditoria terminaba bien. Si
+    // la auditoria falla, la copia ya esta registrada como backup correcto y
+    // quedarse sin fichero deja una fila SUCCESS que no se puede restaurar.
+    // -----------------------------------------------------------------------
+
+    [Fact]
+    public async Task ImportAsync_Should_Keep_The_Dump_When_The_Audit_Fails()
     {
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .Options;
-        return new AppDbContext(options);
+        await using var db = BuildDbContext();
+        var backupDirectory = Path.Combine(Path.GetTempPath(), $"atlas-drive-import-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(backupDirectory);
+
+        try
+        {
+            db.BackupCloudConnections.Add(new BackupCloudConnection
+            {
+                Id = Guid.NewGuid(),
+                Provider = GoogleDriveBackupService.ProviderName,
+                Estado = "CONNECTED",
+                RefreshToken = "refresh-token-plain",
+                ConnectedAt = DateTime.UtcNow
+            });
+            db.Configuraciones.AddRange(
+                new Configuracion { Clave = "google_drive_oauth_client_id", Valor = "client-id" },
+                new Configuracion { Clave = "google_drive_oauth_client_secret", Valor = "client-secret" },
+                new Configuracion { Clave = "backup_path", Valor = backupDirectory });
+            await db.SaveChangesAsync();
+
+            var handler = new StubHttpMessageHandler(request =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/token")
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"access_token":"fake-access-token"}""")
+                    };
+                }
+
+                if (request.RequestUri.Query.Contains("alt=media", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("contenido-cifrado")
+                    };
+                }
+
+                if (request.RequestUri.AbsolutePath.StartsWith("/drive/v3/files/", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"id":"drive-file-id","name":"copia.dump.enc","size":"16"}""")
+                    };
+                }
+
+                throw new InvalidOperationException($"Peticion inesperada en el test: {request.Method} {request.RequestUri}");
+            });
+
+            var service = BuildService(db, handler, new WritingBackupEncryptionService(), new ThrowingAuditService());
+
+            var act = () => service.ImportAsync("drive-file-id", null, null, CancellationToken.None);
+
+            await act.Should().ThrowAsync<InvalidOperationException>();
+
+            var backup = await db.Backups.AsNoTracking().SingleAsync();
+            backup.Estado.Should().Be(EstadoProceso.SUCCESS);
+            File.Exists(backup.RutaArchivo).Should().BeTrue("el dump de una copia ya registrada no puede borrarse");
+        }
+        finally
+        {
+            if (Directory.Exists(backupDirectory))
+            {
+                Directory.Delete(backupDirectory, recursive: true);
+            }
+        }
     }
 
-    private static GoogleDriveBackupService BuildService(AppDbContext db, HttpMessageHandler handler)
+    // -----------------------------------------------------------------------
+    // V-03.04: el guardado del estado FAILED del catch usaba el token de la
+    // peticion. Si venia cancelado, la copia se quedaba en PENDING para
+    // siempre.
+    // -----------------------------------------------------------------------
+
+    [Fact]
+    public async Task UploadBackupAsync_Should_Persist_The_Failed_State_When_The_Request_Is_Cancelled()
+    {
+        var recorder = new SaveChangesTokenRecorder();
+        await using var db = BuildDbContext(recorder);
+        db.BackupCloudConnections.Add(new BackupCloudConnection
+        {
+            Id = Guid.NewGuid(),
+            Provider = GoogleDriveBackupService.ProviderName,
+            Estado = "CONNECTED",
+            RefreshToken = "refresh-token-plain",
+            ConnectedAt = DateTime.UtcNow
+        });
+        db.Configuraciones.AddRange(
+            new Configuracion { Clave = "google_drive_oauth_client_id", Valor = "client-id" },
+            new Configuracion { Clave = "google_drive_oauth_client_secret", Valor = "client-secret" },
+            new Configuracion { Clave = "backup_destination", Valor = "LOCAL_Y_GOOGLE_DRIVE" });
+        await db.SaveChangesAsync();
+
+        using var cts = new CancellationTokenSource();
+        var handler = new StubHttpMessageHandler(_ =>
+            throw new InvalidOperationException("No deberia llamarse a Drive en este test."));
+        var service = BuildService(db, handler, new CancellingBackupEncryptionService(cts));
+
+        var backupPath = Path.Combine(Path.GetTempPath(), $"atlas-drive-upload-{Guid.NewGuid():N}.dump");
+        var act = () => service.UploadBackupAsync(
+            new Backup
+            {
+                Id = Guid.NewGuid(),
+                RutaArchivo = backupPath,
+                Estado = EstadoProceso.SUCCESS,
+                Tipo = TipoProceso.MANUAL
+            },
+            backupPath,
+            cts.Token);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+
+        var copy = await db.BackupCloudCopies.AsNoTracking().SingleAsync();
+        copy.Estado.Should().Be("FAILED");
+        recorder.CanceledTokens.Should().NotContain(true, "el estado no puede depender del token cancelado de la peticion");
+    }
+
+    private static AppDbContext BuildDbContext(ISaveChangesInterceptor? interceptor = null)
+    {
+        var builder = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString());
+        if (interceptor is not null)
+        {
+            builder.AddInterceptors(interceptor);
+        }
+
+        return new AppDbContext(builder.Options);
+    }
+
+    private static GoogleDriveBackupService BuildService(
+        AppDbContext db,
+        HttpMessageHandler handler,
+        IBackupEncryptionService? encryptionService = null,
+        IAuditService? auditService = null)
     {
         return new GoogleDriveBackupService(
             db,
             new NamedHttpClientFactory(handler),
             new MemoryCache(new MemoryCacheOptions()),
             new PlainTextSecretProtector(),
-            new NotSupportedBackupEncryptionService(),
-            TestAuditService.Create(db),
+            encryptionService ?? new NotSupportedBackupEncryptionService(),
+            auditService ?? TestAuditService.Create(db),
             NullLogger<GoogleDriveBackupService>.Instance);
     }
 
@@ -209,5 +344,63 @@ public sealed class GoogleDriveBackupServiceTests
 
         public Task DecryptAsync(string encryptedPath, string destinationPath, long maxPlaintextBytes, CancellationToken cancellationToken) =>
             throw new NotSupportedException("No se esperaba descifrado en este test.");
+    }
+
+    // Escribe el dump descifrado: es el fichero que no debe desaparecer cuando
+    // la auditoria falla.
+    private sealed class WritingBackupEncryptionService : IBackupEncryptionService
+    {
+        public Task<EncryptedBackupFile> EncryptAsync(string sourcePath, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("No se esperaba cifrado en este test.");
+
+        public Task DecryptAsync(string encryptedPath, string destinationPath, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("No se esperaba descifrado en este test.");
+
+        public Task DecryptAsync(string encryptedPath, string destinationPath, long maxPlaintextBytes, CancellationToken cancellationToken) =>
+            File.WriteAllTextAsync(destinationPath, "dump-descifrado", cancellationToken);
+    }
+
+    // Cancela la peticion y falla: el estado FAILED tiene que guardarse igual.
+    private sealed class CancellingBackupEncryptionService : IBackupEncryptionService
+    {
+        private readonly CancellationTokenSource _cts;
+
+        public CancellingBackupEncryptionService(CancellationTokenSource cts) => _cts = cts;
+
+        public Task<EncryptedBackupFile> EncryptAsync(string sourcePath, CancellationToken cancellationToken)
+        {
+            _cts.Cancel();
+            throw new InvalidOperationException("Fallo simulado al cifrar la copia.");
+        }
+
+        public Task DecryptAsync(string encryptedPath, string destinationPath, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("No se esperaba descifrado en este test.");
+
+        public Task DecryptAsync(string encryptedPath, string destinationPath, long maxPlaintextBytes, CancellationToken cancellationToken) =>
+            throw new NotSupportedException("No se esperaba descifrado en este test.");
+    }
+
+    private sealed class ThrowingAuditService : IAuditService
+    {
+        public Task LogAsync(Guid? usuarioId, string tipoAccion, string? entidadTipo, Guid? entidadId, HttpContext httpContext, string? detallesJson, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Fallo simulado de auditoria.");
+
+        public Task LogAsync(Guid? usuarioId, string tipoAccion, string? entidadTipo, Guid? entidadId, string? ipAddress, string? detallesJson, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Fallo simulado de auditoria.");
+    }
+
+    // V-03.04: deja ver que token uso cada SaveChanges.
+    private sealed class SaveChangesTokenRecorder : ISaveChangesInterceptor
+    {
+        public List<bool> CanceledTokens { get; } = new();
+
+        public ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            CanceledTokens.Add(cancellationToken.IsCancellationRequested);
+            return ValueTask.FromResult(result);
+        }
     }
 }

@@ -328,6 +328,35 @@ public sealed class AlertaService : IAlertaService
             });
         }
 
+        // Por fecha y no por Estado: el job diario puede no haber corrido todavia.
+        var hoy = FechasOperativas.HoyLocal();
+        var cuentaById = cuentas.ToDictionary(x => x.Id);
+        var plazosVencidos = await _dbContext.PlazosFijos
+            .AsNoTracking()
+            .Where(p => cuentaIds.Contains(p.CuentaId) &&
+                        p.FechaVencimiento <= hoy &&
+                        p.Estado != EstadoPlazoFijo.CANCELADO &&
+                        p.Estado != EstadoPlazoFijo.RENOVADO)
+            .Select(p => new { p.Id, p.CuentaId, p.FechaVencimiento })
+            .ToListAsync(cancellationToken);
+        foreach (var plazo in plazosVencidos)
+        {
+            var cuenta = cuentaById[plazo.CuentaId];
+            result.Add(new AlertaActivaItemResponse
+            {
+                Tipo = AlertaActivaItemResponse.TipoPlazoFijoVencido,
+                FechaVencimiento = plazo.FechaVencimiento,
+                AlertaId = plazo.Id,
+                CuentaId = cuenta.Id,
+                TitularId = cuenta.TitularId,
+                CuentaNombre = cuenta.Nombre,
+                TitularNombre = cuenta.TitularNombre,
+                TipoTitular = cuenta.TitularTipo.ToString(),
+                Divisa = cuenta.Divisa,
+                SaldoActual = saldoByCuenta.GetValueOrDefault(cuenta.Id)
+            });
+        }
+
         return result
             .OrderBy(x => x.TitularNombre)
             .ThenBy(x => x.CuentaNombre)

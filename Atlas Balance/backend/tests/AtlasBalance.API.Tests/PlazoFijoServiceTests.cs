@@ -352,6 +352,37 @@ public sealed class PlazoFijoServiceTests
         emailService.PlazoMessages[0].CuentaNombre.Should().Contain("Plazo A").And.Contain("Plazo B");
     }
 
+    [Fact]
+    public async Task ProcesarVencimientosAsync_Should_Send_Vencido_Email_Only_Once()
+    {
+        await using var db = BuildDbContext();
+        var titularId = Guid.NewGuid();
+        var cuentaId = Guid.NewGuid();
+        var vencimiento = new DateOnly(2026, 4, 25);
+        db.Usuarios.Add(new Usuario { Id = Guid.NewGuid(), Email = "admin.unavez@test.local", PasswordHash = "hash", NombreCompleto = "Admin", Rol = RolUsuario.ADMIN, Activo = true });
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Empresa", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.Add(new Cuenta { Id = cuentaId, TitularId = titularId, Nombre = "Plazo", Divisa = "EUR", TipoCuenta = TipoCuenta.PLAZO_FIJO, Activa = true });
+        db.PlazosFijos.Add(new PlazoFijo { Id = Guid.NewGuid(), CuentaId = cuentaId, FechaInicio = vencimiento.AddMonths(-6), FechaVencimiento = vencimiento, Estado = EstadoPlazoFijo.ACTIVO });
+        await db.SaveChangesAsync();
+        var email = new RecordingEmailService();
+        var sut = new PlazoFijoService(db, email, TestAuditService.Create(db), NullLogger<PlazoFijoService>.Instance);
+
+        // Aviso previo: no debe contar como aviso de vencido.
+        await sut.ProcesarVencimientosAsync(vencimiento.AddDays(-5), CancellationToken.None);
+
+        // El primer intento de aviso de vencido falla y se repite al dia siguiente.
+        email.FailPlazo = true;
+        await sut.ProcesarVencimientosAsync(vencimiento, CancellationToken.None);
+        email.FailPlazo = false;
+        for (var dia = 1; dia <= 5; dia++)
+        {
+            await sut.ProcesarVencimientosAsync(vencimiento.AddDays(dia), CancellationToken.None);
+        }
+
+        email.PlazoMessages.Select(m => m.Estado).Should().Equal(
+            EstadoPlazoFijo.PROXIMO_VENCER, EstadoPlazoFijo.VENCIDO, EstadoPlazoFijo.VENCIDO);
+    }
+
     private sealed class RecordingEmailService : IEmailService
     {
         public Task SendAccountLockedAsync(IReadOnlyList<string> recipients, DateTime lockedAtUtc, int lockMinutes, string? ipSummary, CancellationToken cancellationToken)

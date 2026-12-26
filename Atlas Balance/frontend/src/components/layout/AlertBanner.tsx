@@ -1,6 +1,7 @@
 ﻿import { X } from 'lucide-react';
 import { Link } from 'react-router';
 import { useAlertasStore } from '@/stores/alertasStore';
+import { esSaldoNegativo, resumenAlertas } from '@/utils/alertasActivas';
 
 export function AlertBanner() {
   const alertasActivas = useAlertasStore((state) => state.alertasActivas);
@@ -14,10 +15,10 @@ export function AlertBanner() {
   // DESIGN.md §5.1: el banner tiene dos variantes. La severidad sale del dato
   // que ya hay, sin regla de negocio nueva: una cuenta en negativo es peor que
   // una por debajo del minimo, y escala el aviso a peligro.
-  const enNegativo = alertasActivas.filter((alerta) => alerta.saldo_actual < 0).length;
+  const enNegativo = alertasActivas.some(esSaldoNegativo);
   // El aviso operativo es ambar por defecto, como .atl-alertbanner del design
   // system; solo escala a rojo si alguna cuenta esta en negativo.
-  const variante = enNegativo > 0 ? 'danger' : 'warning';
+  const variante = enNegativo ? 'danger' : 'warning';
 
   return (
     <section
@@ -27,10 +28,7 @@ export function AlertBanner() {
     >
       <div className="alert-banner-content">
         <span className="alert-banner-dot" aria-hidden="true" />
-        <strong>
-          {alertasActivas.length} cuenta{alertasActivas.length === 1 ? '' : 's'}{' '}
-          {enNegativo > 0 ? 'en negativo' : 'bajo mínimo'}
-        </strong>
+        <strong>{resumenAlertas(alertasActivas)}</strong>
         <Link to="/alertas">Ver</Link>
       </div>
       <button type="button" onClick={dismissBanner} aria-label="Ocultar aviso">

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useId } from 'react';
-import { Columns3, FilterX, History, Plus, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, Columns3, FilterX, History, Plus, Search } from 'lucide-react';
 import { AppSelect } from '@/components/common/AppSelect';
 import { DatePickerField } from '@/components/common/DatePickerField';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -17,7 +17,7 @@ import { createCanEditCellCache } from '@/utils/canEditCellCache';
 import { densityRowHeight, isCoarsePointer, type Density } from '@/utils/density';
 import { formatCurrency, formatDate, getAmountTone, parseEuropeanNumber } from '@/utils/formatters';
 import { hoy } from '@/utils/hoy';
-import { notaAlertaCambiada } from '@/utils/notaAlerta';
+import { borradorNotaAlertaVigente, crearBorradorNotaAlerta, notaAlertaCambiada, type BorradorNotaAlerta } from '@/utils/notaAlerta';
 
 export interface InsertExtractoDraftPayload {
   cuenta_id: string;
@@ -78,6 +78,9 @@ interface ExtractoTableProps {
 const AMOUNT_COLUMNS = new Set(['monto', 'saldo']);
 const SORTABLE_COLUMNS = new Set<string>(['fila_numero', 'fecha', 'concepto', 'comentarios', 'monto', 'saldo', 'fecha_creacion']);
 const DEFAULT_FOCUSED_CELL = { rowIndex: 0, colIndex: 0 };
+// La columna de seleccion vive fuera de activeColumns: su indice en la rejilla
+// es -1 y solo existe cuando la tabla permite seleccionar filas.
+const SELECTION_COL_INDEX = -1;
 
 export default function ExtractoTable({
   rows,
@@ -114,7 +117,8 @@ export default function ExtractoTable({
   // 200 filas en cada pulsacion. 250 ms es suficiente para escritura
   // natural y mantiene la sensacion de respuesta inmediata.
   const debouncedFilters = useDebouncedValue(filters, 250);
-  const [flagNotes, setFlagNotes] = useState<Record<string, string>>({});
+  // Borrador de la nota de alerta por fila: solo existe mientras se edita.
+  const [flagNotes, setFlagNotes] = useState<Record<string, BorradorNotaAlerta>>({});
   const [showColumns, setShowColumns] = useState(false);
   const [focusedCell, setFocusedCell] = useState(DEFAULT_FOCUSED_CELL);
   const [insertDraft, setInsertDraft] = useState<InsertRowDraft | null>(null);
@@ -173,6 +177,24 @@ export default function ExtractoTable({
     onFilteredRowsChange?.(filteredRows.map((row) => row.id));
   }, [filteredRows, onFilteredRowsChange]);
 
+  // El borrador de la nota solo vive mientras se edita: si el servidor cambia
+  // la nota (nuestro guardado u otro usuario), se descarta para no pisarla en
+  // silencio. Si el guardado falla el servidor no cambia y lo escrito se queda.
+  useEffect(() => {
+    setFlagNotes((prev) => {
+      let cambios = false;
+      const next = { ...prev };
+      for (const [rowId, borrador] of Object.entries(prev)) {
+        const fila = rows.find((row) => row.id === rowId);
+        if (fila && !borradorNotaAlertaVigente(borrador, fila.flagged_nota)) {
+          delete next[rowId];
+          cambios = true;
+        }
+      }
+      return cambios ? next : prev;
+    });
+  }, [rows]);
+
   const focusedRow = filteredRows[focusedCell.rowIndex];
   const focusedColumn = activeColumns[focusedCell.colIndex];
   const focusedCellValue =
@@ -201,12 +223,14 @@ export default function ExtractoTable({
     rowVirtualizer.measure();
   }, [insertDraft?.afterRowId, rowHeight, rowVirtualizer]);
 
+  const selectable = Boolean(onSelectRow && onSelectAllRows && selectedRowIds);
+
   useEffect(() => {
     setFocusedCell((current) => ({
       rowIndex: clampNumber(current.rowIndex, 0, Math.max(filteredRows.length - 1, 0)),
-      colIndex: clampNumber(current.colIndex, 0, Math.max(activeColumns.length - 1, 0)),
+      colIndex: clampNumber(current.colIndex, selectable ? SELECTION_COL_INDEX : 0, Math.max(activeColumns.length - 1, 0)),
     }));
-  }, [activeColumns.length, filteredRows.length]);
+  }, [activeColumns.length, filteredRows.length, selectable]);
 
   useEffect(() => {
     if (insertDraft && (!inlineInsertEnabled || !rows.some((row) => row.id === insertDraft.afterRowId && canAddRow(row)))) {
@@ -215,7 +239,6 @@ export default function ExtractoTable({
     }
   }, [canAddRow, inlineInsertEnabled, insertDraft, rows]);
 
-  const selectable = Boolean(onSelectRow && onSelectAllRows && selectedRowIds);
   const gridTemplateColumns = `${selectable ? '48px ' : ''}${activeColumns.length > 0 ? activeColumns.map(getColumnTrack).join(' ') : '1fr'}`;
   const sheetWidth = activeColumns.reduce((total, column) => total + getColumnWidth(column), selectable ? 48 : 0);
   const sheetRootStyle = {
@@ -232,7 +255,7 @@ export default function ExtractoTable({
 
     const nextCell = {
       rowIndex: clampNumber(rowIndex, 0, filteredRows.length - 1),
-      colIndex: clampNumber(colIndex, 0, activeColumns.length - 1),
+      colIndex: clampNumber(colIndex, selectable ? SELECTION_COL_INDEX : 0, activeColumns.length - 1),
     };
 
     setFocusedCell(nextCell);
@@ -283,7 +306,7 @@ export default function ExtractoTable({
     const monto = parseEuropeanNumber(insertDraft.monto);
     const saldo = parseEuropeanNumber(insertDraft.saldo);
     if (!insertDraft.fecha || monto === null || saldo === null) {
-      setInsertError('Completa una fecha valida y usa formato 1.234,56 en Importe y Saldo.');
+      setInsertError('Completa una fecha válida y usa formato 1.234,56 en Importe y Saldo.');
       return;
     }
 
@@ -504,10 +527,15 @@ export default function ExtractoTable({
                   {isSortable ? (
                     <button type="button" onClick={() => onSort(column)}>
                       <span>{getColumnLabel(column)}</span>
-                      {sortBy === column ? <small>{sortDir === 'asc' ? 'asc' : 'desc'}</small> : null}
+                      {sortBy === column ? (
+                        <small>
+                          {/* El sentido lo anuncia aria-sort en la cabecera. */}
+                          {sortDir === 'asc' ? <ArrowUp aria-hidden="true" size={12} strokeWidth={2} /> : <ArrowDown aria-hidden="true" size={12} strokeWidth={2} />}
+                        </small>
+                      ) : null}
                     </button>
                   ) : (
-                    <span className="extracto-column-label" title="Esta columna no admite ordenacion global.">
+                    <span className="extracto-column-label" title="Esta columna no admite ordenación global.">
                       {getColumnLabel(column)}
                     </span>
                   )}
@@ -553,6 +581,8 @@ export default function ExtractoTable({
               {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                 const row = filteredRows[virtualRow.index];
                 const rowCanAdd = inlineInsertEnabled && canAddRow(row);
+                const isSelectionFocused =
+                  focusedCell.rowIndex === virtualRow.index && focusedCell.colIndex === SELECTION_COL_INDEX;
                 return (
                   <div
                     key={row.id}
@@ -569,7 +599,45 @@ export default function ExtractoTable({
                       role="row"
                       aria-rowindex={virtualRow.index + 3}
                     >
-                    {selectable ? <div className="cell" role="gridcell" aria-colindex={1}><input type="checkbox" aria-label={`Seleccionar movimiento ${row.fila_numero}`} checked={selectedRowIds!.has(row.id)} onChange={(event) => onSelectRow!(row.id, event.target.checked)} /></div> : null}
+                    {selectable ? (
+                      // La celda de seleccion entra en el tabIndex roving de la
+                      // rejilla (como la columna "Revisada"): solo es parada de
+                      // Tab la fila que tiene el foco, y el checkbox se alcanza
+                      // con Tab desde la celda o con Enter/F2.
+                      <div
+                        className="cell"
+                        role="gridcell"
+                        aria-colindex={1}
+                        aria-selected={isSelectionFocused}
+                        tabIndex={isSelectionFocused ? 0 : -1}
+                        ref={(node) => {
+                          const cellKey = getCellKey(virtualRow.index, SELECTION_COL_INDEX);
+                          if (node) {
+                            cellRefs.current.set(cellKey, node);
+                          } else {
+                            cellRefs.current.delete(cellKey);
+                          }
+                        }}
+                        onClick={(event) => {
+                          setFocusedCell({ rowIndex: virtualRow.index, colIndex: SELECTION_COL_INDEX });
+                          if (event.target === event.currentTarget) {
+                            event.currentTarget.focus();
+                          }
+                        }}
+                        onFocus={() => {
+                          setFocusedCell({ rowIndex: virtualRow.index, colIndex: SELECTION_COL_INDEX });
+                        }}
+                        onKeyDown={(event) => handleGridCellKeyDown(event, virtualRow.index, SELECTION_COL_INDEX)}
+                      >
+                        <input
+                          type="checkbox"
+                          tabIndex={isSelectionFocused ? 0 : -1}
+                          aria-label={`Seleccionar movimiento ${row.fila_numero}`}
+                          checked={selectedRowIds!.has(row.id)}
+                          onChange={(event) => onSelectRow!(row.id, event.target.checked)}
+                        />
+                      </div>
+                    ) : null}
                     {activeColumns.map((column, columnIndex) => {
                       const isFocusedCell =
                         focusedCell.rowIndex === virtualRow.index && focusedCell.colIndex === columnIndex;
@@ -612,8 +680,21 @@ export default function ExtractoTable({
                           canEditFlag: canEditCellCached(row, 'flagged'),
                           canEditFlagNote: canEditCellCached(row, 'flagged_nota'),
                           amountClassName: getAmountClassName(row, column),
-                          note: flagNotes[row.id] ?? row.flagged_nota ?? '',
-                          onNoteChange: (next) => setFlagNotes((prev) => ({ ...prev, [row.id]: next })),
+                          note: flagNotes[row.id]?.valor ?? row.flagged_nota ?? '',
+                          onNoteChange: (next) =>
+                            setFlagNotes((prev) => ({
+                              ...prev,
+                              [row.id]: crearBorradorNotaAlerta(row.flagged_nota, next, prev[row.id]?.base),
+                            })),
+                          onNoteDiscard: () =>
+                            setFlagNotes((prev) => {
+                              if (!(row.id in prev)) {
+                                return prev;
+                              }
+                              const next = { ...prev };
+                              delete next[row.id];
+                              return next;
+                            }),
                           onSaveCell,
                           onToggleCheck,
                           onToggleFlag,
@@ -774,6 +855,7 @@ function renderCell({
   amountClassName,
   note,
   onNoteChange,
+  onNoteDiscard,
   onSaveCell,
   onToggleCheck,
   onToggleFlag,
@@ -788,6 +870,7 @@ function renderCell({
   amountClassName: string;
   note: string;
   onNoteChange: (next: string) => void;
+  onNoteDiscard: () => void;
   onSaveCell: (row: Extracto, column: string, value: string) => Promise<void>;
   onToggleCheck: (row: Extracto, checked: boolean) => Promise<void>;
   onToggleFlag: (row: Extracto, flagged: boolean, nota?: string) => Promise<void>;
@@ -819,7 +902,9 @@ function renderCell({
           onChange={(e) => {
             const nextFlagged = e.target.checked;
             if (!nextFlagged) {
-              onNoteChange('');
+              // Al quitar la alerta no hay nada escrito que conservar: se
+              // descarta el borrador y manda la nota del servidor.
+              onNoteDiscard();
               void onToggleFlag(row, false, undefined);
               return;
             }

@@ -179,11 +179,18 @@ export default function PapeleraPage() {
   // respuesta vieja no debe pisar la nueva ni apagar su estado de carga.
   const secuenciaRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
 
-  const load = async () => {
+  // Fila que se acaba de restaurar: al desaparecer de la lista hay que dejar el
+  // foco en un destino estable de la pagina y no en el body.
+  const filaRestauradaRef = useRef<string | null>(null);
+  const destinoFocoRef = useRef<HTMLDivElement | null>(null);
+
+  // `mensaje` es el texto que la accion en curso quiere dejar en pantalla (por
+  // ejemplo, "restaurado correctamente"): la recarga no puede borrarlo.
+  const load = async (mensaje: string | null = null) => {
     const secuencia = secuenciaRef.current.siguiente();
     setLoading(true);
     setError(null);
-    setMessage(null);
+    setMessage(mensaje);
     try {
       const resultado = await fetchPapelera(tab, page);
       if (!secuenciaRef.current.esActual(secuencia)) {
@@ -213,8 +220,8 @@ export default function PapeleraPage() {
     setMessage(null);
     try {
       await api.post(`${restorePaths[tab]}/${id}/restaurar`);
-      setMessage(`${singularLabels[tab]} restaurado correctamente.`);
-      await load();
+      filaRestauradaRef.current = id;
+      await load(`${singularLabels[tab]} restaurado correctamente.`);
     } catch (err) {
       setError(extractErrorMessage(err, 'No se pudo restaurar.'));
     } finally {
@@ -227,6 +234,25 @@ export default function PapeleraPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- depende del tab activo y de la pagina
   }, [tab, page]);
 
+  // Al desaparecer la fila restaurada, el boton que tenia el foco ya no existe:
+  // si el foco se queda en el body, lo llevamos al contenedor de la tabla.
+  useEffect(() => {
+    const restaurada = filaRestauradaRef.current;
+    if (!restaurada || loading) {
+      return;
+    }
+
+    filaRestauradaRef.current = null;
+    if (rows.some((row) => row.id === restaurada)) {
+      return;
+    }
+
+    const activo = document.activeElement;
+    if (!activo || activo === document.body) {
+      destinoFocoRef.current?.focus();
+    }
+  }, [rows, loading]);
+
   return (
     <section className="trash-page page">
       <header className="trash-header page-header page-header--static">
@@ -236,12 +262,13 @@ export default function PapeleraPage() {
         </div>
       </header>
 
-      <div className="config-tabs">
+      <div className="config-tabs" role="group" aria-label="Tipos de elemento eliminado">
         {tabs.map((item) => (
           <button
             key={item.key}
             type="button"
             className={tab === item.key ? 'config-tab config-tab--active' : 'config-tab'}
+            aria-pressed={tab === item.key}
             onClick={() => {
               setPage(1);
               setTab(item.key);
@@ -253,9 +280,9 @@ export default function PapeleraPage() {
       </div>
 
       {error ? <p className="auth-error" role="alert">{error}</p> : null}
-      {message ? <p className="config-feedback">{message}</p> : null}
+      {message ? <p className="config-feedback" role="status">{message}</p> : null}
 
-      <div className="users-table-card">
+      <div className="users-table-card" ref={destinoFocoRef} tabIndex={-1} style={{ outline: 'none' }}>
         {loading ? <PageSkeleton variant="table" rows={5} columns={4} label={`Cargando ${title.toLowerCase()} eliminados...`} /> : null}
         {!loading && rows.length === 0 ? (
           <EmptyState

@@ -233,7 +233,8 @@ export default function ConciliacionPage() {
           params: { paisId: selectedPaisId || undefined },
         });
         if (!mounted) return;
-        const nextCuentas = data.cuentas ?? [];
+        // El contexto incluye tambien cuentas donde solo se confirman importaciones.
+        const nextCuentas = (data.cuentas ?? []).filter((cuenta) => cuenta.puede_importar);
         setCuentas(nextCuentas);
         cuentasRef.current = nextCuentas;
         const initialCuenta = nextCuentas[0]?.id ?? '';

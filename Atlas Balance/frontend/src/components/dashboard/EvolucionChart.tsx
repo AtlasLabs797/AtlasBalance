@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { DashboardChartColors, DashboardPuntoEvolucion } from '@/types';
+import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { formatCompactCurrency, formatCurrency, formatDate } from '@/utils/formatters';
 import { resolveChartColor } from '@/utils/chartColors';
 import { DashboardTooltip } from './DashboardTooltip';
@@ -49,6 +50,8 @@ export function EvolucionChart({
   variant = 'multiLine',
   xAxisMode = 'date',
 }: EvolucionChartProps) {
+  const reducedMotion = usePrefersReducedMotion();
+
   if (points.length === 0) {
     return <p className="dashboard-empty">No hay movimientos en este periodo.</p>;
   }
@@ -213,6 +216,7 @@ export function EvolucionChart({
             stroke={chartColors.ingresos}
             dot={false}
             strokeWidth={2.2}
+            isAnimationActive={!reducedMotion}
           />
           <Line
             type="monotone"
@@ -221,6 +225,7 @@ export function EvolucionChart({
             stroke={chartColors.egresos}
             dot={false}
             strokeWidth={2.2}
+            isAnimationActive={!reducedMotion}
           />
           <Line
             type="monotone"
@@ -229,6 +234,7 @@ export function EvolucionChart({
             stroke={chartColors.saldo}
             dot={false}
             strokeWidth={2.6}
+            isAnimationActive={!reducedMotion}
           />
         </LineChart>
       </ResponsiveContainer>

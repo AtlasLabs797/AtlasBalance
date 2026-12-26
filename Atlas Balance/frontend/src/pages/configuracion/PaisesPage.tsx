@@ -14,6 +14,7 @@ import api from '@/services/api';
 import { useAuthStore } from '@/stores/authStore';
 import type { Pais, PaginatedResponse } from '@/types';
 import { extractErrorMessage } from '@/utils/errorMessage';
+import { crearSecuenciaPeticion, type SecuenciaPeticion } from '@/utils/peticionSecuencial';
 
 interface PaisRow extends Pais {
   deleted_at: string | null;
@@ -63,7 +64,13 @@ export default function PaisesPage() {
 
   const invalidate = useInvalidateAfterMutation();
 
+  // Una respuesta que llega fuera de orden (el usuario cambia de filtro o de
+  // pagina mientras la peticion esta en vuelo) no debe pisar la vigente ni
+  // apagar su estado de carga.
+  const secuenciaPaisesRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+
   const loadPaises = async () => {
+    const secuencia = secuenciaPaisesRef.current.siguiente();
     setLoading(true);
     setError(null);
     try {
@@ -82,12 +89,20 @@ export default function PaisesPage() {
           sortDir: 'asc',
         },
       });
+      if (!secuenciaPaisesRef.current.esActual(secuencia)) {
+        return;
+      }
       setItems(data.data ?? []);
       setTotalPages(Math.max(data.total_pages ?? 1, 1));
     } catch (err) {
+      if (!secuenciaPaisesRef.current.esActual(secuencia)) {
+        return;
+      }
       setError(extractErrorMessage(err, 'No se pudieron cargar los países. Revisa la conexión con el servidor e inténtalo de nuevo.'));
     } finally {
-      setLoading(false);
+      if (secuenciaPaisesRef.current.esActual(secuencia)) {
+        setLoading(false);
+      }
     }
   };
 

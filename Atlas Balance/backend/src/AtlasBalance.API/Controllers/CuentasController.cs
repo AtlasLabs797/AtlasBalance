@@ -377,7 +377,7 @@ public sealed class CuentasController : ControllerBase
             plazo.Renovable = validation.PlazoFijo.Renovable;
             plazo.Notas = TextNormalization.NormalizeOptionalText(validation.PlazoFijo.Notas);
             plazo.FechaModificacion = DateTime.UtcNow;
-            if (plazo.Estado == EstadoPlazoFijo.VENCIDO && plazo.FechaVencimiento > DateOnly.FromDateTime(DateTime.UtcNow.Date))
+            if (plazo.Estado == EstadoPlazoFijo.VENCIDO && plazo.FechaVencimiento > FechasOperativas.HoyLocal())
             {
                 plazo.Estado = EstadoPlazoFijo.ACTIVO;
                 plazo.FechaUltimaNotificacion = null;

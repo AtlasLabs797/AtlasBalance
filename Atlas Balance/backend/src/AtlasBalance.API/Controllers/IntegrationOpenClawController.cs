@@ -918,7 +918,12 @@ public sealed class IntegrationOpenClawController : ControllerBase
             Timestamp = DateTime.UtcNow,
             IpAddress = HttpContext.Connection.RemoteIpAddress
         });
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        // AUDITORIAS no admite INSERT en contexto de integracion (42501). Lo unico
+        // pendiente de guardar aqui es esta fila, que escribe el propio servidor.
+        using (RlsDbCommandInterceptor.SystemContextScope.Enter())
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
 
         return Ok(IntegrationApiResponses.Success(new ResolverNombresResponse
         {

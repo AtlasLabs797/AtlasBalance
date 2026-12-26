@@ -63,8 +63,10 @@ public sealed partial class RowLevelSecurityTests
 
             if (!policyInstalled)
             {
-                // ConfirmarLoteAsync traga la causa (DbUpdateException) y responde 409 generico.
-                (await confirmar.Should().ThrowAsync<ImportacionException>()).Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+                // Un fallo de base de datos se distingue de un conflicto de filas (V-03.04).
+                var fallo = (await confirmar.Should().ThrowAsync<ImportacionException>()).Which;
+                fallo.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+                fallo.Code.Should().Be("importacion_error_base_datos");
                 await using var verifyDb = await OpenSystemAsync(runtimeConnection);
                 (await ExecuteScalarAsync<long>(verifyDb, $"""SELECT count(*) FROM "EXTRACTOS" WHERE cuenta_id = '{accountId}'""")).Should().Be(0, "el lote entero se pierde");
                 (await ExecuteScalarAsync<string>(verifyDb, $"""SELECT estado FROM "IMPORTACION_LOTES" WHERE id = '{lote.Lote.Id}'""")).Should().Be("error");
@@ -305,6 +307,7 @@ public sealed partial class RowLevelSecurityTests
             CuentaId = accountId,
             PuedeVerCuentas = true,
             PuedeImportar = importar,
+            PuedeAprobarImportaciones = importar,
             PuedeConciliar = conciliar
         });
         await db.SaveChangesAsync();

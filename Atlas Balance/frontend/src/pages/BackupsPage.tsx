@@ -22,6 +22,7 @@ import type {
 } from '@/types';
 import { extractErrorMessage } from '@/utils/errorMessage';
 import { formatBytes, formatDateTime } from '@/utils/formatters';
+import { crearSecuenciaPeticion, type SecuenciaPeticion } from '@/utils/peticionSecuencial';
 import { createPollLifecycle, type PollLifecycle } from '@/utils/pollLifecycle';
 import '@/styles/layout/routes/backups.css';
 
@@ -135,7 +136,7 @@ export default function BackupsPage() {
 
   const logout = useAuthStore((state) => state.logout);
 
-  const totalRowsText = useMemo(() => `${rows.length} copias en esta pagina`, [rows.length]);
+  const totalRowsText = useMemo(() => `${rows.length} copias en esta página`, [rows.length]);
   const latestSuccessfulBackup = useMemo(
     () => rows.find((row) => row.estado.toUpperCase() === 'SUCCESS') ?? null,
     [rows],
@@ -149,7 +150,15 @@ export default function BackupsPage() {
   const linkTerminalState = (linkStatus?.estado ?? '').toUpperCase();
   const linkCanRetry = linkTerminalState === 'FAILED' || linkTerminalState === 'EXPIRED';
 
+  // Una respuesta que llega fuera de orden (el usuario cambia de pagina o
+  // lanza otra carga mientras la peticion esta en vuelo) no debe pisar la
+  // vigente ni apagar su estado de carga.
+  const secuenciaRowsRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+  const secuenciaConfigRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+  const secuenciaDriveRef = useRef<SecuenciaPeticion>(crearSecuenciaPeticion());
+
   const fetchRows = useCallback(async () => {
+    const secuencia = secuenciaRowsRef.current.siguiente();
     setLoading(true);
     setError(null);
     try {
@@ -161,41 +170,67 @@ export default function BackupsPage() {
           sortDir: 'desc',
         },
       });
+      if (!secuenciaRowsRef.current.esActual(secuencia)) {
+        return;
+      }
       setRows(data.data ?? []);
       setTotalPages(Math.max(1, data.total_pages ?? 1));
     } catch (err) {
+      if (!secuenciaRowsRef.current.esActual(secuencia)) {
+        return;
+      }
       setError(extractErrorMessage(err, 'No se pudieron cargar las copias de seguridad.'));
       setRows([]);
       setTotalPages(1);
     } finally {
-      setLoading(false);
+      if (secuenciaRowsRef.current.esActual(secuencia)) {
+        setLoading(false);
+      }
     }
   }, [page, pageSize]);
 
   const fetchConfig = useCallback(async () => {
+    const secuencia = secuenciaConfigRef.current.siguiente();
     setConfigLoading(true);
     try {
       const { data } = await api.get<BackupConfig>('/backups/config');
+      if (!secuenciaConfigRef.current.esActual(secuencia)) {
+        return;
+      }
       setConfig(data);
       setDraft(createDraft(data));
     } catch (err) {
+      if (!secuenciaConfigRef.current.esActual(secuencia)) {
+        return;
+      }
       setError(extractErrorMessage(err, 'No se pudo cargar la configuración de copias.'));
     } finally {
-      setConfigLoading(false);
+      if (secuenciaConfigRef.current.esActual(secuencia)) {
+        setConfigLoading(false);
+      }
     }
   }, []);
 
   const fetchDriveFiles = useCallback(async () => {
     if (!driveConnected) return;
+    const secuencia = secuenciaDriveRef.current.siguiente();
     setDriveFilesLoading(true);
     try {
       const { data } = await api.get<{ data: GoogleDriveBackupFile[] }>('/backups/google-drive/files');
+      if (!secuenciaDriveRef.current.esActual(secuencia)) {
+        return;
+      }
       setDriveFiles(data.data ?? []);
     } catch (err) {
+      if (!secuenciaDriveRef.current.esActual(secuencia)) {
+        return;
+      }
       setError(extractErrorMessage(err, 'No se pudieron cargar las copias de Google Drive.'));
       setDriveFiles([]);
     } finally {
-      setDriveFilesLoading(false);
+      if (secuenciaDriveRef.current.esActual(secuencia)) {
+        setDriveFilesLoading(false);
+      }
     }
   }, [driveConnected]);
 
@@ -242,7 +277,7 @@ export default function BackupsPage() {
       setLinkStart(data);
       await fetchConfig();
     } catch (err) {
-      setError(extractErrorMessage(err, 'No se pudo iniciar la vinculacion con Google Drive.'));
+      setError(extractErrorMessage(err, 'No se pudo iniciar la vinculación con Google Drive.'));
       setCloudBusy(false);
     }
   };
@@ -443,7 +478,7 @@ export default function BackupsPage() {
         timer = window.setTimeout(poll, waitSeconds * 1000);
       } catch (err) {
         if (cancelled) return;
-        setError(extractErrorMessage(err, 'No se pudo completar la vinculacion con Google Drive.'));
+        setError(extractErrorMessage(err, 'No se pudo completar la vinculación con Google Drive.'));
         setCloudBusy(false);
       }
     };
@@ -541,7 +576,7 @@ export default function BackupsPage() {
 
               {draft.frequency === 'MONTHLY' ? (
                 <label className="config-field">
-                  <span>Dia del mes</span>
+                  <span>Día del mes</span>
                   <input
                     type="number"
                     min={1}
@@ -617,7 +652,7 @@ export default function BackupsPage() {
 
               <div className="backup-drive-state">
                 <p><strong>Cuenta:</strong> {config?.google_drive.account_email ?? 'Sin cuenta vinculada'}</p>
-                <p><strong>Cifrado:</strong> {config?.google_drive.encryption_key_configured ? 'Clave activa' : 'Se generara en la primera subida'}</p>
+                <p><strong>Cifrado:</strong> {config?.google_drive.encryption_key_configured ? 'Clave activa' : 'Se generará en la primera subida'}</p>
                 {config?.google_drive.last_error ? <p className="backup-drive-error">{config.google_drive.last_error}</p> : null}
               </div>
 
@@ -641,7 +676,7 @@ export default function BackupsPage() {
                   <span>Código</span>
                   <strong>{linkStart.user_code}</strong>
                   <a href={linkStart.verification_url} target="_blank" rel="noreferrer">{linkStart.verification_url}</a>
-                  <small>{linkStatus?.message ?? 'Esperando autorizacion de Google...'}</small>
+                  <small>{linkStatus?.message ?? 'Esperando autorización de Google...'}</small>
                 </div>
               ) : linkStatus?.message ? (
                 <div className="backup-link-box backup-link-box--status" role="status">
@@ -649,7 +684,7 @@ export default function BackupsPage() {
                   {linkCanRetry ? (
                     <button type="button" className="button-secondary" onClick={startDriveLink} disabled={!driveConfigured || cloudBusy}>
                       <Link2 size={17} aria-hidden="true" />
-                      Generar nuevo codigo
+                      Generar nuevo código
                     </button>
                   ) : null}
                 </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
 import Modal from '@/components/common/Modal';
@@ -33,6 +33,15 @@ interface DesgloseDraftLine {
   notas: string;
 }
 
+// Campo de una linea que la validacion local ha marcado como invalido.
+interface CampoInvalido {
+  index: number;
+  campo: 'tercero_nombre' | 'importe';
+}
+
+const ERROR_DESGLOSE_ID = 'desglose-modal-error';
+const fieldKey = (index: number, campo: CampoInvalido['campo']) => `${index}:${campo}`;
+
 function serializeDraft(lines: DesgloseDraftLine[]) {
   return JSON.stringify(lines.map((line) => ({
     id: line.id ?? null,
@@ -57,12 +66,15 @@ export default function DesgloseModal({
   const [draft, setDraft] = useState<DesgloseDraftLine[]>([]);
   const [initialDraftSignature, setInitialDraftSignature] = useState('[]');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [campoInvalido, setCampoInvalido] = useState<CampoInvalido | null>(null);
+  const fieldRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   useEffect(() => {
     if (!open) {
       setDraft([]);
       setInitialDraftSignature('[]');
       setLocalError(null);
+      setCampoInvalido(null);
       return;
     }
 
@@ -75,6 +87,7 @@ export default function DesgloseModal({
     setDraft(nextDraft);
     setInitialDraftSignature(serializeDraft(nextDraft));
     setLocalError(null);
+    setCampoInvalido(null);
   }, [data, open]);
 
   const draftTotal = useMemo(
@@ -91,7 +104,7 @@ export default function DesgloseModal({
     if (isDirty) {
       const discard = await confirm({
         title: 'Cerrar desglose',
-        message: 'Hay cambios sin guardar en el desglose. Si cierras ahora, se perderan.',
+        message: 'Hay cambios sin guardar en el desglose. Si cierras ahora, se perderán.',
         confirmLabel: 'Cerrar sin guardar',
         tone: 'reversible',
         cancelLabel: 'Seguir editando',
@@ -112,10 +125,27 @@ export default function DesgloseModal({
 
   const updateLine = (index: number, patch: Partial<DesgloseDraftLine>) => {
     setDraft((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
+    // La marca del campo cae en cuanto el valor vuelve a ser valido.
+    setCampoInvalido((current) => {
+      if (!current || current.index !== index) {
+        return current;
+      }
+      if (current.campo === 'tercero_nombre') {
+        return patch.tercero_nombre !== undefined && patch.tercero_nombre.trim() ? null : current;
+      }
+      if (patch.importe === undefined) {
+        return current;
+      }
+      const importe = parseEuropeanNumber(patch.importe);
+      return importe !== null && importe !== 0 ? null : current;
+    });
   };
 
   const removeLine = (index: number) => {
     setDraft((current) => current.filter((_, i) => i !== index));
+    // Al quitar una linea las siguientes cambian de indice: la marca dejaria de
+    // apuntar a su campo.
+    setCampoInvalido((current) => (current && current.index >= index ? null : current));
   };
 
   const save = async () => {
@@ -129,13 +159,17 @@ export default function DesgloseModal({
       const line = draft[index];
       const terceroNombre = line.tercero_nombre.trim();
       if (!terceroNombre) {
-        setLocalError(`La linea ${index + 1} necesita nombre.`);
+        setCampoInvalido({ index, campo: 'tercero_nombre' });
+        setLocalError(`La línea ${index + 1} necesita nombre.`);
+        fieldRefs.current.get(fieldKey(index, 'tercero_nombre'))?.focus();
         return;
       }
 
       const importe = parseEuropeanNumber(line.importe);
       if (importe === null || importe === 0) {
-        setLocalError(`La linea ${index + 1} necesita un importe distinto de cero.`);
+        setCampoInvalido({ index, campo: 'importe' });
+        setLocalError(`La línea ${index + 1} necesita un importe distinto de cero.`);
+        fieldRefs.current.get(fieldKey(index, 'importe'))?.focus();
         return;
       }
 
@@ -147,6 +181,7 @@ export default function DesgloseModal({
       });
     }
 
+    setCampoInvalido(null);
     setLocalError(null);
     await onSave(payload, data.version);
   };
@@ -185,8 +220,8 @@ export default function DesgloseModal({
           <PageSkeleton variant="table" rows={3} columns={4} label="Cargando desglose..." />
         ) : (
           <>
-            {(error || localError) ? <p className="auth-error" role="alert">{localError ?? error}</p> : null}
-            <div className="desglose-lines" role="table" aria-label="Lineas del desglose">
+            {(error || localError) ? <p id={ERROR_DESGLOSE_ID} className="auth-error" role="alert">{localError ?? error}</p> : null}
+            <div className="desglose-lines" role="table" aria-label="Líneas del desglose">
               <div className="desglose-line desglose-line--head" role="row">
                 <span role="columnheader">Persona</span>
                 <span role="columnheader">Importe</span>
@@ -194,16 +229,22 @@ export default function DesgloseModal({
                 <span role="columnheader">Acción</span>
               </div>
               {draft.length === 0 ? (
-                <p className="desglose-empty">Sin lineas de desglose.</p>
+                <p className="desglose-empty">Sin líneas de desglose.</p>
               ) : (
                 draft.map((line, index) => (
                   <div className="desglose-line" role="row" key={line.id ?? `new-${index}`}>
                     <label className="desglose-field">
                       <span>Persona</span>
                       <input
+                        ref={(node) => {
+                          if (node) fieldRefs.current.set(fieldKey(index, 'tercero_nombre'), node);
+                          else fieldRefs.current.delete(fieldKey(index, 'tercero_nombre'));
+                        }}
                         value={line.tercero_nombre}
                         disabled={!canEdit || saving}
-                        aria-label={`Persona de la linea ${index + 1}`}
+                        aria-label={`Persona de la línea ${index + 1}`}
+                        aria-invalid={campoInvalido?.index === index && campoInvalido.campo === 'tercero_nombre' ? true : undefined}
+                        aria-describedby={campoInvalido?.index === index && campoInvalido.campo === 'tercero_nombre' ? ERROR_DESGLOSE_ID : undefined}
                         placeholder="Persona"
                         onChange={(event) => updateLine(index, { tercero_nombre: event.target.value })}
                       />
@@ -211,9 +252,15 @@ export default function DesgloseModal({
                     <label className="desglose-field">
                       <span>Importe</span>
                       <input
+                        ref={(node) => {
+                          if (node) fieldRefs.current.set(fieldKey(index, 'importe'), node);
+                          else fieldRefs.current.delete(fieldKey(index, 'importe'));
+                        }}
                         value={line.importe}
                         disabled={!canEdit || saving}
-                        aria-label={`Importe de la linea ${index + 1}`}
+                        aria-label={`Importe de la línea ${index + 1}`}
+                        aria-invalid={campoInvalido?.index === index && campoInvalido.campo === 'importe' ? true : undefined}
+                        aria-describedby={campoInvalido?.index === index && campoInvalido.campo === 'importe' ? ERROR_DESGLOSE_ID : undefined}
                         placeholder="Importe"
                         inputMode="decimal"
                         onChange={(event) => updateLine(index, { importe: event.target.value })}
@@ -224,7 +271,7 @@ export default function DesgloseModal({
                       <input
                         value={line.notas}
                         disabled={!canEdit || saving}
-                        aria-label={`Notas de la linea ${index + 1}`}
+                        aria-label={`Notas de la línea ${index + 1}`}
                         placeholder="Notas"
                         onChange={(event) => updateLine(index, { notas: event.target.value })}
                       />
@@ -233,8 +280,8 @@ export default function DesgloseModal({
                       type="button"
                       className="desglose-icon-button"
                       disabled={!canEdit || saving}
-                      title="Eliminar linea"
-                      aria-label={`Eliminar linea ${index + 1}`}
+                      title="Eliminar línea"
+                      aria-label={`Eliminar línea ${index + 1}`}
                       onClick={() => removeLine(index)}
                     >
                       <Trash2 size={16} aria-hidden="true" />

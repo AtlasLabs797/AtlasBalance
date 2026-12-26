@@ -1,3 +1,43 @@
+# 2026-12-26 - V-03.04 - Descartar importaciones pendientes
+
+- Trabajo: peticion del usuario. Boton "Descartar" en "Pendientes" y en el lote abierto. Lo puede usar quien confirma en esa cuenta o quien preparo el lote, si sigue pudiendo importar en ella. No borra nada: el lote queda en el historial como `descartado` y no se puede confirmar.
+- Archivos: backend `Migrations/20261226120000_AddEstadoDescartadoImportacionLotes.cs` (nuevo), `Services/ImportacionService`, `Controllers/ImportacionController`, comentario en `Jobs/LimpiezaImportacionLotesJob`, pruebas `ImportacionServiceTests` y `RowLevelSecurityImportacionPermisosTests`; frontend `components/importacion/LotesPendientes.tsx`, `pages/ImportacionPage.tsx`, `styles/layout/routes/importacion.css` y `e2e/visual/accesibilidad.spec.ts`; `SPEC.md`.
+- Verificacion: `AtlasBalance.API.Tests` 1494/1494 (con PostgreSQL en Docker), `npm run test:unit` 368/368, lint y build OK. `e2e/visual` (API simulada): 49 correctas, 1 omitida que ya lo estaba y 1 fallo (botones cortados en movil); corregido el ancho de la tabla, se repitieron solo las 4 pruebas de importacion: 4/4.
+- Decisiones visuales: en movil los dos botones van apilados; confirmacion en ambar, como "Revertir".
+- Pendientes: sin prueba en la aplicacion real.
+
+# 2026-12-26 - V-03.04 - Importar y confirmar importaciones, permisos separados
+
+- Trabajo: decision del usuario. "Importar extractos" solo prepara el lote; "Confirmar importaciones" (antes "Aprobar importaciones") solo lo confirma; con las dos casillas, ambas cosas. Pestana "Pendientes" en Importacion para quien confirma.
+- Archivos: backend `Migrations/20261226110000_AllowImportApproverRlsWrites.cs` (nuevo), `Services/UserAccessService`, `Services/ImportacionService`, `Controllers/ImportacionController`, `DTOs/ImportacionDtos`, pruebas `RowLevelSecurityImportacionPermisosTests` (nuevo), `ImportacionServiceTests`, `PermisosLote6Tests`, `RowLevelSecurityAdminNotificationTests`; frontend `components/importacion/LotesPendientes.tsx` (nuevo), `pages/ImportacionPage.tsx`, `pages/ConciliacionPage.tsx`, `components/usuarios/UsuarioModal.tsx`, `types/index.ts` y `e2e/visual/`.
+- Verificacion: `AtlasBalance.API.Tests` 1488/1488 (con PostgreSQL en Docker), `npm run test:unit` 368/368, lint y build OK. `e2e/visual` (API simulada): 50 correctas y 1 omitida que ya lo estaba; las pruebas de importacion usan un empleado, no un administrador.
+- Decisiones visuales: en "Pendientes" la accion va en la segunda columna para que se vea en movil sin desplazar la tabla. Quien solo importa ve las casillas de las filas desactivadas y un aviso de lote guardado.
+- Pendientes: revisar los usuarios que solo tengan "Importar extractos" al actualizar. Sin prueba en la aplicacion real.
+
+# 2026-12-26 - V-03.04 - Cuentas inactivas fuera de los totales y plazos vencidos en Alertas
+
+- Trabajo: decisiones del usuario tras la revision integral. Las cuentas inactivas no suman en el dashboard; el correo de plazo vencido sale una sola vez; los plazos vencidos aparecen en Alertas, campana y aviso flotante. De paso, guardar una cuenta refresca dashboard y alertas, y el menu de la campana ya no se corta en movil.
+- Archivos: backend `Services/DashboardService`, `Services/PlazoFijoService`, `Services/AlertaService`, `DTOs/AlertasDtos` y pruebas; frontend `utils/alertasActivas.ts` (nuevo), `stores/alertasStore.ts`, `components/layout/AlertBanner.tsx`, `components/layout/AlertBell.tsx`, `pages/AlertasPage.tsx`, `pages/CuentasPage.tsx`, `pages/DashboardTitularPage.tsx`, `queries/invalidation.ts`, `styles/layout/shell.css`, `package.json`, `tests/alertasActivas.test.ts` (nuevo) y `e2e/visual/`.
+- Verificacion: `AtlasBalance.API.Tests` 1481/1481 (con PostgreSQL en Docker), `npm run test:unit` 368/368, lint y build OK, `e2e/visual` 46 correctas y 1 omitida que ya lo estaba (API simulada).
+- Decisiones visuales: la pagina pasa a llamarse "Alertas"; un plazo vencido va en ambar y el rojo se reserva a cuentas en negativo.
+- Pendientes: el permiso "Aprobar importaciones", resuelto en la entrada de arriba. Sin prueba en la aplicacion real.
+
+# 2026-12-26 - V-03.04 - Revision integral de backend y frontend
+
+- Trabajo: auditoria completa con correccion de los fallos confirmados. MiniMax M4 hizo la auditoria inicial y cuatro lotes de correcciones; Claude reprodujo los fallos de RLS, escribio la migracion, reviso cada diff, corrigio lo que las pruebas destaparon y verifico el conjunto. Detalle por fallo en `LOG_ERRORES_INCIDENCIAS.md`.
+  1. RLS: quitar lineas de desglose fallaba para todos los roles (latente en columnas extra); auditoria de 401/403 anonimos e integracion.
+  2. Backend: invalidacion de cache, dia operativo local, confirmacion de lotes, copias en Google Drive, correo de plazos fijos, sugerencias de conciliacion, guardarrail de autorizacion.
+  3. Frontend: desplazamiento en movil, posicion del aviso de saldo, borradores y mensajes que se perdian, respuestas fuera de orden, accesibilidad y textos.
+  4. Dependencias: `npm audit` pasa de 3 vulnerabilidades (1 alta) a 0.
+- Archivos: backend `Migrations/20261226100000_FixSoftDeleteHijosExtractoRls.cs` (nuevo), `Data/` (`AuditSaveChangesInterceptor`, `DashboardCacheInvalidationInterceptor`), `Middleware/SecurityAuditMiddleware`, `Controllers/` (`CuentasController`, `IntegrationOpenClawController`), `DTOs/DashboardDtos`, `Jobs/PlazoFijoVencimientoJob`, `Services/` (`BackupService`, `ConciliacionService`, `DashboardService`, `EmailService`, `GoogleDriveBackupService`, `ImportacionService`, `PlazoFijoService`) y sus pruebas; frontend `styles/layout/shell.css`, `hooks/` (`useDialogFocus`, `usePrefersReducedMotion` nuevo), `components/` (layout, extractos, usuarios, dashboard, ia), 13 paginas, `queries/invalidation.ts`, `utils/`, `types/`, `package.json`, `package-lock.json`, seis archivos de prueba nuevos y `e2e/visual/accesibilidad.spec.ts`; documentacion de esta carpeta.
+- Verificacion:
+  - Backend: `AtlasBalance.API.Tests` 1478/1478 (con Docker/Testcontainers) y `AtlasBalance.Caching.Tests` 13/13.
+  - Frontend: `npm run lint` OK, `npm run test:unit` 365/365, `npm run build` OK, `npm audit` 0.
+  - Navegador (Playwright, API simulada): `e2e/visual` 44 correctas y 1 omitida que ya lo estaba; capturas revisadas en claro, oscuro y 390 px.
+  - Sin prueba en la aplicacion real con backend y datos.
+- Decisiones visuales: aviso de saldo flotante abajo a la izquierda (cambia la posicion elegida en V-03.02); iconos de flecha en lugar de "asc"/"desc" en las cabeceras ordenables. Sin cambios de color ni tipografia.
+- Pendientes: decisiones de producto y menores anotados en `REGISTRO_BUGS.md`; el soft delete de `REVISION_EXTRACTO_ESTADOS` sigue latente. Pendientes de diseno: probar en un movil fisico.
+
 # 2026-12-26 - V-03.04 - Inicio de version
 
 - Trabajo: inicio de V-03.04 desde `main` (commit `4ea5433`) y alineacion de las fuentes de version y de la configuracion de release.

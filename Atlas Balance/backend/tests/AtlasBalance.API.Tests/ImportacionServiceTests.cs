@@ -6,6 +6,7 @@ using AtlasBalance.API.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 using Xunit;
 
 namespace AtlasBalance.API.Tests;
@@ -118,7 +119,8 @@ public class ImportacionServiceTests
         {
             Id = Guid.NewGuid(),
             UsuarioId = userId,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -228,7 +230,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -294,7 +297,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -335,7 +339,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -378,7 +383,8 @@ public class ImportacionServiceTests
             Id = Guid.NewGuid(),
             UsuarioId = userId,
             CuentaId = cuenta.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -424,7 +430,8 @@ public class ImportacionServiceTests
             Id = Guid.NewGuid(),
             UsuarioId = userId,
             CuentaId = cuenta.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -474,7 +481,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -531,7 +539,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -589,7 +598,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -637,7 +647,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -695,7 +706,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -749,7 +761,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -798,7 +811,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -857,7 +871,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -923,7 +938,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -971,7 +987,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -1057,7 +1074,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -1150,7 +1168,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -2002,7 +2021,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -2073,7 +2093,8 @@ public class ImportacionServiceTests
             UsuarioId = userId,
             CuentaId = cuenta.Id,
             TitularId = titular.Id,
-            PuedeImportar = true
+            PuedeImportar = true,
+            PuedeAprobarImportaciones = true
         });
         await db.SaveChangesAsync();
 
@@ -2541,6 +2562,106 @@ public class ImportacionServiceTests
         return (indice, valida, datos, informativa);
     }
 
+    // V-03.04: preparar y confirmar son permisos independientes.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Importar_Y_Confirmar_Son_Permisos_Independientes(bool importar, bool aprobar)
+    {
+        await using var db = BuildDbContext();
+        var (creadorId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var userId = Guid.NewGuid();
+        db.PermisosUsuario.Add(new PermisoUsuario { Id = Guid.NewGuid(), UsuarioId = userId, CuentaId = cuentaId, PuedeImportar = importar, PuedeAprobarImportaciones = aprobar });
+        await db.SaveChangesAsync();
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var rol = RolUsuario.EMPLEADO.ToString();
+        var http = new DefaultHttpContext();
+        var crear = new ImportacionLoteCrearRequest { CuentaId = cuentaId, RawData = "22/04/2026\tMovimiento\t100\t500", Separador = "tab", Mapeo = DefaultMapeo() };
+        var ajeno = await service.CrearLoteAsync(creadorId, rol, crear, http, CancellationToken.None);
+
+        var contexto = (await service.GetContextoAsync(userId, rol, null, CancellationToken.None)).Cuentas.Single();
+        contexto.PuedeImportar.Should().Be(importar);
+        contexto.PuedeAprobarImportaciones.Should().Be(aprobar);
+
+        // La bandeja solo ofrece lotes que el usuario puede confirmar.
+        var pendientes = await service.ListarLotesPendientesAsync(userId, rol, null, 1, 20, CancellationToken.None);
+        pendientes.Data.Select(x => x.Id).Should().Equal(aprobar ? [ajeno.Lote.Id] : []);
+
+        var directo = async () => await service.ConfirmarAsync(userId, rol, new ImportacionConfirmarRequest { CuentaId = cuentaId, RawData = "23/04/2026\tDirecto\t100\t600", Separador = "tab", Mapeo = DefaultMapeo(), FilasAImportar = [1] }, http, CancellationToken.None);
+        if (!(importar && aprobar))
+        {
+            (await directo.Should().ThrowAsync<ImportacionException>()).Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        }
+
+        var preparar = async () => await service.CrearLoteAsync(userId, rol, crear, http, CancellationToken.None);
+        if (importar)
+        {
+            await preparar.Should().NotThrowAsync();
+        }
+        else
+        {
+            (await preparar.Should().ThrowAsync<ImportacionException>()).Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        }
+
+        var confirmar = async () => await service.ConfirmarLoteAsync(userId, rol, ajeno.Lote.Id, new ImportacionLoteConfirmarRequest { AceptaAdvertencias = true }, http, CancellationToken.None);
+        if (aprobar)
+        {
+            (await confirmar()).FilasImportadas.Should().Be(1);
+            (await service.ListarLotesPendientesAsync(userId, rol, null, 1, 20, CancellationToken.None)).Data
+                .Should().NotContain(x => x.Id == ajeno.Lote.Id, "un lote confirmado ya no esta pendiente");
+        }
+        else
+        {
+            var error = (await confirmar.Should().ThrowAsync<ImportacionException>()).Which;
+            error.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+            error.Message.Should().Contain("confirmar importaciones");
+            (await db.Extractos.CountAsync()).Should().Be(0);
+        }
+    }
+
+    // V-03.04: descarta quien confirma o quien preparo el lote (si aun puede importar).
+    [Theory]
+    [InlineData(true, false, true, true)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, true)]
+    [InlineData(false, false, true, false)]
+    public async Task DescartarLoteAsync_Exige_Confirmar_O_Ser_El_Autor(bool importar, bool aprobar, bool propio, bool permitido)
+    {
+        await using var db = BuildDbContext();
+        var (autorId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var rol = RolUsuario.EMPLEADO.ToString();
+        var http = new DefaultHttpContext();
+        var lote = (await service.CrearLoteAsync(autorId, rol, new ImportacionLoteCrearRequest { CuentaId = cuentaId, RawData = "22/04/2026\tMovimiento\t100\t500", Separador = "tab", Mapeo = DefaultMapeo() }, http, CancellationToken.None)).Lote;
+
+        var userId = propio ? autorId : Guid.NewGuid();
+        db.PermisosUsuario.RemoveRange(db.PermisosUsuario.Where(p => p.UsuarioId == userId));
+        db.PermisosUsuario.Add(new PermisoUsuario { Id = Guid.NewGuid(), UsuarioId = userId, CuentaId = cuentaId, PuedeVerCuentas = true, PuedeImportar = importar, PuedeAprobarImportaciones = aprobar });
+        await db.SaveChangesAsync();
+        // Servicio nuevo: sin el alcance de permisos en cache.
+        service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+
+        var descartar = async () => await service.DescartarLoteAsync(userId, rol, lote.Id, http, CancellationToken.None);
+        if (!permitido)
+        {
+            (await descartar.Should().ThrowAsync<ImportacionException>()).Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+            (await db.ImportacionLotes.SingleAsync()).Estado.Should().Be("validado");
+            return;
+        }
+
+        (await descartar()).Estado.Should().Be("descartado");
+        (await descartar.Should().ThrowAsync<ImportacionException>()).Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        (await db.Auditorias.AnyAsync(a => a.TipoAccion == "importacion_lote_descartado" && a.EntidadId == lote.Id)).Should().BeTrue();
+
+        // Un lote descartado sale de pendientes y ya no se puede confirmar.
+        var admin = RolUsuario.ADMIN.ToString();
+        (await service.ListarLotesPendientesAsync(Guid.NewGuid(), admin, null, 1, 20, CancellationToken.None)).Data.Should().BeEmpty();
+        var confirmar = async () => await service.ConfirmarLoteAsync(Guid.NewGuid(), admin, lote.Id, new ImportacionLoteConfirmarRequest(), http, CancellationToken.None);
+        (await confirmar.Should().ThrowAsync<ImportacionException>()).Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        (await db.Extractos.CountAsync()).Should().Be(0);
+    }
+
     private static async Task<(Guid UserId, Guid CuentaId)> SeedImportableCuentaAsync(AppDbContext db, bool puedeEliminarLineas = false)
     {
         var userId = Guid.NewGuid();
@@ -2701,6 +2822,230 @@ public class ImportacionServiceTests
             CancellationToken.None);
 
         confirmacion.FilasImportadas.Should().Be(1);
+    }
+
+    // -----------------------------------------------------------------------
+    // V-03.04: TruncarContenidoOriginal recontaba y copiaba la cadena entera
+    // por cada caracter quitado (O(n^2)): con un fichero de 5 MB la peticion
+    // se colgaba.
+    // -----------------------------------------------------------------------
+
+    [Fact]
+    public void TruncarContenidoOriginal_Should_Return_Short_Content_Untouched()
+    {
+        ImportacionService.TruncarContenidoOriginal("01/04/2026\tVenta\t100\t100").Should()
+            .Be("01/04/2026\tVenta\t100\t100");
+    }
+
+    [Fact]
+    public void TruncarContenidoOriginal_Should_Truncate_A_5MB_Ascii_Input_Quickly()
+    {
+        AssertTruncadoValido(new string('a', 5 * 1024 * 1024));
+    }
+
+    [Fact]
+    public void TruncarContenidoOriginal_Should_Truncate_A_5MB_Input_With_Accents_And_Emojis_Without_Leaving_Lone_Surrogates()
+    {
+        var fila = "Añadido 💰 pago\r\n";
+        var raw = string.Concat(Enumerable.Repeat(fila, (5 * 1024 * 1024) / 20));
+
+        AssertTruncadoValido(raw);
+    }
+
+    private static void AssertTruncadoValido(string raw)
+    {
+        var cronometro = System.Diagnostics.Stopwatch.StartNew();
+        var resultado = ImportacionService.TruncarContenidoOriginal(raw);
+        cronometro.Stop();
+
+        cronometro.Elapsed.Should().BeLessThan(
+            TimeSpan.FromSeconds(10),
+            "el truncado no puede recorrer el fichero entero por cada caracter quitado");
+
+        const string sufijo = "... [truncado a 2048 bytes; ver hash en Notas]";
+        resultado.Should().EndWith(sufijo);
+
+        var contenido = resultado[..^sufijo.Length];
+        System.Text.Encoding.UTF8.GetByteCount(contenido).Should().BeLessThanOrEqualTo(2048);
+        contenido.Should().NotBeEmpty();
+
+        for (var i = 0; i < contenido.Length; i++)
+        {
+            var caracter = contenido[i];
+            if (char.IsHighSurrogate(caracter))
+            {
+                (i + 1 < contenido.Length && char.IsLowSurrogate(contenido[i + 1])).Should()
+                    .BeTrue("no puede quedar un subrogado alto suelto");
+                i++;
+            }
+            else
+            {
+                char.IsLowSurrogate(caracter).Should().BeFalse("no puede quedar un subrogado bajo suelto");
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // V-03.04: clasificacion de los fallos al confirmar un lote. Un error
+    // interno de la base de datos ya no se responde como si el culpable fuera
+    // el fichero del usuario (409 generico).
+    // -----------------------------------------------------------------------
+
+    [Fact]
+    public void EsErrorDeBaseDeDatos_Should_Ignore_Unique_Violations()
+    {
+        var postgres = new PostgresException(
+            "duplicate key value violates unique constraint",
+            "ERROR",
+            "ERROR",
+            PostgresErrorCodes.UniqueViolation);
+
+        ImportacionService.EsErrorDeBaseDeDatos(new DbUpdateException("23505", postgres)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void EsErrorDeBaseDeDatos_Should_Detect_Internal_Postgres_And_Npgsql_Errors()
+    {
+        var postgres = new PostgresException("internal error", "FATAL", "FATAL", "XX000");
+
+        ImportacionService.EsErrorDeBaseDeDatos(new DbUpdateException("fallo", postgres)).Should().BeTrue();
+        ImportacionService.EsErrorDeBaseDeDatos(new NpgsqlException("sin conexion")).Should().BeTrue();
+        ImportacionService.EsErrorDeBaseDeDatos(new InvalidOperationException("otra causa")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ConfirmarLoteAsync_Should_Not_Mark_The_Lote_As_Error_When_The_Request_Is_Cancelled()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var loteId = await CrearLoteDePruebaAsync(db, userId, cuentaId);
+
+        using var cts = new CancellationTokenSource();
+        var service = new ImportacionService(
+            db,
+            new ThrowingAuditService(new OperationCanceledException(cts.Token), cts),
+            TestUserAccess.Create(db));
+
+        var act = () => service.ConfirmarLoteAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            loteId,
+            new ImportacionLoteConfirmarRequest(),
+            new DefaultHttpContext(),
+            cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+
+        // El lote se queda en su estado previo: se puede reconfirmar.
+        var reloaded = await db.ImportacionLotes.AsNoTracking().FirstAsync(x => x.Id == loteId);
+        reloaded.Estado.Should().Be("validado");
+        reloaded.Notas.Should().NotContain("Confirmacion fallida");
+    }
+
+    [Fact]
+    public async Task ConfirmarLoteAsync_Should_Return_500_When_The_Failure_Is_A_Database_Error()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var loteId = await CrearLoteDePruebaAsync(db, userId, cuentaId);
+
+        var postgres = new PostgresException("internal error", "FATAL", "FATAL", "XX000");
+        var service = new ImportacionService(
+            db,
+            new ThrowingAuditService(new DbUpdateException("fallo", postgres)),
+            TestUserAccess.Create(db));
+
+        var act = () => service.ConfirmarLoteAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            loteId,
+            new ImportacionLoteConfirmarRequest(),
+            new DefaultHttpContext(),
+            CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<ImportacionException>();
+        ex.Which.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+        ex.Which.Code.Should().Be("importacion_error_base_datos");
+        ex.Which.Message.Should().Contain("No se ha aplicado ningún cambio y tus filas no son la causa");
+
+        var reloaded = await db.ImportacionLotes.AsNoTracking().FirstAsync(x => x.Id == loteId);
+        reloaded.Estado.Should().Be("error");
+    }
+
+    [Fact]
+    public async Task ConfirmarLoteAsync_Should_Keep_409_For_Any_Other_Failure()
+    {
+        await using var db = BuildDbContext();
+        var (userId, cuentaId) = await SeedImportableCuentaAsync(db);
+        var loteId = await CrearLoteDePruebaAsync(db, userId, cuentaId);
+
+        var service = new ImportacionService(
+            db,
+            new ThrowingAuditService(new InvalidOperationException("fallo no relacionado con la base de datos")),
+            TestUserAccess.Create(db));
+
+        var act = () => service.ConfirmarLoteAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            loteId,
+            new ImportacionLoteConfirmarRequest(),
+            new DefaultHttpContext(),
+            CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<ImportacionException>();
+        ex.Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        ex.Which.Code.Should().BeNull();
+
+        var reloaded = await db.ImportacionLotes.AsNoTracking().FirstAsync(x => x.Id == loteId);
+        reloaded.Estado.Should().Be("error");
+    }
+
+    private static async Task<Guid> CrearLoteDePruebaAsync(AppDbContext db, Guid userId, Guid cuentaId)
+    {
+        var service = new ImportacionService(db, TestAuditService.Create(db), TestUserAccess.Create(db));
+        var lote = await service.CrearLoteAsync(
+            userId,
+            RolUsuario.EMPLEADO.ToString(),
+            new ImportacionLoteCrearRequest
+            {
+                CuentaId = cuentaId,
+                RawData = "01/04/2026\tIngreso cliente\t100\t100",
+                Separador = "tab",
+                Mapeo = DefaultMapeo()
+            },
+            new DefaultHttpContext(),
+            CancellationToken.None);
+
+        return lote.Lote.Id;
+    }
+
+    /// <summary>
+    /// Simula un fallo en mitad de la confirmacion. Si se le pasa un
+    /// CancellationTokenSource, lo cancela antes de lanzar: es el caso de la
+    /// peticion abortada.
+    /// </summary>
+    private sealed class ThrowingAuditService : IAuditService
+    {
+        private readonly Exception _exception;
+        private readonly CancellationTokenSource? _cts;
+
+        public ThrowingAuditService(Exception exception, CancellationTokenSource? cts = null)
+        {
+            _exception = exception;
+            _cts = cts;
+        }
+
+        public Task LogAsync(Guid? usuarioId, string tipoAccion, string? entidadTipo, Guid? entidadId, HttpContext httpContext, string? detallesJson, CancellationToken cancellationToken)
+        {
+            _cts?.Cancel();
+            throw _exception;
+        }
+
+        public Task LogAsync(Guid? usuarioId, string tipoAccion, string? entidadTipo, Guid? entidadId, string? ipAddress, string? detallesJson, CancellationToken cancellationToken)
+        {
+            _cts?.Cancel();
+            throw _exception;
+        }
     }
 
     private static MapeoColumnasRequest DefaultMapeo() =>

@@ -264,13 +264,20 @@ public sealed class ConciliacionService : IConciliacionService
 
         var movimientosQuery = (await ApplyCuentaScopeAsync(_dbContext.MovimientosEsperados, usuarioId, rol, soloPuedeConciliar: true, cancellationToken))
             .Where(x => x.Estado == "pendiente" || x.Estado == "sugerida");
+        // V-03.04: el lote sin CuentaId incluia cuentas INACTIVAS que la ruta
+        // con CuentaId descarta en EnsureCuentaPermitidaAsync. Mismo filtro que
+        // los listados.
+        var cuentasActivas = CuentasActivasIds(rol);
+        movimientosQuery = movimientosQuery.Where(x => cuentasActivas.Contains(x.CuentaId));
         if (request.CuentaId.HasValue)
         {
             movimientosQuery = movimientosQuery.Where(x => x.CuentaId == request.CuentaId.Value);
         }
 
+        // B-15: desempate estable por clave primaria antes del recorte.
         var movimientos = await movimientosQuery
             .OrderBy(x => x.FechaEsperada)
+            .ThenBy(x => x.Id)
             .Take(1000)
             .ToListAsync(cancellationToken);
         if (movimientos.Count == 0)

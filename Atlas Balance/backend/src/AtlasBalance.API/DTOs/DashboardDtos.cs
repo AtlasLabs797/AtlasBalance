@@ -111,6 +111,9 @@ public sealed class DashboardEvolucionResponse
     public decimal InmovilizadoInicioPeriodo { get; set; }
     public decimal IngresosAnterior { get; set; }
     public decimal EgresosAnterior { get; set; }
+    // Lote 5 (B-1): codigos de divisa que no tienen tipo de cambio utilizable
+    // hacia la divisa principal. Esas divisas no aportan al total convertido.
+    public IReadOnlyList<string> DivisasSinTipoCambio { get; set; } = [];
     public IReadOnlyList<DashboardPuntoEvolucionResponse> Puntos { get; set; } = [];
 }
 

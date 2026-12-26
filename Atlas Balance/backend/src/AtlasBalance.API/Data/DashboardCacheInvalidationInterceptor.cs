@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AtlasBalance.API.Caching;
 using AtlasBalance.API.Models;
 using AtlasBalance.API.Services;
@@ -84,6 +85,12 @@ public sealed class DashboardCacheInvalidationInterceptor : SaveChangesIntercept
     private readonly IDashboardCacheInvalidator _invalidator;
     private readonly ICacheService _cacheService;
 
+    // Lo que hay que invalidar se decide en SavingChanges y se aplica en
+    // SavedChanges. El estado pendiente va por contexto (no por instancia del
+    // interceptor) porque una misma instancia puede estar registrada en varios
+    // DbContext.
+    private static readonly ConditionalWeakTable<DbContext, PendingInvalidation> Pendientes = new();
+
     public DashboardCacheInvalidationInterceptor(
         IDashboardCacheInvalidator invalidator,
         ICacheService cacheService)
@@ -92,11 +99,20 @@ public sealed class DashboardCacheInvalidationInterceptor : SaveChangesIntercept
         _cacheService = cacheService;
     }
 
+    public override InterceptionResult<int> SavingChanges(
+        DbContextEventData eventData,
+        InterceptionResult<int> result)
+    {
+        Capture(eventData);
+        return base.SavingChanges(eventData, result);
+    }
+
     public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
         DbContextEventData eventData,
         InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
+        Capture(eventData);
         return base.SavingChangesAsync(eventData, result, cancellationToken);
     }
 
@@ -105,26 +121,58 @@ public sealed class DashboardCacheInvalidationInterceptor : SaveChangesIntercept
         int result,
         CancellationToken cancellationToken = default)
     {
-        if (eventData.Context is AppDbContext dbContext && result > 0)
-        {
-            Invalidate(dbContext);
-        }
+        Apply(eventData, result);
 
         return await base.SavedChangesAsync(eventData, result, cancellationToken);
     }
 
     public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
     {
-        if (eventData.Context is AppDbContext dbContext && result > 0)
-        {
-            Invalidate(dbContext);
-        }
+        Apply(eventData, result);
 
         return base.SavedChanges(eventData, result);
     }
 
-    private void Invalidate(AppDbContext dbContext)
+    public override void SaveChangesFailed(DbContextErrorEventData eventData)
     {
+        Discard(eventData.Context);
+        base.SaveChangesFailed(eventData);
+    }
+
+    public override Task SaveChangesFailedAsync(DbContextErrorEventData eventData, CancellationToken cancellationToken = default)
+    {
+        Discard(eventData.Context);
+        return base.SaveChangesFailedAsync(eventData, cancellationToken);
+    }
+
+    public override void SaveChangesCanceled(DbContextEventData eventData)
+    {
+        Discard(eventData.Context);
+        base.SaveChangesCanceled(eventData);
+    }
+
+    public override Task SaveChangesCanceledAsync(DbContextEventData eventData, CancellationToken cancellationToken = default)
+    {
+        Discard(eventData.Context);
+        return base.SaveChangesCanceledAsync(eventData, cancellationToken);
+    }
+
+    /// <summary>
+    /// Lee el ChangeTracker antes de que EF ejecute el SaveChanges: en
+    /// SavedChanges ya se ha hecho AcceptAllChanges y todas las entradas estan
+    /// en Unchanged, asi que mirar alli no invalida nunca.
+    /// </summary>
+    private static void Capture(DbContextEventData eventData)
+    {
+        if (eventData.Context is not AppDbContext dbContext)
+        {
+            return;
+        }
+
+        // Cada guardado empieza de cero: EF no avisa con SaveChangesFailed si
+        // falla por concurrencia, y lo pendiente se arrastraria al siguiente.
+        Pendientes.Remove(dbContext);
+
         bool invalidateMetrics = false;
         bool invalidateScope = false;
         bool invalidateReference = false;
@@ -153,16 +201,17 @@ public sealed class DashboardCacheInvalidationInterceptor : SaveChangesIntercept
 
             if (EntidadesQueInvalidanReferencia.Contains(type))
             {
-                invalidateReference = true;
-                if (type == typeof(Configuracion) &&
-                    entry.Entity is Configuracion cfg &&
-                    !string.IsNullOrEmpty(cfg.Clave) &&
-                    !ClavesConfiguracionQueInvalidanReferencia.Contains(cfg.Clave))
+                // Solo algunas claves de Configuracion afectan a la referencia
+                // del dashboard. Evitamos invalidar por cambios no relacionados
+                // (SMTP, secretos, etc.), pero sin anular lo que ya haya pedido
+                // otra entidad del mismo SaveChanges: aqui solo se acumula a
+                // true.
+                if (type != typeof(Configuracion) ||
+                    entry.Entity is not Configuracion cfg ||
+                    string.IsNullOrEmpty(cfg.Clave) ||
+                    ClavesConfiguracionQueInvalidanReferencia.Contains(cfg.Clave))
                 {
-                    // Solo algunas claves de Configuracion afectan a la
-                    // referencia del dashboard. Evitamos invalidar por
-                    // cambios no relacionados (SMTP, secretos, etc.).
-                    invalidateReference = false;
+                    invalidateReference = true;
                 }
             }
 
@@ -180,41 +229,104 @@ public sealed class DashboardCacheInvalidationInterceptor : SaveChangesIntercept
                 invalidateAuthCurrent = true;
             }
 
-            if (EntidadesQueInvalidanIntegrationToken.Contains(type))
+            // El uso (fecha e IP) cambia en cada peticion de integracion: invalidar por
+            // eso dejaria la cache de tokens sin efecto.
+            if (EntidadesQueInvalidanIntegrationToken.Contains(type) &&
+                !AuditSaveChangesInterceptor.EsSoloUsoDeTokenIntegracion(entry))
             {
                 invalidateIntegrationToken = true;
             }
         }
 
-        if (invalidateScope)
+        if (!invalidateMetrics &&
+            !invalidateScope &&
+            !invalidateReference &&
+            !invalidateConfiguracion &&
+            !invalidateAuthCurrent &&
+            !invalidateIntegrationToken)
+        {
+            return;
+        }
+
+        Pendientes.Add(dbContext, new PendingInvalidation
+        {
+            Metrics = invalidateMetrics,
+            Scope = invalidateScope,
+            Reference = invalidateReference,
+            Configuracion = invalidateConfiguracion,
+            AuthCurrent = invalidateAuthCurrent,
+            IntegrationToken = invalidateIntegrationToken,
+        });
+    }
+
+    private void Apply(SaveChangesCompletedEventData eventData, int result)
+    {
+        if (eventData.Context is not AppDbContext dbContext)
+        {
+            return;
+        }
+
+        if (!Pendientes.TryGetValue(dbContext, out var pending))
+        {
+            return;
+        }
+
+        // El estado pendiente se consume siempre: si el SaveChanges no escribio
+        // nada, no hay nada que invalidar.
+        Pendientes.Remove(dbContext);
+
+        if (result <= 0)
+        {
+            return;
+        }
+
+        if (pending.Scope)
         {
             _invalidator.InvalidateDashboardScope();
             _cacheService.Invalidate(new CacheNamespace(UserAccessService.Namespace));
         }
 
-        if (invalidateMetrics)
+        if (pending.Metrics)
         {
             _invalidator.InvalidateDashboardMetrics();
         }
 
-        if (invalidateReference)
+        if (pending.Reference)
         {
             _invalidator.InvalidateDashboardReference();
         }
 
-        if (invalidateConfiguracion)
+        if (pending.Configuracion)
         {
             _cacheService.Invalidate(new CacheNamespace(ConfiguracionCacheNamespace));
         }
 
-        if (invalidateAuthCurrent)
+        if (pending.AuthCurrent)
         {
             _cacheService.Invalidate(new CacheNamespace(AuthService.AuthCurrentNamespace));
         }
 
-        if (invalidateIntegrationToken)
+        if (pending.IntegrationToken)
         {
             _cacheService.Invalidate(new CacheNamespace(IntegrationTokenService.Namespace));
         }
+    }
+
+    private static void Discard(DbContext? context)
+    {
+        if (context is not null)
+        {
+            Pendientes.Remove(context);
+        }
+    }
+
+    private sealed class PendingInvalidation
+    {
+        public bool Metrics { get; init; }
+        public bool Scope { get; init; }
+        public bool Reference { get; init; }
+        public bool Configuracion { get; init; }
+        public bool AuthCurrent { get; init; }
+        public bool IntegrationToken { get; init; }
     }
 }

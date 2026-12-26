@@ -2,6 +2,15 @@
 
 ## Abiertos
 
+### 2026-12-26 - V-03.04 - Abierto - Menores de la revision integral
+
+- La importacion abierta dentro del detalle de cuenta va en un iframe: el teclado sale del modal y Escape no lo cierra desde dentro.
+- `SugerirAsync` recorta a 1000 movimientos sin avisar.
+- Conciliacion carga sus cuentas del contexto de importacion: quien puede conciliar pero no importar no ve ninguna.
+- `IntegrationOpenClawController` calcula "hoy" en UTC. Cambiarlo afecta al contrato externo.
+- Las filas de auditoria de `resolver-nombres` se guardan sin firma.
+- `ChangePasswordPage` conserva el nombre dinamico en su conmutador de tema.
+
 ### 2026-11-25 - V-03.03 - MiniMax indica que faltan datos para responder
 
 - **Estado:** correccion aplicada en el backend. Pendiente repetir la consulta original con el proveedor real tras actualizar la instalacion.
@@ -15,28 +24,6 @@
 - **Estado:** latente. Revision hoy no hace soft delete de estados.
 - **Nota:** el comentario de `20260731091000` sobre "WITH CHECK sin deleted_at para permitir soft delete" es enganoso. No describe lo que ocurre.
 - **Reproduccion propuesta (no ejecutada):** sesion RLS de un Gerente o Empleado, `UPDATE "REVISION_EXTRACTO_ESTADOS" SET deleted_at = now() WHERE id = ...` sobre una fila legible.
-
-### 2026-11-25 - V-03.03 - Abierto - Violaciones RLS en AUDITORIAS sin causa identificada
-
-- **Contexto:** visto en el log de PostgreSQL de produccion.
-- **Sintoma:** 2 violaciones de politica RLS (42501) sobre AUDITORIAS, el 23/11 a las 04:01:05 y a las 18:45:56.
-- **Causa:** no identificada. No hay relacion comprobada con las migraciones de V-03.03.
-- **Pendiente:** cruzar la hora del log con la auditoria de la API (IP, usuario, endpoint) para identificar la operacion que lo provoco.
-
-### 2026-11-25 - V-03.03 - Abierto - Politicas FOR ALL sin `(SELECT ...)` en otras tablas
-
-- **Contexto:** mismo patron de coste por fila que tenia REVISION_EXTRACTO_ESTADOS, en otras tablas.
-- **Tablas afectadas:** `cuentas_write`, `titulares_write`, `paises_write` y `extractos_desgloses_write`.
-- **Sintoma:** las politicas FOR ALL se evaluan tambien en SELECT para usuarios no admin, con el mismo coste por fila.
-- **Impacto:** bajo, salvo `extractos_desgloses`, que se consulta en el detalle de extractos.
-- **Solucion propuesta:** separar la escritura en INSERT, UPDATE y DELETE, y envolver las funciones de contexto en `(SELECT ...)`, como en la migracion de REVISION_EXTRACTO_ESTADOS.
-
-### 2026-11-25 - V-03.03 - Abierto - `ConfirmarLoteAsync` oculta la causa raiz tras un 409 generico
-
-- **Contexto:** la causa real del fallo de confirmacion de lote era un 42501 sobre NOTIFICACIONES_ADMIN, y la API no lo mostraba.
-- **Sintoma:** el error llega como 409 generico. El frontend muestra "Revisa las filas seleccionadas", lo que despista al usuario.
-- **Causa:** `ConfirmarLoteAsync` responde 409 sin distinguir un fallo de base de datos de un conflicto de filas.
-- **Pendiente:** devolver un error propio para fallos de base de datos y ajustar el mensaje del frontend para que no sugiera revisar las filas.
 
 ### 2026-08-23 - V-02.08 - Cerrado parcial - Auditoria integral de seguridad y bugs: 4 altos, 6 medios y cola de menores
 
@@ -159,46 +146,6 @@
   indice unico parcial anti-carrera).
 - **Estado:** cerrado parcial el 2026-08-23 (fixes aplicados y verificados;
   ver cabecera de esta entrada y `LOG_ERRORES_INCIDENCIAS.md`).
-
-### 2026-08-02 - V-02.07 - Abierto - Tres puntos ciegos en el guardarrail de autorizacion
-
-- **Contexto:** misma auditoria. El guardarrail
-  (`ControllerAuthorizationCoverageTests.cs`) es correcto en lo que cubre,
-  pero tiene tres huecos de alcance.
-- **Descripcion:**
-  1. Solo escanea `typeof(AuthController).Assembly`, asi que **no cubre
-     `AtlasBalance.Watchdog`**. `WatchdogController` no lleva atributo de
-     autorizacion y sus endpoints son restaurar backup y actualizar la app,
-     la superficie de mayor impacto del sistema.
-  2. `Ningun_Endpoint_Anonimo_Debe_Aceptar_Un_Id_De_Recurso_En_La_Ruta` solo
-     mira la plantilla del `HttpMethodAttribute` del metodo; ignora el
-     `[Route]` de clase. Un controller anonimo con `[Route("api/x/{id}")]`
-     y una accion sin plantilla propia se le escapa.
-  3. `GetActionMethods` usa `BindingFlags.DeclaredOnly`: una accion heredada
-     de un controller base no se inspecciona.
-- **Explotabilidad hoy: ninguna.** El Watchdog si esta protegido en runtime
-  (`ListenLocalhost(5001)` + `X-Watchdog-Secret` con comparacion en tiempo
-  constante, `Watchdog/Program.cs:45-62`), y no existe hoy ningun controller
-  anonimo con `[Route]` de clase con id ni ningun controller base con
-  acciones. Es cobertura que falta, no un agujero abierto.
-- **Por que sigue abierto:** no se selecciono para esta sesion.
-
-### 2026-08-02 - V-02.07 - Abierto - Scope `vencimientos` huerfano, concedido por defecto a todo token
-
-- **Contexto:** misma auditoria, hallado junto al bug de `resolver-nombres`.
-- **Descripcion:** `vencimientos` esta en `DefaultOpenClawScopes`
-  (`IntegracionesController.cs:27`), asi que todo token creado sin scopes
-  explicitos lo recibe. Ningun endpoint de `IntegrationOpenClawController`
-  resuelve a ese scope: no existe ruta cuyo primer segmento sea
-  `vencimientos`.
-- **Impacto: ninguno de seguridad.** Un scope que no abre ninguna puerta no
-  concede nada. Es ruido en la UI y en la auditoria de tokens: sugiere una
-  capacidad que no existe.
-- **Nota:** el nuevo `IntegrationOpenClawScopeCoverageTests` comprueba la
-  direccion endpoint -> scope (que ningun endpoint quede inalcanzable), no
-  la inversa (que ningun scope quede sin endpoint), justamente porque un
-  scope de mas es inocuo y uno de menos rompe un endpoint. Si se decide
-  limpiar, cuidado con los tokens ya emitidos que lo llevan serializado.
 
 ### 2026-08-02 - V-02.07 - Abierto - `ExtractosController` reimplementa la logica de scope en vez de usar `IUserAccessService`
 
@@ -886,6 +833,73 @@ un gate externo pendiente. Se conservan juntos para trazabilidad del plan.
 - Estado: solo queda abierta la validacion visual con datos de volumen (sesion de navegador real con 50k filas en el grid). Los otros dos pendientes estan cerrados con evidencia.
 
 ## Cerrados
+
+### 2026-11-25 - V-03.03 - Cerrado (V-03.04, 2026-12-26) - Violaciones RLS en AUDITORIAS sin causa identificada
+
+- **Contexto:** visto en el log de PostgreSQL de produccion.
+- **Sintoma:** 2 violaciones de politica RLS (42501) sobre AUDITORIAS, el 23/11 a las 04:01:05 y a las 18:45:56.
+- **Causa:** no identificada. No hay relacion comprobada con las migraciones de V-03.03.
+- **Pendiente:** cruzar la hora del log con la auditoria de la API (IP, usuario, endpoint) para identificar la operacion que lo provoco.
+- **Cierre:** los contextos `anonymous` e `integration` no podian insertar. Escrituras de servidor bajo `SystemContextScope`. No se puede atribuir cada error del 23/11 a uno u otro. Detalle en `LOG_ERRORES_INCIDENCIAS.md` (2026-12-26, V-03.04).
+
+### 2026-11-25 - V-03.03 - Cerrado (V-03.04, 2026-12-26) - Politicas FOR ALL sin `(SELECT ...)` en otras tablas
+
+- **Contexto:** mismo patron de coste por fila que tenia REVISION_EXTRACTO_ESTADOS, en otras tablas.
+- **Tablas afectadas:** `cuentas_write`, `titulares_write`, `paises_write` y `extractos_desgloses_write`.
+- **Sintoma:** las politicas FOR ALL se evaluan tambien en SELECT para usuarios no admin, con el mismo coste por fila.
+- **Impacto:** bajo, salvo `extractos_desgloses`, que se consulta en el detalle de extractos.
+- **Solucion propuesta:** separar la escritura en INSERT, UPDATE y DELETE, y envolver las funciones de contexto en `(SELECT ...)`, como en la migracion de REVISION_EXTRACTO_ESTADOS.
+- **Cierre:** migracion `20261226100000_FixSoftDeleteHijosExtractoRls`. Detalle en `LOG_ERRORES_INCIDENCIAS.md` (2026-12-26, V-03.04).
+
+### 2026-11-25 - V-03.03 - Cerrado (V-03.04, 2026-12-26) - `ConfirmarLoteAsync` oculta la causa raiz tras un 409 generico
+
+- **Contexto:** la causa real del fallo de confirmacion de lote era un 42501 sobre NOTIFICACIONES_ADMIN, y la API no lo mostraba.
+- **Sintoma:** el error llega como 409 generico. El frontend muestra "Revisa las filas seleccionadas", lo que despista al usuario.
+- **Causa:** `ConfirmarLoteAsync` responde 409 sin distinguir un fallo de base de datos de un conflicto de filas.
+- **Pendiente:** devolver un error propio para fallos de base de datos y ajustar el mensaje del frontend para que no sugiera revisar las filas.
+- **Cierre:** 500 con codigo y mensaje propios para fallos de PostgreSQL. El frontend ya mostraba el mensaje del servidor. Detalle en `LOG_ERRORES_INCIDENCIAS.md` (2026-12-26, V-03.04).
+
+### 2026-08-02 - V-02.07 - Cerrado (V-03.04, 2026-12-26) - Tres puntos ciegos en el guardarrail de autorizacion
+
+- **Contexto:** misma auditoria. El guardarrail
+  (`ControllerAuthorizationCoverageTests.cs`) es correcto en lo que cubre,
+  pero tiene tres huecos de alcance.
+- **Descripcion:**
+  1. Solo escanea `typeof(AuthController).Assembly`, asi que **no cubre
+     `AtlasBalance.Watchdog`**. `WatchdogController` no lleva atributo de
+     autorizacion y sus endpoints son restaurar backup y actualizar la app,
+     la superficie de mayor impacto del sistema.
+  2. `Ningun_Endpoint_Anonimo_Debe_Aceptar_Un_Id_De_Recurso_En_La_Ruta` solo
+     mira la plantilla del `HttpMethodAttribute` del metodo; ignora el
+     `[Route]` de clase. Un controller anonimo con `[Route("api/x/{id}")]`
+     y una accion sin plantilla propia se le escapa.
+  3. `GetActionMethods` usa `BindingFlags.DeclaredOnly`: una accion heredada
+     de un controller base no se inspecciona.
+- **Explotabilidad hoy: ninguna.** El Watchdog si esta protegido en runtime
+  (`ListenLocalhost(5001)` + `X-Watchdog-Secret` con comparacion en tiempo
+  constante, `Watchdog/Program.cs:45-62`), y no existe hoy ningun controller
+  anonimo con `[Route]` de clase con id ni ningun controller base con
+  acciones. Es cobertura que falta, no un agujero abierto.
+- **Por que sigue abierto:** no se selecciono para esta sesion.
+- **Cierre:** los tres huecos estan cubiertos en `ControllerAuthorizationCoverageTests`.
+
+### 2026-08-02 - V-02.07 - Cerrado (V-03.04, 2026-12-26) - Scope `vencimientos` huerfano, concedido por defecto a todo token
+
+- **Contexto:** misma auditoria, hallado junto al bug de `resolver-nombres`.
+- **Descripcion:** `vencimientos` esta en `DefaultOpenClawScopes`
+  (`IntegracionesController.cs:27`), asi que todo token creado sin scopes
+  explicitos lo recibe. Ningun endpoint de `IntegrationOpenClawController`
+  resuelve a ese scope: no existe ruta cuyo primer segmento sea
+  `vencimientos`.
+- **Impacto: ninguno de seguridad.** Un scope que no abre ninguna puerta no
+  concede nada. Es ruido en la UI y en la auditoria de tokens: sugiere una
+  capacidad que no existe.
+- **Nota:** el nuevo `IntegrationOpenClawScopeCoverageTests` comprueba la
+  direccion endpoint -> scope (que ningun endpoint quede inalcanzable), no
+  la inversa (que ningun scope quede sin endpoint), justamente porque un
+  scope de mas es inocuo y uno de menos rompe un endpoint. Si se decide
+  limpiar, cuidado con los tokens ya emitidos que lo llevan serializado.
+- **Cierre:** ya estaba resuelto en el codigo (S-24); faltaba cerrar la entrada.
 
 ### 2026-12-04 - V-03.03 - Cerrado en codigo - H1 Sin comprobacion de continuidad del saldo al importar
 

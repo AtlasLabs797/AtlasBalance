@@ -367,8 +367,8 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
                 void reset();
               }}
               disabled={loading}
-              aria-label="Nueva conversacion"
-              title="Nueva conversacion"
+              aria-label="Nueva conversación"
+              title="Nueva conversación"
             >
               <RotateCcw size={16} aria-hidden="true" />
             </button>
@@ -459,7 +459,7 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={handleInputKeyDown}
-                placeholder="Pregunta sobre saldos, proyectos o registros…"
+                placeholder="Pregunta sobre saldos, movimientos o alertas…"
                 disabled={!canAsk || loading}
                 maxLength={MAX_PROMPT_LENGTH}
                 rows={1}

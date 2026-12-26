@@ -1,3 +1,40 @@
+# 2026-12-26 - V-03.04 - Descartar importaciones pendientes
+
+- **API:** `POST /api/importacion/lotes/{id}/descartar`, sin cuerpo. Permiso: `puede_aprobar_importaciones`, o ser el autor del lote con `puede_importar`. 403 sin permiso, 404 si no existe, 409 si el lote no esta en `validado` o `validado_con_errores`. Usa el mismo advisory lock por lote que la confirmacion. Auditoria: `importacion_lote_descartado`.
+- **Esquema:** migracion `20261226120000_AddEstadoDescartadoImportacionLotes`; `ck_importacion_lotes_estado` admite `descartado`. El modelo de EF no cambia. El Down repone el CHECK anterior con `NOT VALID` para conservar los lotes ya descartados.
+- **Retencion:** un lote descartado cuenta como cerrado y `LimpiezaImportacionLotesJob` vacia sus filas en el mismo plazo.
+
+# 2026-12-26 - V-03.04 - Importar y confirmar importaciones, permisos separados
+
+- **Regla:** crear y validar lotes = `puede_importar`; confirmar un lote = `puede_aprobar_importaciones`. Antes `AprobarImportacion` admitia las dos y `ConfirmarCoreAsync` volvia a exigir `puede_importar`, asi que quien solo aprobaba no podia confirmar. `ConfirmarAsync` (sin lote previo, sin endpoint) exige ambos. Los movimientos de plazo fijo siguen en `puede_importar`: no pasan por lote.
+- **RLS:** migracion `20261226110000_AllowImportApproverRlsWrites`. `can_write_cuenta` y la rama de escritura de `can_read_cuenta` admiten `puede_aprobar_importaciones`. Solo cambian esas dos funciones; modelo y snapshot iguales. La RLS respalda el alcance por cuenta, no la accion: que un aprobador no cree lotes ni edite lineas lo decide el servicio.
+- **Lectura:** en peticiones GET la cuenta exige `puede_ver_cuentas`, tambien para importar o confirmar. No se ha ampliado.
+- **API:** `GET /api/importacion/contexto` devuelve tambien las cuentas donde solo se confirma, con `puede_importar` y `puede_aprobar_importaciones` por cuenta. Nuevo `GET /api/importacion/lotes/pendientes?paisId&page&pageSize`: lotes sin confirmar, con filas validas, de las cuentas donde el usuario puede confirmar.
+- **Frontend:** `ConciliacionPage` usa el mismo contexto y filtra por `puede_importar` para no cambiar su lista.
+- **Datos:** no se modifican permisos guardados.
+
+# 2026-12-26 - V-03.04 - Cuentas inactivas y plazos fijos vencidos en Alertas
+
+- **Dashboard:** todas las consultas excluyen las cuentas inactivas, tambien en los periodos pasados de la evolucion: al desactivar una cuenta, su historico sale del grafico. Un titular con todas sus cuentas inactivas responde a cero, no 404.
+- **`GET /api/alertas/activas`:** cada elemento lleva `tipo` (`SALDO_BAJO` o `PLAZO_FIJO_VENCIDO`) y `fecha_vencimiento`. En los plazos, `alerta_id` es el id del plazo fijo. Se calculan por fecha (hoy incluido), sin depender del job, con el mismo alcance por permisos que las alertas de saldo. No hay cambio de esquema.
+- **Frontend:** `utils/alertasActivas.ts` decide severidad y resumen para la pagina, la campana y el aviso flotante. Un plazo vencido va en ambar.
+
+# 2026-12-26 - V-03.04 - Revision integral
+
+Auditoria de backend y frontend. MiniMax M4 implemento los lotes de correcciones; la migracion, la auditoria de servidor, la integracion y la verificacion se hicieron en la sesion principal. El detalle de cada fallo (sintoma, causa, solucion) esta en `LOG_ERRORES_INCIDENCIAS.md`.
+
+- **RLS:** migracion `20261226100000_FixSoftDeleteHijosExtractoRls`, solo policies. El modelo y el snapshot de EF no cambian. Regla a recordar: en una tabla con soft delete, alguna policy aplicable a SELECT tiene que admitir la fila ya borrada para quien la borra.
+- **Auditoria de servidor:** lo que escribe el propio servidor en `AUDITORIAS` fuera de una sesion de usuario va bajo `SystemContextScope`. Efecto: los 401/403 anonimos ahora cuentan para las reglas de alerta de seguridad, que antes no los veian.
+- **Cache:** `DashboardCacheInvalidationInterceptor` decide en `SavingChanges` y aplica en `SavedChanges`, con el estado pendiente por contexto (`ConditionalWeakTable`).
+- **API:** `GET /api/dashboard/evolucion` anade `divisas_sin_tipo_cambio`, como los otros endpoints del dashboard. `POST /api/importacion/lotes/{id}/confirmar` responde 500 con `code: importacion_error_base_datos` si falla PostgreSQL; el resto de casos sigue en 409.
+- **Conciliacion:** `SugerirAsync` sin cuenta excluye las cuentas inactivas y ordena con desempate por id antes de recortar a 1000.
+- **Correo:** el resumen de plazos fijos ya no muestra la fecha 01/01/0001 ni un enlace a una cuenta vacia.
+- **Guardarrail de autorizacion:** `ControllerAuthorizationCoverageTests` cubre la ruta de clase, las acciones heredadas y los controllers del Watchdog.
+- **Frontend, shell:** en movil desplaza `.app-content`, igual que en escritorio. El aviso de saldo se ancla abajo a la izquierda en la segunda fila de `.app-main`.
+- **Frontend, accesibilidad:** paleta con patron combobox/listbox; `useDialogFocus` admite `shouldRestoreFocus` e ignora los elementos con `tabindex="-1"`; `aria-pressed` en los selectores de vista; nombre fijo en los conmutadores de tema y contrasena; campo culpable marcado y enfocado en Usuario y Desglose; la columna de seleccion de la tabla de movimientos es una sola parada de Tab; `usePrefersReducedMotion` desactiva la animacion de los graficos.
+- **Dependencias:** `package-lock.json` sube axios a 1.23.0, es-toolkit a 1.54.0 y semver a 6.3.2 (una alerta alta y dos moderadas de `npm audit`). `package.json` solo cambia en `test:unit`.
+- **Pruebas de navegador:** `e2e/visual/accesibilidad.spec.ts` (API simulada) entra en el job E2E existente.
+
 # 2026-12-26 - V-03.04 - Inicio de version
 
 La version activa pasa a V-03.04 / 3.4.0. Se alinean las fuentes runtime, el valor inicial de app_version y los valores de empaquetado y release; el workflow de release exige la rama V-03.04. La comprobacion Check-VersionAlignment valida estas fuentes.

@@ -92,12 +92,43 @@ public class DashboardServicePermisosLecturaTests
         {
             Id = Guid.NewGuid(),
             CuentaId = cuentaId,
-            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Fecha = FechasOperativas.HoyLocal(),
             Monto = saldo,
             Saldo = saldo,
             FilaNumero = 1
         });
         return (titularId, cuentaId);
+    }
+
+    [Fact]
+    public async Task CuentasInactivas_NoSumanEnNingunTotal()
+    {
+        await using var db = BuildDbContext();
+        var adminId = SeedUsuario(db, RolUsuario.ADMIN, "admin.inactivas@test.local");
+        SeedConfig(db, adminId);
+        var paisId = Guid.NewGuid();
+        db.Paises.Add(new Pais { Id = paisId, Nombre = "Espana", CodigoIso2 = "ES", Activo = true });
+        SeedCuentaConSaldo(db, "Titular activo", "Activa", paisId, 500m);
+        var (titularInactivoId, inactivaId) = SeedCuentaConSaldo(db, "Titular inactivo", "Inactiva", paisId, 900m);
+        db.Cuentas.Local.Single(c => c.Id == inactivaId).Activa = false;
+        await db.SaveChangesAsync();
+        var sut = BuildService(db);
+
+        var principal = await sut.GetPrincipalAsync(adminId, "EUR", null, CancellationToken.None);
+        principal.TotalConvertido.Should().Be(500m);
+        principal.IngresosMes.Should().Be(500m);
+        principal.SaldosPorCuenta.Should().ContainSingle().Which.CuentaNombre.Should().Be("Activa");
+
+        var divisas = await sut.GetSaldosDivisaAsync(adminId, "EUR", null, null, CancellationToken.None);
+        divisas.TotalConvertido.Should().Be(500m);
+
+        var evolucion = await sut.GetEvolucionAsync(adminId, "1m", "EUR", null, null, CancellationToken.None);
+        evolucion.Puntos[^1].Saldo.Should().Be(500m);
+
+        // Con todas sus cuentas inactivas el titular sale a cero, no como inexistente.
+        var titular = await sut.GetTitularAsync(adminId, titularInactivoId, "EUR", paisId, CancellationToken.None);
+        titular.TotalConvertido.Should().Be(0m);
+        titular.TitularNombre.Should().Be("Titular inactivo");
     }
 
     [Fact]

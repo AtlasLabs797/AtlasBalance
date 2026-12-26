@@ -279,6 +279,11 @@ public sealed class CuentaImportacionContextoResponse
     public string TipoCuenta { get; set; } = string.Empty;
     public Guid? FormatoId { get; set; }
     public MapeoColumnasRequest? FormatoPredefinido { get; set; }
+
+    // V-03.04: preparar y confirmar lotes son permisos independientes. Se calculan
+    // aqui porque el frontend no conoce el titular al evaluar el alcance.
+    public bool PuedeImportar { get; set; }
+    public bool PuedeAprobarImportaciones { get; set; }
 }
 
 public sealed class ImportacionContextoResponse

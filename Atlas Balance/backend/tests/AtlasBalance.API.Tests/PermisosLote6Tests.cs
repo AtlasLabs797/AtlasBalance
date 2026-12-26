@@ -201,10 +201,10 @@ public class PermisosLote6Tests
     }
 
     [Fact]
-    public async Task CanCuentaAsync_AprobarImportacion_Con_Usuario_Que_Solo_Puede_Importar_Debe_Ser_True()
+    public async Task CanCuentaAsync_AprobarImportacion_Con_Usuario_Que_Solo_Puede_Importar_Debe_Ser_False()
     {
-        // Aprobar una importacion sigue siendo `puede_aprobar_importaciones ||
-        // puede_importar`, consultado por el mapa unico `UserAccessAction`.
+        // V-03.04: preparar y confirmar son permisos independientes; el mapa unico
+        // `UserAccessAction` ya no deja confirmar con `puede_importar`.
         await using var db = BuildDbContext();
         var userId = Guid.NewGuid();
         var cuentaId = await SeedCuentaAsync(db, userId, puedeImportar: true);
@@ -212,7 +212,8 @@ public class PermisosLote6Tests
         var service = BuildUserAccessService(db);
         var scope = await service.GetScopeAsync(PrincipalFor(userId), CancellationToken.None);
 
-        (await service.CanCuentaAsync(UserAccessAction.AprobarImportacion, cuentaId, scope, CancellationToken.None)).Should().BeTrue();
+        (await service.CanCuentaAsync(UserAccessAction.AprobarImportacion, cuentaId, scope, CancellationToken.None)).Should().BeFalse();
+        (await service.CanCuentaAsync(UserAccessAction.Importar, cuentaId, scope, CancellationToken.None)).Should().BeTrue();
     }
 
     // -----------------------------------------------------------------------

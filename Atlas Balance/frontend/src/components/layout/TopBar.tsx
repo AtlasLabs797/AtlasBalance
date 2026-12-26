@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { X } from 'lucide-react';
 import { IconAiFace, IconMenu, IconMoon, IconSalir, IconSun } from '@/components/Icons';
@@ -26,6 +26,7 @@ export function TopBar() {
   const aiAvailable = useIaAvailabilityStore((state) => state.available);
   const [chatOpen, setChatOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const chatButtonRef = useRef<HTMLButtonElement>(null);
   const shortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
     ? '⌘K'
     : 'Ctrl K';
@@ -60,6 +61,14 @@ export function TopBar() {
       setChatOpen(false);
     }
   }, [aiAvailable, blockingOverlayCount, isIaPage]);
+
+  // Al cerrar el chat el foco vuelve al boton que lo abre. El boton se
+  // desmonta con el widget (IA no disponible, pagina /ia o un overlay
+  // bloqueante): en ese caso no hay nada que enfocar.
+  const closeChat = () => {
+    setChatOpen(false);
+    chatButtonRef.current?.focus();
+  };
 
   // Atajo global del buscador. Cmd+K en Mac, Ctrl+K en el resto.
   useEffect(() => {
@@ -108,7 +117,7 @@ export function TopBar() {
             className="theme-toggle"
             onClick={toggleTheme}
             aria-pressed={theme === 'dark'}
-            aria-label={`Cambiar a modo ${theme === 'light' ? 'oscuro' : 'claro'}`}
+            aria-label="Modo oscuro"
             title={`Cambiar a modo ${theme === 'light' ? 'oscuro' : 'claro'}`}
           >
             {theme === 'light' ? <IconMoon /> : <IconSun />}
@@ -123,8 +132,9 @@ export function TopBar() {
         <div className="ai-floating-widget">
           <button
             type="button"
+            ref={chatButtonRef}
             className={`ai-floating-button${chatOpen ? ' ai-floating-button--close' : ''}`}
-            onClick={() => setChatOpen((current) => !current)}
+            onClick={() => (chatOpen ? closeChat() : setChatOpen(true))}
             aria-expanded={chatOpen}
             aria-label={chatOpen ? 'Cerrar chat IA' : 'Abrir chat IA'}
             title={chatOpen ? 'Cerrar chat IA' : 'Abrir chat IA'}
@@ -134,7 +144,7 @@ export function TopBar() {
           {chatOpen ? (
             <div className="ai-floating-chat" role="dialog" aria-modal="false" aria-label="Chat flotante IA">
               <Suspense fallback={null}>
-                <AiChatPanel compact onClose={() => setChatOpen(false)} />
+                <AiChatPanel compact onClose={closeChat} />
               </Suspense>
             </div>
           ) : null}

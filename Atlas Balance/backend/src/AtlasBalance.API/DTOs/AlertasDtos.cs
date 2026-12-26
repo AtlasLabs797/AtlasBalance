@@ -48,6 +48,12 @@ public sealed class AlertaSaldoItemResponse
 
 public sealed class AlertaActivaItemResponse
 {
+    public const string TipoSaldoBajo = "SALDO_BAJO";
+    public const string TipoPlazoFijoVencido = "PLAZO_FIJO_VENCIDO";
+
+    public string Tipo { get; set; } = TipoSaldoBajo;
+    // Solo en PLAZO_FIJO_VENCIDO. En ese caso AlertaId es el id del plazo fijo.
+    public DateOnly? FechaVencimiento { get; set; }
     public Guid AlertaId { get; set; }
     public Guid CuentaId { get; set; }
     public Guid TitularId { get; set; }
