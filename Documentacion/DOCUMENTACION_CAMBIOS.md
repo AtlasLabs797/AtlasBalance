@@ -1,3 +1,9 @@
+# 2026-12-26 - V-03.04 - Inicio de version
+
+- Trabajo: inicio de V-03.04 desde `main` (commit `4ea5433`) y alineacion de las fuentes de version y de la configuracion de release.
+- Archivos: `Atlas Balance/VERSION`, `Atlas Balance/Directory.Build.props`, `Atlas Balance/frontend/package.json` y `package-lock.json`, `Atlas Balance/backend/src/AtlasBalance.API/Data/SeedData.cs`, `.github/workflows/release.yml`, `Atlas Balance/scripts/Build-Release.ps1`, `Atlas Balance/scripts/Instalar-AtlasBalance.ps1`, `Atlas Balance/README_RELEASE.md`, `README.md`, `Documentacion/Versiones/version_actual.md`, `Documentacion/Versiones/v-03.04.md`, `Documentacion/DOCUMENTACION_TECNICA.md` y esta bitacora.
+- Verificacion: `Check-VersionAlignment.ps1` correcto en V-03.04 (3.4.0), exit 0. Pendientes: suite completa de backend, gates de frontend y build de release no ejecutados en este cambio (es solo un bump de version).
+
 # 2026-12-08 - V-03.03 - Revision final antes del PR
 
 - Trabajo: revision final de la rama `V-03.03` frente a `main` antes de abrir el PR. Revision de bugs y seguridad delegada en MiniMax (M4 para el backend; M3.1 Flash para frontend, scripts y workflows); cada hallazgo se verifico contra el codigo.

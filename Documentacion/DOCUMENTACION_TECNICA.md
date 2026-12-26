@@ -1,3 +1,7 @@
+# 2026-12-26 - V-03.04 - Inicio de version
+
+La version activa pasa a V-03.04 / 3.4.0. Se alinean las fuentes runtime, el valor inicial de app_version y los valores de empaquetado y release; el workflow de release exige la rama V-03.04. La comprobacion Check-VersionAlignment valida estas fuentes.
+
 # 2026-11-25 - V-03.03 - Inicio de version
 
 La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el valor inicial de app_version y los valores de empaquetado y release; el workflow de release exige la rama V-03.03. La comprobacion Check-VersionAlignment valida estas fuentes.

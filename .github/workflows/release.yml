@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to publish, for example V-03.03"
+        description: "Version to publish, for example V-03.04"
         required: true
-        default: "V-03-03"
+        default: "V-03-04"
       runtime:
         description: "Runtime identifier"
         required: true
@@ -39,7 +39,7 @@ jobs:
           cache-dependency-path: "Atlas Balance/frontend/package-lock.json"
 
       # Los valores de github.* e inputs.* entran por env y no interpolados en el script:
-      # interpolarlos en run: permite inyectar PowerShell (p. ej. version = 'V-03.03" + $(cmd) + "').
+      # interpolarlos en run: permite inyectar PowerShell (p. ej. version = 'V-03.04" + $(cmd) + "').
       - name: Validate release inputs
         shell: pwsh
         env:
@@ -47,8 +47,8 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_RUNTIME: ${{ inputs.runtime }}
         run: |
-          if ($env:RELEASE_REF -ne "refs/heads/V-03.03") {
-            throw "Release workflow must run from refs/heads/V-03.03, not '$env:RELEASE_REF'."
+          if ($env:RELEASE_REF -ne "refs/heads/V-03.04") {
+            throw "Release workflow must run from refs/heads/V-03.04, not '$env:RELEASE_REF'."
           }
           if ($env:RELEASE_VERSION -notmatch '^V-\d{2}[-.]\d{2}$') {
             throw "Invalid version '$env:RELEASE_VERSION'."
