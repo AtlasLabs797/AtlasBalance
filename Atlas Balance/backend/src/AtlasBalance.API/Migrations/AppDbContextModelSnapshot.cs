@@ -1140,6 +1140,10 @@ namespace AtlasBalance.API.Migrations
                     b.HasIndex("ExtractoId")
                         .HasDatabaseName("ix_extractos_columnas_extra_extracto_id");
 
+                    b.HasIndex("NombreColumna")
+                        .HasDatabaseName("ix_extractos_columnas_extra_nombre_columna")
+                        .HasFilter("\"deleted_at\" IS NULL");
+
                     b.HasIndex("ExtractoId", "NombreColumna")
                         .IsUnique()
                         .HasDatabaseName("ix_extractos_columnas_extra_extracto_id_nombre_columna")

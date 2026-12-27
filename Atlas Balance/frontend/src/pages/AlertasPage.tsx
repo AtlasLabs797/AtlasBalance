@@ -185,9 +185,9 @@ export default function AlertasPage() {
     }
   };
 
-  useEffect(() => {
-    void loadAlertasActivas(selectedPaisId || undefined);
-  }, [loadAlertasActivas, selectedPaisId]);
+  // No se recarga aqui: <Layout /> ya monta useAlertasActivasQuery (misma clave
+  // y mismo pais) y sincroniza el store. El efecto duplicaba esa peticion y
+  // nadie esperaba su resultado.
 
   useEffect(() => {
     if (!isAdmin) {

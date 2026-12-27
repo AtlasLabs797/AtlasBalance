@@ -105,9 +105,10 @@ public sealed class ExtractosController : ControllerBase
 
         q = q.Where(x => allowed.Contains(x.CuentaId));
         if (cuentaId.HasValue) q = q.Where(x => x.CuentaId == cuentaId.Value);
+        List<Guid>? cuentasTitular = null;
         if (titularId.HasValue)
         {
-            var cuentasTitular = await _db.Cuentas.Where(c => c.TitularId == titularId).Select(c => c.Id).ToListAsync(ct);
+            cuentasTitular = await _db.Cuentas.Where(c => c.TitularId == titularId).Select(c => c.Id).ToListAsync(ct);
             q = q.Where(x => cuentasTitular.Contains(x.CuentaId));
         }
         var scopeQuery = q;
@@ -173,14 +174,16 @@ public sealed class ExtractosController : ControllerBase
         q = ((IOrderedQueryable<Extracto>)q).ThenBy(x => x.Id);
 
         var total = await q.CountAsync(ct);
-        var columnasDisponibles = await (
-                from extra in _db.ExtractosColumnasExtra
-                join extracto in scopeQuery on extra.ExtractoId equals extracto.Id
-                where extra.NombreColumna != "" && extra.Valor != null && extra.Valor.Trim() != ""
-                select extra.NombreColumna)
-            .Distinct()
-            .OrderBy(nombre => nombre)
-            .ToListAsync(ct);
+        var nombresExtra =
+            from extra in _db.ExtractosColumnasExtra
+            join extracto in scopeQuery on extra.ExtractoId equals extracto.Id
+            where extra.NombreColumna != "" && extra.Valor != null && extra.Valor.Trim() != ""
+            select extra.NombreColumna;
+        // Con una sola cuenta el DISTINCT ya lee solo las filas necesarias. Con
+        // eliminados tampoco sirve el salto: el indice de nombre_columna no los cubre.
+        var columnasDisponibles = cuentaId.HasValue || incluirEliminados || soloEliminados || !_db.Database.IsRelational()
+            ? await nombresExtra.Distinct().OrderBy(nombre => nombre).ToListAsync(ct)
+            : await ListarNombresSaltandoAsync([.. allowed.Where(id => cuentasTitular is null || cuentasTitular.Contains(id))], ct);
         // S-2: una columna extra solo se ofrece si la permite el conjunto
         // efectivo de TODAS las cuentas del alcance (la mas restrictiva gana).
         var columnasPermitidas = IntersectConjuntos(conjuntosPorCuenta.Values);
@@ -262,6 +265,33 @@ public sealed class ExtractosController : ControllerBase
         response.ColumnasDisponibles = columnasDisponibles;
         return Ok(response);
     }
+
+    /// <summary>
+    /// Mismo resultado que el DISTINCT de <see cref="Listar"/>. Hay pocos nombres y
+    /// cientos de miles de filas: la recursion salta de un nombre al siguiente por el
+    /// indice de nombre_columna. Va en una sola consulta para que PostgreSQL calcule
+    /// los permisos RLS una vez, no una por nombre.
+    /// </summary>
+    private Task<List<string>> ListarNombresSaltandoAsync(Guid[] cuentaIds, CancellationToken ct) =>
+        _db.Database.SqlQuery<string>($"""
+            WITH RECURSIVE nombres AS (
+                SELECT ''::text AS nombre
+                UNION ALL
+                SELECT (
+                    SELECT c.nombre_columna
+                    FROM "EXTRACTOS_COLUMNAS_EXTRA" c
+                    JOIN "EXTRACTOS" e ON e.id = c.extracto_id
+                    WHERE c.deleted_at IS NULL AND e.deleted_at IS NULL
+                      AND e.cuenta_id = ANY ({cuentaIds})
+                      AND c.nombre_columna > nombres.nombre
+                      AND btrim(c.valor, E' \t\n\r') <> ''
+                    ORDER BY c.nombre_columna
+                    LIMIT 1)::text
+                FROM nombres
+                WHERE nombres.nombre IS NOT NULL
+            )
+            SELECT nombre AS "Value" FROM nombres WHERE nombre <> ''
+            """).ToListAsync(ct);
 
     [HttpPost]
     public async Task<IActionResult> Crear([FromBody] CreateExtractoRequest req, CancellationToken ct)
@@ -1021,7 +1051,7 @@ public sealed class ExtractosController : ControllerBase
     {
         if (!TryGetUser(out var actor)) return Unauthorized(new { error = "Usuario no autenticado" });
         var allowed = await GetAllowedAccountIds(await GetScopeAsync(actor, ct), ct, paisId);
-        var cuentas = await _db.Cuentas.Where(c => allowed.Contains(c.Id)).ToListAsync(ct);
+        var cuentas = await _db.Cuentas.Where(c => allowed.Contains(c.Id)).OrderBy(c => c.Nombre).ThenBy(c => c.Id).ToListAsync(ct);
         var titularesIds = cuentas.Select(c => c.TitularId).Distinct().ToList();
         var titulares = await _db.Titulares.Where(t => titularesIds.Contains(t.Id)).OrderBy(t => t.Nombre).ToListAsync(ct);
         var nombrePorTitular = titulares.ToDictionary(t => t.Id, t => t.Nombre);

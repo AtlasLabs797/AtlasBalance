@@ -471,16 +471,25 @@ public sealed class IntegrationOpenClawController : ControllerBase
         // primario (fila con fecha mas reciente antes del corte). Coincide con
         // DashboardService.GetEvolucionAsync. El saldo "ahora" usa FilaNumero primario
         // (ver GetLatestExtractsByCuentaAsync).
-        var baselineRows = await _dbContext.Extractos
+        // Subconsulta escalar por cuenta: PostgreSQL lee una fila por el indice. Con
+        // GroupBy o SelectMany + Take(1), EF numera todas las filas del historico.
+        var baselineRows = (await _dbContext.Cuentas
             .AsNoTracking()
-            .Where(x => cuentaIds.Contains(x.CuentaId) && x.Fecha < start)
-            .GroupBy(x => x.CuentaId)
-            .Select(g => g
-                .OrderByDescending(x => x.Fecha)
-                .ThenByDescending(x => x.FilaNumero)
-                .Select(x => new { x.CuentaId, x.Saldo })
-                .First())
-            .ToListAsync(cancellationToken);
+            .Where(c => cuentaIds.Contains(c.Id))
+            .Select(c => new
+            {
+                CuentaId = c.Id,
+                Saldo = _dbContext.Extractos
+                    .Where(x => x.CuentaId == c.Id && x.Fecha < start)
+                    .OrderByDescending(x => x.Fecha)
+                    .ThenByDescending(x => x.FilaNumero)
+                    .Select(x => (decimal?)x.Saldo)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken))
+            .Where(x => x.Saldo.HasValue)
+            .Select(x => new { x.CuentaId, Saldo = x.Saldo!.Value })
+            .ToList();
 
         var currentSaldo = baselineRows.ToDictionary(x => x.CuentaId, x => x.Saldo);
         foreach (var cuentaIdValue in cuentaIds)
@@ -504,6 +513,27 @@ public sealed class IntegrationOpenClawController : ControllerBase
             })
             .ToListAsync(cancellationToken);
 
+        // La tasa se resuelve una vez por divisa distinta de los extractos que el
+        // bucle de buckets consume, y se multiplica dentro del bucle. Se usa el
+        // mismo ConvertAsync (mismo valor, sin redondeo, y la misma excepcion si
+        // falta la tasa). Los importes a cero no consultan tasa, igual que antes.
+        var tasaPorDivisa = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in extracts)
+        {
+            if (buckets.Count == 0 || item.Fecha > buckets[^1].End || item.Monto == 0m)
+            {
+                continue;
+            }
+
+            if (!currencyByCuenta.TryGetValue(item.CuentaId, out var currency) ||
+                tasaPorDivisa.ContainsKey(currency))
+            {
+                continue;
+            }
+
+            tasaPorDivisa[currency] = await _tiposCambioService.ConvertAsync(1m, currency, principalCurrency, cancellationToken);
+        }
+
         var points = new List<EvolucionPoint>(buckets.Count);
         var index = 0;
 
@@ -519,7 +549,7 @@ public sealed class IntegrationOpenClawController : ControllerBase
 
                 if (currencyByCuenta.TryGetValue(item.CuentaId, out var currency))
                 {
-                    var converted = await _tiposCambioService.ConvertAsync(item.Monto, currency, principalCurrency, cancellationToken);
+                    var converted = item.Monto == 0m ? 0m : item.Monto * tasaPorDivisa[currency];
                     if (converted >= 0m)
                     {
                         ingresos += converted;

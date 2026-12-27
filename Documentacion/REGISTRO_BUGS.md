@@ -2,6 +2,18 @@
 
 ## Abiertos
 
+### 2026-12-27 - V-03.04 - Abierto - Consultas que siguen lentas
+
+- Revision de comisiones (1,3 s) y de seguros (2,2 s) para el administrador con 200.000 movimientos: recorren todos los conceptos buscando varios textos. Arreglo propuesto: guardar la clasificacion al insertar el movimiento.
+- La busqueda por texto no aprovecha el indice trigram de `concepto` por el `COALESCE`, el `OR` con comentarios y la RLS.
+- Evolucion de 24 meses para el administrador: 0,6 s.
+
+### 2026-12-27 - V-03.04 - Abierto - "Confirmar importaciones" sin "Ver cuentas" no deja escribir movimientos
+
+- **Sintoma:** en contexto de escritura, un usuario con `puede_aprobar_importaciones` y sin `puede_ver_cuentas` lee la cuenta, pero la RLS no le deja leer ni escribir sus movimientos.
+- **Causa:** `can_read_titular` no admite ese permiso, y los movimientos exigen que el titular sea legible.
+- **Estado:** anterior al cambio de rendimiento, que conserva el comportamiento. Detectado con `RowLevelSecurityMatrizPermisosTests`. Gravedad baja: con "Ver cuentas" marcado, confirmar funciona (`RowLevelSecurityImportacionPermisosTests`).
+
 ### 2026-12-26 - V-03.04 - Abierto - Menores de la revision integral
 
 - La importacion abierta dentro del detalle de cuenta va en un iframe: el teclado sale del modal y Escape no lo cierra desde dentro.

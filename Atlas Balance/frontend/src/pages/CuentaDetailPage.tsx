@@ -97,7 +97,8 @@ export default function CuentaDetailPage() {
   const canAddInCuenta = usePermisosStore((state) => state.canAddInCuenta);
   const canImportInCuenta = usePermisosStore((state) => state.canImportInCuenta);
   const getColumnasEditables = usePermisosStore((state) => state.getColumnasEditables);
-  usePermisosStore((state) => state.permisos);
+  // Se suscribe a `permisos` porque las funciones del store leen `get().permisos`.
+  const permisos = usePermisosStore((state) => state.permisos);
   const selectedPaisId = usePaisScopeStore((state) => state.selectedPaisId);
   const invalidate = useInvalidateAfterMutation();
 
@@ -170,7 +171,9 @@ export default function CuentaDetailPage() {
 
   const canEditCell = useCallback(
     (column: string) => {
-      if (modo !== 'edicion' || !cuentaId || !summary) {
+      // `permisos` se lee aqui para que la funcion cambie cuando cambian los
+      // permisos del store (las funciones de permiso leen `get().permisos`).
+      if (modo !== 'edicion' || !cuentaId || !summary || !permisos) {
         return false;
       }
 
@@ -181,7 +184,7 @@ export default function CuentaDetailPage() {
       const editableColumns = getColumnasEditables(cuentaId, summary.titular_id, summary.pais_id);
       return editableColumns === null || editableColumns.includes(column);
     },
-    [canEditCuenta, cuentaId, getColumnasEditables, modo, summary]
+    [canEditCuenta, cuentaId, getColumnasEditables, modo, permisos, summary]
   );
   const canFlagRows = canEditCell('flagged');
   const canSelectRows = modo === 'edicion' && (canDeleteRows || canFlagRows);
@@ -233,6 +236,16 @@ export default function CuentaDetailPage() {
         signal,
       }).then((res) => res.data),
     enabled: Boolean(allowedDashboard && id && usuarioId),
+    // Mantiene el resumen anterior mientras llega el nuevo, pero SOLO si la
+    // consulta anterior era de la misma cuenta, usuario y pais.
+    placeholderData: (previousData, previousQuery) => {
+      const previousParams = previousQuery?.queryKey[2] as { usuarioId?: string; cuentaId?: string; paisId?: string | null } | undefined;
+      return previousParams?.usuarioId === usuarioId &&
+        previousParams?.cuentaId === cuentaId &&
+        (previousParams?.paisId ?? null) === (selectedPaisId || null)
+        ? previousData
+        : undefined;
+    },
     staleTime: QUERY_STALE_TIMES.CUENTA_RESUMEN_MS,
   });
 
@@ -261,11 +274,34 @@ export default function CuentaDetailPage() {
         signal,
       }).then((res) => res.data),
     enabled: Boolean(allowedDashboard && id && usuarioId && !invalidRange),
+    // Mantiene las filas anteriores mientras llega la nueva pagina, pero SOLO
+    // si la consulta anterior era de la misma cuenta, usuario y pais.
+    placeholderData: (previousData, previousQuery) => {
+      const previousParams = previousQuery?.queryKey[2] as { usuarioId?: string; cuentaId?: string; paisId?: string | null } | undefined;
+      return previousParams?.usuarioId === usuarioId &&
+        previousParams?.cuentaId === cuentaId &&
+        (previousParams?.paisId ?? null) === (selectedPaisId || null)
+        ? previousData
+        : undefined;
+    },
     staleTime: QUERY_STALE_TIMES.EXTRACTOS_MS,
     gcTime: QUERY_GC_TIMES.EXTRACTOS_MS,
   });
 
   const selectionEnabled = canSelectRows && search === searchDebounced && !rowsQuery.isFetching && !invalidRange;
+
+  // Funciones estables para ExtractoTable: si se recrean en cada render se
+  // anula su cache de permisos por celda (createCanEditCellCache). Con datos
+  // provisionales (isPlaceholderData) no se deja editar una fila vieja.
+  const rowsEsPlaceholder = rowsQuery.isPlaceholderData;
+  const tableCanEditCell = useCallback(
+    (_row: Extracto, column: string) => canEditCell(column) && !actionLoading && !rowsEsPlaceholder,
+    [actionLoading, canEditCell, rowsEsPlaceholder]
+  );
+  const tableCanAddRow = useCallback(
+    (_row: Extracto) => modo === 'edicion' && canAddRows && !actionLoading,
+    [actionLoading, canAddRows, modo]
+  );
 
   // S-2: las columnas extra que se ofrecen son las que el administrador
   // permite (el backend ya las recorta por cuenta; aqui se recorta por el
@@ -525,10 +561,10 @@ export default function CuentaDetailPage() {
 
     try {
       await api.put(`/extractos/${row.id}`, payload);
-      await loadCuentaData();
-      // PUT /extractos puede cambiar monto/saldo, lo que recalcula el
-      // dashboard y dispara EvaluateSaldoPostAsync. Invalida todas las
-      // familias afectadas.
+      // Una sola ronda: invalidate('extractoUpdate') invalida el prefijo
+      // ['extractos'], que ya cubre las claves de loadCuentaData (resumen y
+      // listado). PUT /extractos puede cambiar monto/saldo, lo que recalcula el
+      // dashboard y dispara EvaluateSaldoPostAsync.
       await invalidate('extractoUpdate');
     } catch (err) {
       // V-02.08: resincroniza si otro usuario gano la carrera sobre la celda
@@ -738,8 +774,9 @@ export default function CuentaDetailPage() {
   const insertRow = async (_row: Extracto, payload: InsertExtractoDraftPayload) => {
     try {
       await api.post('/extractos', payload);
+      // Igual que en saveCell: invalidate('extractoCreate') ya cubre las claves
+      // de loadCuentaData, no hace falta una segunda ronda.
       await invalidate('extractoCreate');
-      await loadCuentaData();
     } catch (err) {
       const message = extractErrorMessage(err, 'No se pudo insertar el movimiento.');
       setError(message);
@@ -1117,8 +1154,8 @@ export default function CuentaDetailPage() {
           onInsertRow={insertRow}
           onOpenAudit={(row, column) => void openAudit(row, column)}
           onOpenDesglose={(row) => void openDesglose(row)}
-          canAddRow={() => modo === 'edicion' && canAddRows && !actionLoading}
-          canEditCell={(_row, column) => canEditCell(column) && !actionLoading}
+          canAddRow={tableCanAddRow}
+          canEditCell={tableCanEditCell}
           inlineInsertEnabled={modo === 'edicion' && canAddRows}
           onClearFilters={() => { setSearch(''); setFechaDesde(''); setFechaHasta(''); setRowsPage(1); setSelectedRowIds(new Set()); }}
           hasExternalFilters={Boolean(search || fechaDesde || fechaHasta)}

@@ -1,3 +1,22 @@
+# 2026-12-27 - V-03.04 - Rendimiento de consultas, dashboard e importacion
+
+- Trabajo: peticion del usuario (ir unas 10 veces mas rapido). Se midio antes de tocar nada. MiniMax escribio el benchmark, los cambios de dashboard, alertas, integracion, importacion y frontend; Claude hizo la RLS, el insertado en bloque y el listado, reviso cada diff, reescribio las consultas de ultimo saldo y repuso el guardado por bloques de la importacion, que una prueba detecto.
+  1. RLS: el permiso se resuelve una vez por consulta, no una vez por fila.
+  2. Importacion: las altas van en bloque.
+  3. Dashboard, alertas e integracion: el ultimo saldo de cada cuenta se lee por indice y las sumas se hacen en SQL.
+  4. JIT de PostgreSQL desactivado en las conexiones de la aplicacion.
+  5. Frontend: menos peticiones repetidas y la tabla mantiene las filas anteriores mientras llega la pagina nueva.
+- Archivos: backend `Migrations/20261226130000_EvaluateRlsScopeOncePerQuery.cs` y `Migrations/20261226140000_AddIndiceNombreColumnaExtra.cs` (nuevos), `Data/InsercionEnBloqueInterceptor.cs` (nuevo), `Data/AppDbContext`, `Program.cs`, `Controllers/` (`ExtractosController`, `IntegrationOpenClawController`), `Services/` (`DashboardService`, `AlertaService`, `ImportacionService`); pruebas `RendimientoBenchmarkTests`, `RowLevelSecurityMatrizPermisosTests` e `InsercionEnBloqueInterceptorPostgresTests` (nuevas); frontend `pages/` (`ExtractosPage`, `CuentaDetailPage`, `AlertasPage`); `SPEC.md`.
+- Resultado: tabla en `DOCUMENTACION_TECNICA.md`. Gerente, entre 14 y 53 veces mas rapido en casi todo (revision de seguros, 3); administrador, entre 4 y 15 en listados, 2-3 en busquedas y entre 1,2 y 9 en dashboard. No mejoran para el administrador los resumenes ni las revisiones de comisiones y seguros.
+- Verificacion:
+  - `AtlasBalance.API.Tests` 1497 correctas, 0 fallos y 1 omitida (el benchmark, optativo), con PostgreSQL en Docker. `AtlasBalance.Caching.Tests` 13/13. Frontend: lint, `test:unit` 368/368 y build OK; `e2e/visual` (API simulada) 50 correctas y 1 omitida que ya lo estaba.
+  - Permisos: version anterior y nueva comparadas con datos aleatorios, 0 diferencias (dos semillas de 3.877 comprobaciones con el SQL previo a su ultima ampliacion y una de 2.968 con el definitivo).
+  - Respuestas identicas a las del codigo anterior en los escenarios medidos, salvo el orden de las cuentas en el resumen por titular (antes arbitrario, ahora por nombre).
+  - Importacion de 25 filas con el codigo anterior y el nuevo: movimientos, columnas extra, lote y auditoria identicos salvo ids y horas.
+  - Migracion RLS probada en Up y Down: vuelve al esquema anterior salvo espacios en blanco.
+- Decisiones visuales: ninguna de estilo. Al cambiar de pagina la tabla ya no se vacia; esas filas no se pueden editar hasta que llega la nueva.
+- Pendientes: sin prueba en la aplicacion real. Lo que queda lento esta en `REGISTRO_BUGS.md`.
+
 # 2026-12-26 - V-03.04 - Descartar importaciones pendientes
 
 - Trabajo: peticion del usuario. Boton "Descartar" en "Pendientes" y en el lote abierto. Lo puede usar quien confirma en esa cuenta o quien preparo el lote, si sigue pudiendo importar en ella. No borra nada: el lote queda en el historial como `descartado` y no se puede confirmar.

@@ -99,14 +99,17 @@ builder.Services.AddScoped<RlsDbCommandInterceptor>(serviceProvider =>
         serviceProvider.GetRequiredService<RlsContextSecret>()));
 builder.Services.AddScoped<AuditSaveChangesInterceptor>();
 builder.Services.AddScoped<DashboardCacheInvalidationInterceptor>();
+builder.Services.AddSingleton<InsercionEnBloqueInterceptor>();
+var appConnectionString = SinJit(builder.Configuration.GetConnectionString("DefaultConnection"));
 builder.Services.AddDbContext<AppDbContext>((serviceProvider, options) =>
     options
-        .UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"))
+        .UseNpgsql(appConnectionString)
         .UseSnakeCaseNamingConvention()
         .AddInterceptors(
             serviceProvider.GetRequiredService<RlsDbCommandInterceptor>(),
             serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>(),
-            serviceProvider.GetRequiredService<DashboardCacheInvalidationInterceptor>()));
+            serviceProvider.GetRequiredService<DashboardCacheInvalidationInterceptor>(),
+            serviceProvider.GetRequiredService<InsercionEnBloqueInterceptor>()));
 
 var jwtSecret = ResolveJwtSecret(builder.Configuration, builder.Environment);
 var rlsContextSecret = ResolveRlsContextSecret(builder.Configuration, builder.Environment, jwtSecret);
@@ -1171,6 +1174,25 @@ static string? ReadDevelopmentEnvValue(string contentRootPath, string key)
     }
 
     return null;
+}
+
+// El JIT de PostgreSQL compila cada consulta que estima cara. Las policies RLS
+// inflan esa estimacion y la compilacion costaba mas que la propia consulta
+// (hasta 1,3 s). Si la cadena ya trae Options, manda lo que diga el operador.
+static string? SinJit(string? connectionString)
+{
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        return connectionString;
+    }
+
+    var connectionBuilder = new NpgsqlConnectionStringBuilder(connectionString);
+    if (string.IsNullOrWhiteSpace(connectionBuilder.Options))
+    {
+        connectionBuilder.Options = "-c jit=off";
+    }
+
+    return connectionBuilder.ConnectionString;
 }
 
 static void EnsureRlsContextSecret(string connectionString, string secret)

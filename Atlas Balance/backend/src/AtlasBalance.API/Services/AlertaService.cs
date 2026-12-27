@@ -258,15 +258,25 @@ public sealed class AlertaService : IAlertaService
         }
 
         var cuentaIds = cuentas.Select(x => x.Id).ToList();
-        var latestRows = await _dbContext.Extractos
-            .Where(x => cuentaIds.Contains(x.CuentaId))
-            .GroupBy(x => x.CuentaId)
-            .Select(g => g
-                .OrderByDescending(x => x.FilaNumero)
-                .ThenByDescending(x => x.Fecha)
-                .Select(x => new { x.CuentaId, x.Saldo })
-                .First())
-            .ToListAsync(cancellationToken);
+        // Subconsulta escalar por cuenta: PostgreSQL lee una fila por el indice. Con
+        // GroupBy o SelectMany + Take(1), EF numera todas las filas del historico.
+        var latestRows = (await _dbContext.Cuentas
+            .AsNoTracking()
+            .Where(c => cuentaIds.Contains(c.Id))
+            .Select(c => new
+            {
+                CuentaId = c.Id,
+                Saldo = _dbContext.Extractos
+                    .Where(x => x.CuentaId == c.Id)
+                    .OrderByDescending(x => x.FilaNumero)
+                    .ThenByDescending(x => x.Fecha)
+                    .Select(x => (decimal?)x.Saldo)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken))
+            .Where(x => x.Saldo.HasValue)
+            .Select(x => new { x.CuentaId, Saldo = x.Saldo!.Value })
+            .ToList();
 
         var saldoByCuenta = latestRows.ToDictionary(x => x.CuentaId, x => x.Saldo);
 

@@ -665,9 +665,13 @@ public sealed class ImportacionService : IImportacionService
                 "divisa_mismatch_requires_ack");
         }
 
-        var filas = await _dbContext.ImportacionLoteFilas
+        // En relacional las filas se leen sin tracking: su estado se marca con
+        // ExecuteUpdate y no hace falta arrastrarlas por el ChangeTracker.
+        var isRelationalFilas = _dbContext.Database.IsRelational();
+        var filasQuery = _dbContext.ImportacionLoteFilas
             .Where(x => x.LoteId == id)
-            .OrderBy(x => x.Indice)
+            .OrderBy(x => x.Indice);
+        var filas = await (isRelationalFilas ? filasQuery.AsNoTracking() : filasQuery)
             .ToListAsync(cancellationToken);
         var filasAImportar = request.FilasAImportar?.ToHashSet() ??
                              filas.Where(x => x.SeleccionadaDefault).Select(x => x.Indice).ToHashSet();
@@ -728,21 +732,39 @@ public sealed class ImportacionService : IImportacionService
         response.Advertencias = warnings;
         lote.ConfirmacionResponseJson = JsonSerializer.Serialize(response, SnakeCaseJsonOptions);
 
-        // R-7: el estado de las filas del lote (hasta 50.000) se actualiza por
-        // bloques, cada uno con su propio SaveChanges, dentro de la transaccion
-        // del lote: mismo resultado, sin un comando gigante.
+        // R-7: el estado de las filas del lote (hasta 50.000) se marca con
+        // ExecuteUpdate, en el mismo punto y dentro de la transaccion del lote:
+        // mismo resultado sin recorrer el ChangeTracker. El SaveChanges posterior
+        // guarda lo que si va por tracking (lote y notificacion maker-checker).
+        // El proveedor InMemory de los tests no soporta ExecuteUpdate.
         var filasValidas = filas.Where(x => x.Valida).ToList();
-        for (var inicio = 0; inicio < filasValidas.Count; inicio += TamanoBloqueInsercion)
+        if (isRelationalFilas)
         {
-            var fin = Math.Min(inicio + TamanoBloqueInsercion, filasValidas.Count);
-            for (var i = inicio; i < fin; i++)
-            {
-                var fila = filasValidas[i];
-                fila.Estado = filasAImportar.Contains(fila.Indice) ? "confirmada" : "omitida";
-            }
-
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            var indicesConfirmadas = filasValidas
+                .Where(x => filasAImportar.Contains(x.Indice))
+                .Select(x => x.Indice)
+                .ToList();
+            await _dbContext.ImportacionLoteFilas
+                .Where(x => x.LoteId == id && x.Valida && indicesConfirmadas.Contains(x.Indice))
+                .ExecuteUpdateAsync(s => s.SetProperty(f => f.Estado, "confirmada"), cancellationToken);
+            await _dbContext.ImportacionLoteFilas
+                .Where(x => x.LoteId == id && x.Valida && !indicesConfirmadas.Contains(x.Indice))
+                .ExecuteUpdateAsync(s => s.SetProperty(f => f.Estado, "omitida"), cancellationToken);
         }
+        else
+        {
+            for (var inicio = 0; inicio < filasValidas.Count; inicio += TamanoBloqueInsercion)
+            {
+                foreach (var fila in filasValidas.Skip(inicio).Take(TamanoBloqueInsercion))
+                {
+                    fila.Estado = filasAImportar.Contains(fila.Indice) ? "confirmada" : "omitida";
+                }
+
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
         await _auditService.LogAsync(
             usuarioId,
             "importacion_lote_confirmado",
@@ -1021,10 +1043,22 @@ public sealed class ImportacionService : IImportacionService
                 }
             }
 
-            var filas = await _dbContext.ImportacionLoteFilas.Where(x => x.LoteId == lote.Id).ToListAsync(cancellationToken);
-            foreach (var fila in filas.Where(x => x.Estado == "confirmada"))
+            // Mismo criterio que la confirmacion: sin materializar las filas del
+            // lote. El SaveChanges de abajo sigue guardando lote, conciliaciones
+            // y movimientos esperados. InMemory no soporta ExecuteUpdate.
+            if (isRelational)
             {
-                fila.Estado = "revertida";
+                await _dbContext.ImportacionLoteFilas
+                    .Where(x => x.LoteId == lote.Id && x.Estado == "confirmada")
+                    .ExecuteUpdateAsync(s => s.SetProperty(f => f.Estado, "revertida"), cancellationToken);
+            }
+            else
+            {
+                var filas = await _dbContext.ImportacionLoteFilas.Where(x => x.LoteId == lote.Id).ToListAsync(cancellationToken);
+                foreach (var fila in filas.Where(x => x.Estado == "confirmada"))
+                {
+                    fila.Estado = "revertida";
+                }
             }
 
             lote.Estado = "revertido";

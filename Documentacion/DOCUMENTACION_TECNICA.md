@@ -1,3 +1,35 @@
+# 2026-12-27 - V-03.04 - Rendimiento
+
+**Causa principal.** Las policies RLS llamaban a funciones por fila y cada llamada volvia a validar la firma HMAC del contexto: 7.624 veces para contar los movimientos de una sola cuenta. Por eso un gerente tardaba 15 s donde un administrador tardaba 1 s.
+
+- **RLS** (`20261226130000_EvaluateRlsScopeOncePerQuery`): `atlas_security.ambitos`, `cuentas_legibles()` y `cuentas_escribibles()` calculan el alcance una vez. Las policies usan `(SELECT is_admin_or_system()) OR cuenta_id = ANY ((SELECT atlas_security.cuentas_legibles())::uuid[])`. El `(SELECT ...)` es lo que hace que PostgreSQL lo evalue una vez por consulta: **no lo quites** y usalo en policies nuevas. Los permisos no cambian.
+- **Altas en bloque** (`InsercionEnBloqueInterceptor`): con 20 o mas altas, transaccion abierta y solo entidades `Extracto`, `ExtractoColumnaExtra`, `ImportacionLoteFila` o `Auditoria`, usa `INSERT ... SELECT FROM json_populate_recordset`. La ultima fila la inserta EF para que `SaveChanges` devuelva un valor mayor que 0 y se invalide la cache. La RLS se aplica igual. Un `PostgresException` llega como `DbUpdateException`.
+- **JIT** (`Program.cs`): la conexion de la aplicacion anade `Options=-c jit=off`. Si la cadena de conexion ya trae `Options`, no se toca.
+- **Ultimo saldo por cuenta:** subconsulta escalar con `FirstOrDefault()`. Con `GroupBy(...).First()` o `SelectMany(...Take(1))`, EF genera `ROW_NUMBER()` y recorre todo el historico.
+- **Columnas extra disponibles:** una consulta recursiva salta de un nombre al siguiente por el indice nuevo `ix_extractos_columnas_extra_nombre_columna` (`20261226140000`). Es SQL escrito a mano: si cambia el filtro del listado, hay que cambiarlo tambien ahi. Con una cuenta elegida o con eliminados se sigue usando `DISTINCT`.
+- **`GET /api/extractos/titulares-resumen`:** las cuentas de cada titular salen ordenadas por nombre.
+
+**Medicion.** 200.000 movimientos en 40 cuentas, PostgreSQL en Docker, sin red ni navegador.
+
+| Operacion (mediana, ms) | Gerente antes | Gerente ahora | Mejora | Admin antes | Admin ahora | Mejora |
+|---|---|---|---|---|---|---|
+| Listar movimientos, pagina 1 | 15002 | 327 | 46x | 1124 | 108 | 10x |
+| Listar movimientos del ultimo mes | 14832 | 297 | 50x | 1048 | 68 | 15x |
+| Listar movimientos de una cuenta | 13736 | 346 | 40x | 555 | 126 | 4,4x |
+| Buscar por texto | 15569 | 382 | 41x | 1438 | 640 | 2,2x |
+| Resumen por titular | 8265 | 330 | 25x | 226 | 250 | 0,9x |
+| Resumen de una cuenta | 5989 | 375 | 16x | 50 | 45 | 1,1x |
+| Dashboard principal | 3983 | 183 | 22x | 375 | 53 | 7,1x |
+| Saldos por divisa | 4754 | 208 | 23x | 384 | 42 | 9x |
+| Evolucion 1 mes | 5645 | 224 | 25x | 438 | 101 | 4,3x |
+| Evolucion 24 meses | 5929 | 422 | 14x | 716 | 621 | 1,2x |
+| Revision de comisiones | 22750 | 567 | 40x | 1124 | 1275 | 0,9x |
+| Revision de seguros | 3646 | 1220 | 3x | 1991 | 2170 | 0,9x |
+
+Importar un lote como gerente (crear y confirmar): 100 filas, de 472 s a 3,2 s. Con 1.000 filas tarda ahora entre 4 y 8 s; el codigo anterior no se midio completo porque pasaba de 17 minutos. Entre pasadas, una misma ruta puede variar hasta el doble segun la carga de la maquina.
+
+**Repetir la medicion:** `ATLAS_BENCH=1` al ejecutar `Benchmark_RutasCalientes`. Opciones: `ATLAS_BENCH_FILAS`, `ATLAS_BENCH_SOLO`, `ATLAS_BENCH_IMPORTAR`, `ATLAS_BENCH_OUT` y `ATLAS_BENCH_SQL_OUT`.
+
 # 2026-12-26 - V-03.04 - Descartar importaciones pendientes
 
 - **API:** `POST /api/importacion/lotes/{id}/descartar`, sin cuerpo. Permiso: `puede_aprobar_importaciones`, o ser el autor del lote con `puede_importar`. 403 sin permiso, 404 si no existe, 409 si el lote no esta en `validado` o `validado_con_errores`. Usa el mismo advisory lock por lote que la confirmacion. Auditoria: `importacion_lote_descartado`.

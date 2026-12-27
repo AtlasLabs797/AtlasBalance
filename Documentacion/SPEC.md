@@ -1953,7 +1953,7 @@ deleted_by_id   UUID FK → USUARIOS
 
 ```
 
-**Índices:** `UNIQUE (extracto_id, nombre_columna) WHERE deleted_at IS NULL`, `extracto_id`, `deleted_at`, `deleted_by_id`
+**Índices:** `UNIQUE (extracto_id, nombre_columna) WHERE deleted_at IS NULL`, `extracto_id`, `deleted_at`, `deleted_by_id`, `nombre_columna WHERE deleted_at IS NULL`
 
 
 

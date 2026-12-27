@@ -1,3 +1,11 @@
+## 2026-12-27 - V-03.04 - Lentitud general para usuarios no administradores
+
+- **Sintoma:** listar movimientos tardaba unos 15 s para un gerente con 200.000 movimientos, y 1 s para un administrador. Confirmar una importacion de 100 filas pasaba de 7 minutos.
+- **Causa:** las policies RLS validaban el contexto firmado y recalculaban permisos en cada fila. En las altas se pagaba ademas una sentencia por fila. El JIT de PostgreSQL anadia hasta 1,3 s.
+- **Solucion:** alcance calculado una vez por consulta, altas en bloque y JIT desactivado. Detalle en `DOCUMENTACION_TECNICA.md`.
+- **Probado y descartado:** cambiar los `LIKE` de revision por una expresion regular: 5 veces mas lento.
+- **Verificacion:** benchmark antes y despues, comparacion de permisos y suite completa.
+
 ## 2026-12-26 - V-03.04 - Quien solo podia aprobar importaciones no podia confirmar ninguna
 
 - **Sintoma:** un usuario con "Aprobar importaciones" y sin "Importar" veia "No tienes cuentas habilitadas para importar". Al reves, "Importar" bastaba para confirmar, asi que la casilla de aprobar no servia de nada.

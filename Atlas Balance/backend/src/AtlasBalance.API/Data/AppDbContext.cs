@@ -297,6 +297,8 @@ public class AppDbContext : DbContext
             // M-9: indice simple por FK; el compuesto es parcial y no sirve para el chequeo de la FK.
             entity.HasIndex(e => e.ExtractoId);
             entity.HasIndex(e => e.DeletedAt);
+            // Nombres distintos del listado de movimientos (ExtractosController).
+            entity.HasIndex(e => e.NombreColumna).HasFilter("\"deleted_at\" IS NULL");
             entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.DeletedById).OnDelete(DeleteBehavior.Restrict);
             // V-02-03 (MEDIUM): cascade a restrict por la misma razon.
             entity.HasOne<Extracto>().WithMany().HasForeignKey(e => e.ExtractoId).OnDelete(DeleteBehavior.Restrict);

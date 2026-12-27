@@ -8,6 +8,7 @@ version anterior instalada.
 
 ## Novedades de uso (V-03.04)
 
+- **La aplicacion va mas rapida, sobre todo si no eres administrador.** Movimientos, dashboard, revision e importaciones tardan mucho menos. Al cambiar de pagina, la tabla mantiene las filas anteriores hasta que llegan las nuevas; durante ese momento no se pueden editar.
 - **Importar y confirmar son ahora dos permisos separados.** Con «Importar extractos» preparas la importacion; con «Confirmar importaciones» (antes «Aprobar importaciones») haces que los movimientos entren en la cuenta. Con las dos casillas puedes hacer todo. Al actualizar, revisa en Usuarios a quien solo tenga «Importar extractos»: ya no podra confirmar.
 - **Importacion: nueva pestana «Pendientes».** Quien puede confirmar ve ahi las importaciones que esperan, de todas sus cuentas. Con «Descartar» quitas las que no valen.
 - **Las cuentas inactivas ya no suman en el dashboard.** Salen de los totales y de los graficos, tambien de los meses anteriores. La cuenta y sus movimientos siguen en «Cuentas»; si la reactivas, vuelve a sumar.

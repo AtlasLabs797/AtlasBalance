@@ -292,16 +292,25 @@ public sealed class DashboardService : IDashboardService
         // primario aqui: una correccion retroactiva (fecha vieja, fila_numero alto)
         // pasaria a considerarse el saldo del corte por error. El saldo "ahora" (sin
         // filtro de fecha) si usa FilaNumero DESC primario (ver BuildMetricsAsync).
-        var baselineRows = await _dbContext.Extractos
+        // Subconsulta escalar por cuenta: PostgreSQL lee una fila por el indice. Con
+        // GroupBy o SelectMany + Take(1), EF numera todas las filas del historico.
+        var baselineRows = (await _dbContext.Cuentas
             .AsNoTracking()
-            .Where(x => cuentaIds.Contains(x.CuentaId) && x.Fecha < start)
-            .GroupBy(x => x.CuentaId)
-            .Select(g => g
-                .OrderByDescending(x => x.Fecha)
-                .ThenByDescending(x => x.FilaNumero)
-                .Select(x => new { x.CuentaId, x.Saldo })
-                .First())
-            .ToListAsync(cancellationToken);
+            .Where(c => cuentaIds.Contains(c.Id))
+            .Select(c => new
+            {
+                CuentaId = c.Id,
+                Saldo = _dbContext.Extractos
+                    .Where(x => x.CuentaId == c.Id && x.Fecha < start)
+                    .OrderByDescending(x => x.Fecha)
+                    .ThenByDescending(x => x.FilaNumero)
+                    .Select(x => (decimal?)x.Saldo)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken))
+            .Where(x => x.Saldo.HasValue)
+            .Select(x => new { x.CuentaId, Saldo = x.Saldo!.Value })
+            .ToList();
 
         var currentSaldo = baselineRows.ToDictionary(x => x.CuentaId, x => x.Saldo);
         foreach (var id in cuentaIds)
@@ -334,10 +343,17 @@ public sealed class DashboardService : IDashboardService
         }
 
         var prevStart = PeriodoHelper.GetStart(normalizedPeriodo, start);
+        // Sumas condicionales por cuenta en SQL: no se traen las filas para sumarlas en C#.
         var prevExtractos = await _dbContext.Extractos
             .AsNoTracking()
             .Where(x => cuentaIds.Contains(x.CuentaId) && x.Fecha >= prevStart && x.Fecha < start)
-            .Select(x => new { x.CuentaId, x.Monto })
+            .GroupBy(x => x.CuentaId)
+            .Select(g => new
+            {
+                CuentaId = g.Key,
+                Ingresos = g.Where(x => x.Monto >= 0m).Sum(x => x.Monto),
+                Egresos = g.Where(x => x.Monto < 0m).Sum(x => x.Monto)
+            })
             .ToListAsync(cancellationToken);
 
         decimal ingresosAnterior = 0m;
@@ -346,11 +362,8 @@ public sealed class DashboardService : IDashboardService
         {
             if (accountCurrency.TryGetValue(row.CuentaId, out var divisa))
             {
-                var converted = ConvertInPlace(row.Monto, divisa);
-                if (converted >= 0m)
-                    ingresosAnterior += converted;
-                else
-                    egresosAnterior += Math.Abs(converted);
+                ingresosAnterior += ConvertInPlace(row.Ingresos, divisa);
+                egresosAnterior += Math.Abs(ConvertInPlace(row.Egresos, divisa));
             }
         }
 
@@ -528,16 +541,25 @@ public sealed class DashboardService : IDashboardService
         // DESC primario), porque FilaNumero es el orden de insercion autoritativo del
         // extracto. Fecha rompe empates. Difiere a proposito del snapshot a-fecha-de-corte
         // (que ordena por Fecha primario). Ver GetEvolucionAsync.
-        var latestRows = await _dbContext.Extractos
+        // Subconsulta escalar por cuenta: PostgreSQL lee una fila por el indice. Con
+        // GroupBy o SelectMany + Take(1), EF numera todas las filas del historico.
+        var latestRows = (await _dbContext.Cuentas
             .AsNoTracking()
-            .Where(x => cuentaIds.Contains(x.CuentaId))
-            .GroupBy(x => x.CuentaId)
-            .Select(g => g
-                .OrderByDescending(x => x.FilaNumero)
-                .ThenByDescending(x => x.Fecha)
-                .Select(x => new { x.CuentaId, x.Saldo })
-                .First())
-            .ToListAsync(cancellationToken);
+            .Where(c => cuentaIds.Contains(c.Id))
+            .Select(c => new
+            {
+                CuentaId = c.Id,
+                Saldo = _dbContext.Extractos
+                    .Where(x => x.CuentaId == c.Id)
+                    .OrderByDescending(x => x.FilaNumero)
+                    .ThenByDescending(x => x.Fecha)
+                    .Select(x => (decimal?)x.Saldo)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken))
+            .Where(x => x.Saldo.HasValue)
+            .Select(x => new { x.CuentaId, Saldo = x.Saldo!.Value })
+            .ToList();
 
         var saldoByCuenta = latestRows.ToDictionary(x => x.CuentaId, x => x.Saldo);
         var saldoConvertidoByCuenta = new Dictionary<Guid, decimal>();
@@ -595,10 +617,17 @@ public sealed class DashboardService : IDashboardService
         var today = FechasOperativas.HoyLocal();
         var periodStart = today.AddMonths(-1);
 
+        // Sumas condicionales por cuenta en SQL: no se traen las filas para sumarlas en C#.
         var monthRows = await _dbContext.Extractos
             .AsNoTracking()
             .Where(x => cuentaIds.Contains(x.CuentaId) && x.Fecha >= periodStart && x.Fecha <= today)
-            .Select(x => new { x.CuentaId, x.Monto })
+            .GroupBy(x => x.CuentaId)
+            .Select(g => new
+            {
+                CuentaId = g.Key,
+                Ingresos = g.Where(x => x.Monto >= 0m).Sum(x => x.Monto),
+                Egresos = g.Where(x => x.Monto < 0m).Sum(x => x.Monto)
+            })
             .ToListAsync(cancellationToken);
 
         decimal ingresosMes = 0m;
@@ -615,14 +644,8 @@ public sealed class DashboardService : IDashboardService
                 continue;
             }
 
-            if (row.Monto >= 0m)
-            {
-                monthIngresosByDivisa[divisa] = monthIngresosByDivisa.GetValueOrDefault(divisa, 0m) + row.Monto;
-            }
-            else
-            {
-                monthEgresosByDivisa[divisa] = monthEgresosByDivisa.GetValueOrDefault(divisa, 0m) + Math.Abs(row.Monto);
-            }
+            monthIngresosByDivisa[divisa] = monthIngresosByDivisa.GetValueOrDefault(divisa, 0m) + row.Ingresos;
+            monthEgresosByDivisa[divisa] = monthEgresosByDivisa.GetValueOrDefault(divisa, 0m) + Math.Abs(row.Egresos);
         }
 
         foreach (var (divisa, monto) in monthIngresosByDivisa)
