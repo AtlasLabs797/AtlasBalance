@@ -852,7 +852,8 @@ public sealed partial class RowLevelSecurityTests
         "ALERTAS_SALDO",
         "ALERTA_DESTINATARIOS",
         "IA_USO_USUARIOS",
-        "BACKUP_OPERATIONS"
+        "BACKUP_OPERATIONS",
+        "IA_CONEXIONES"
     ];
 
     // Tablas de identidad/configuracion que quedan fuera de RLS a proposito (deuda diferida,

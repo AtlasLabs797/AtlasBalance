@@ -5,28 +5,29 @@ namespace AtlasBalance.API.DTOs;
 
 public sealed class IaConfigResponse
 {
-    public string Provider { get; set; } = "OPENROUTER";
+    // V-03.04: provider y model salen de la conexion activa; cadena vacia
+    // cuando no hay ninguna o el modelo inicial ya no es elegible.
+    public string Provider { get; set; } = string.Empty;
     public string Model { get; set; } = string.Empty;
     public bool Habilitada { get; set; }
     public bool UsuarioPuedeUsar { get; set; }
     // S-4: los campos globales son nulables. Para un usuario que no es ADMIN
     // se devuelven en null y la API los OMITE del JSON (DefaultIgnoreCondition
-    // = WhenWritingNull). Para ADMIN se devuelven con su valor, igual que
-    // hasta ahora.
-    [JsonPropertyName("openrouter_api_key_configurada")]
-    public bool? OpenRouterApiKeyConfigurada { get; set; }
-    [JsonPropertyName("openai_api_key_configurada")]
-    public bool? OpenAiApiKeyConfigurada { get; set; }
-    [JsonPropertyName("minimax_api_key_configurada")]
-    public bool? MiniMaxApiKeyConfigurada { get; set; }
+    // = WhenWritingNull). Para ADMIN se devuelven con su valor.
+    public string? ConexionNombre { get; set; }
+    // Sin el nombre explicito saldria usa_plan_chat_gpt y el chat no lo leeria.
+    [JsonPropertyName("usa_plan_chatgpt")]
+    public bool UsaPlanChatGpt { get; set; }
     public bool Configurada { get; set; }
     public string MensajeEstado { get; set; } = string.Empty;
     // P2 V-03.01: opt-in explicito del admin para permitir modelos gratuitos de
     // OpenRouter, que no garantizan retencion cero de datos financieros.
     public bool PermiteRetencionDatos { get; set; }
-    // P4 V-03.01: modelos que el usuario actual puede elegir en el selector del chat
-    // (el configurado por el admin, mas los gratuitos si PermiteRetencionDatos = true).
-    public IReadOnlyList<string> ModelosPermitidos { get; set; } = Array.Empty<string>();
+    // V-03.04: modelos que el usuario puede elegir junto a la caja del chat.
+    // Siempre presente: lista vacia si no hay conexion, la IA esta apagada o
+    // el usuario no tiene permiso.
+    [JsonPropertyName("modelos")]
+    public IReadOnlyList<IaModeloChatDto> Modelos { get; set; } = Array.Empty<IaModeloChatDto>();
     public int? RequestsPorMinuto { get; set; }
     public int? RequestsPorHora { get; set; }
     public int? RequestsPorDia { get; set; }
@@ -46,37 +47,28 @@ public sealed class IaConfigResponse
     public int? MaxInputTokens { get; set; }
     public int? MaxOutputTokens { get; set; }
     public int? MaxContextRows { get; set; }
-    // V-02.09 (Fase UI): modos de pensamiento que admite el provider
-    // configurado. El frontend los usa para pintar el selector del composer.
-    [JsonPropertyName("thinking_modes")]
-    public IReadOnlyList<IaThinkingModeOption> ThinkingModes { get; set; } = Array.Empty<IaThinkingModeOption>();
 }
 
-public sealed class IaThinkingModeOption
+// V-03.04: un modelo detectado de la conexion activa, tal y como se ofrece
+// en el selector del chat.
+public sealed class IaModeloChatDto
 {
-    public string Value { get; set; } = string.Empty;
-    public string Label { get; set; } = string.Empty;
+    public string Id { get; set; } = string.Empty;
+    public string Nombre { get; set; } = string.Empty;
+    public IReadOnlyList<string> NivelesPensamiento { get; set; } = Array.Empty<string>();
+    public string? NivelPredeterminado { get; set; }
+    // Gratuito solo tiene sentido en OpenRouter: no garantiza retencion cero.
+    public bool Gratuito { get; set; }
 }
 
 public sealed class UpdateIaConfigRequest
 {
-    [MaxLength(32)]
-    public string Provider { get; set; } = "OPENROUTER";
-    [MaxLength(256)]
-    public string Model { get; set; } = string.Empty;
+    // V-03.04: proveedor, modelo y claves ya no viven aqui (van en /api/ia/conexiones).
+    // Un cliente antiguo que las envie no rompe: el JSON desconocido se ignora.
     public bool Habilitada { get; set; }
     // P2 V-03.01: opt-in explicito del admin para permitir modelos gratuitos de
     // OpenRouter, que no garantizan retencion cero de datos financieros.
     public bool PermiteRetencionDatos { get; set; }
-    [JsonPropertyName("openrouter_api_key")]
-    [MaxLength(1024)]
-    public string OpenRouterApiKey { get; set; } = string.Empty;
-    [JsonPropertyName("openai_api_key")]
-    [MaxLength(1024)]
-    public string OpenAiApiKey { get; set; } = string.Empty;
-    [JsonPropertyName("minimax_api_key")]
-    [MaxLength(1024)]
-    public string MiniMaxApiKey { get; set; } = string.Empty;
     public int RequestsPorMinuto { get; set; } = AiConfigurationDefaults.RequestsPerMinute;
     public int RequestsPorHora { get; set; } = AiConfigurationDefaults.RequestsPerHour;
     public int RequestsPorDia { get; set; } = AiConfigurationDefaults.RequestsPerDay;
@@ -95,39 +87,17 @@ public sealed class UpdateIaConfigRequest
 public sealed class IaChatRequest
 {
     // V-02.09: tope declarativo para espejar el limite de negocio
-    // (AiConfiguration.MaxQuestionLength = 500). El servicio ya validaba por
-    // codigo, pero la cota tiene que vivir en el DTO para que ModelState la
-    // vea y rechace con el mismo error generico del resto de campos.
+    // (AiConfiguration.MaxQuestionLength = 500).
     [Required, MaxLength(500)]
     public string Pregunta { get; set; } = string.Empty;
-    // V-02.09: el modelo lo valida el servicio contra una allowlist, pero
-    // acotamos a 256 caracteres para que un payload gigante no llegue al
-    // servicio ni al proveedor upstream.
+    // V-03.04: se puede pedir cualquiera de los modelos detectados en la conexion
+    // activa; acotamos a 256 para que un payload gigante no llegue al proveedor.
     [MaxLength(256)]
     public string? Model { get; set; }
     public Guid? PaisId { get; set; }
-    // V-02.09 (Fase UI): modo de pensamiento solicitado por el usuario.
-    // "auto" = default del provider; "low"/"medium"/"high" = reasoning_effort
-    // (OpenAI / OpenRouter en modelos compatibles); "on"/"off" = thinking.type
-    // (MiniMax). Valores invalidos o no soportados por el provider se ignoran.
-    // V-02.09: tope declarativo, los valores validos caben en 16 caracteres
-    // (auto, low, medium, high, on, off) y se normalizan en el servicio.
     [JsonPropertyName("thinking_mode")]
     [MaxLength(16)]
     public string? ThinkingMode { get; set; }
-}
-
-public sealed class IaModelResponse
-{
-    public string Id { get; set; } = string.Empty;
-    public string Nombre { get; set; } = string.Empty;
-    public int? ContextLength { get; set; }
-    // V-02.09 (Fase 1.5): true si el modelo esta en la allowlist del backend.
-    // Antes, el catalogo de OpenRouter mostraba ~80 modelos libres y los usuarios
-    // podian intentar usar uno que no estaba en AllowedOpenRouterModels, recibiendo
-    // un 400 al preguntar. Ahora el backend filtra a solo los permitidos y marca
-    // el campo para que el frontend pueda etiquetar la entrada.
-    public bool Permitido { get; set; } = true;
 }
 
 public sealed class IaChatResponse
@@ -144,7 +114,7 @@ public sealed class IaChatResponse
     public string Origen { get; set; } = "proveedor";
     public IReadOnlyList<IaClarificationOptionResponse>? OpcionesAclaracion { get; set; }
     // V-02.09 (Fase UI): modo de pensamiento que finalmente se ha aplicado
-    // (puede diferir del pedido si el provider/modelo no lo soporta).
+    // (puede diferir del pedido si el modelo no lo soporta).
     [JsonPropertyName("thinking_mode_aplicado")]
     public string? ThinkingModeAplicado { get; set; }
 }

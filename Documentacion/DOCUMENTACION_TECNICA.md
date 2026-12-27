@@ -1,3 +1,14 @@
+# 2026-12-27 - V-03.04 - Conexiones de IA y Agent Harness
+
+- **Conexion unica:** `IA_CONEXIONES` admite varias filas y una sola activa (indice unico parcial). `IaConexionService.ResolverAsync` la devuelve con su catalogo; `ModelosElegibles` quita los gratuitos de OpenRouter si no esta autorizada la retencion.
+- **Modelo por consulta:** `POST /api/ia/chat` recibe `model` y `thinking_mode`. El servidor rechaza un modelo fuera del catalogo (`requested_model_not_allowed`) y degrada a `auto` un nivel que el modelo no declara. Sin modelo siguen las respuestas locales; antes de llamar al proveedor se corta con `missing_model`.
+- **`GET /api/ia/config`:** publica `modelos` (`id`, `nombre`, `niveles_pensamiento`, `nivel_predeterminado`, `gratuito`). Desaparecen `modelos_permitidos`, `thinking_modes` y `GET /api/ia/modelos`. El nombre de la conexion no se envia a quien no es administrador: puede llevar el correo de la cuenta.
+- **Niveles:** salen del catalogo del proveedor o, como referencia, del catalogo publico de OpenRouter para el mismo modelo. Sin dato, solo `auto`. No se inventan.
+- **ChatGPT:** OAuth con PKCE y retorno a `http://127.0.0.1:1455/auth/callback`; el administrador pega la direccion. Las consultas van a `POST /v1/responses`. El refresh token rota: hay un semaforo por conexion y se guarda antes de usarlo.
+- **Seguridad:** gestion solo para administradores, credenciales cifradas con `ISecretProtector`, nunca devueltas ni escritas en logs o auditoria. Las direcciones propias exigen `https` fuera de la red local y bloquean las de enlace local.
+- **Migracion `20261227173612`:** traslada proveedor, modelo y claves de `CONFIGURACION` a `IA_CONEXIONES`, borra las antiguas y anade `INTEGRATION_TOKENS.anonimizar_nombres` (true por defecto).
+- **Agent Harness:** `PUT /api/integraciones/tokens/{id}/anonimizacion`; invalida la cache de tokens y audita. Rotar un token hereda el valor. Sin anonimizar, titulares, saldos, extractos, alertas y auditoria llevan nombres reales; nunca IBAN ni numero de cuenta. No cambian la ruta `/api/integration/openclaw`, `tipo` ni los scopes.
+
 # 2026-12-27 - V-03.04 - Rendimiento
 
 **Causa principal.** Las policies RLS llamaban a funciones por fila y cada llamada volvia a validar la firma HMAC del contexto: 7.624 veces para contar los movimientos de una sola cuenta. Por eso un gerente tardaba 15 s donde un administrador tardaba 1 s.

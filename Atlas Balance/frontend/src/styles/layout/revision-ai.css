@@ -741,6 +741,105 @@
   .ai-chat-suggestions button,
   .ai-chat-error .button-secondary,
   .ai-chat-tool,
-  .ai-chat-tool-option {
+  .ai-chat-tool-option,
+  .ai-chat-model-option {
     min-height: var(--control-height);
   }}
+
+/* V-03.04: selector de modelo del pie del compositor. Va aqui (y no en la hoja
+   de la ruta /ia) porque el chat flotante se monta en cualquier pantalla. */
+.ai-chat-composer-footer-left {
+  flex-wrap: wrap;
+}
+
+.ai-chat-composer-aviso {
+  margin: 0;
+  color: var(--status-warning-text);
+  font-size: var(--text-12);
+}
+
+.ai-chat-tool--model {
+  max-width: min(12rem, 100%);
+}
+
+.ai-chat-tool--model span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* El desplegable se pinta en un portal con posicion fija: no lo recorta el
+   chat flotante ni se sale de la pantalla en movil. */
+.ai-chat-model-popover {
+  position: fixed;
+  z-index: var(--z-modal);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-xl);
+}
+
+.ai-chat-model-search {
+  width: 100%;
+  min-height: 2rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-size: var(--text-13);
+}
+
+.ai-chat-model-list {
+  display: grid;
+  gap: 2px;
+  min-height: 0;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.ai-chat-model-option {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: var(--text-14);
+  cursor: pointer;
+}
+
+.ai-chat-model-option:hover,
+.ai-chat-model-option[data-active='true'] {
+  background: var(--surface-hover);
+}
+
+.ai-chat-model-option[aria-selected='true'] {
+  font-weight: var(--weight-semibold);
+}
+
+.ai-chat-model-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-chat-model-option-id {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+}
+
+.ai-chat-model-empty {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--text-tertiary);
+  font-size: var(--text-13);
+  text-align: center;
+}

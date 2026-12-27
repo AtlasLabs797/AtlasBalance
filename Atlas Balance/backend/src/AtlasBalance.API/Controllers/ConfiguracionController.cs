@@ -27,6 +27,8 @@ public sealed class ConfiguracionController : ControllerBase
     private readonly ILogger<ConfiguracionController> _logger;
     private readonly ISecretProtector _secretProtector;
     private readonly SmtpTestRateLimit _smtpTestRateLimit;
+    private readonly IAtlasAiService _atlasAiService;
+    private readonly IUserAccessService _userAccessService;
 
     public ConfiguracionController(
         AppDbContext dbContext,
@@ -34,7 +36,9 @@ public sealed class ConfiguracionController : ControllerBase
         IAuditService auditService,
         ILogger<ConfiguracionController> logger,
         ISecretProtector secretProtector,
-        SmtpTestRateLimit smtpTestRateLimit)
+        SmtpTestRateLimit smtpTestRateLimit,
+        IAtlasAiService atlasAiService,
+        IUserAccessService userAccessService)
     {
         _dbContext = dbContext;
         _emailService = emailService;
@@ -42,19 +46,16 @@ public sealed class ConfiguracionController : ControllerBase
         _logger = logger;
         _secretProtector = secretProtector;
         _smtpTestRateLimit = smtpTestRateLimit;
+        _atlasAiService = atlasAiService;
+        _userAccessService = userAccessService;
     }
 
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
         var config = await LoadConfigMapAsync(cancellationToken);
-        var currentUserId = User.GetUserIdOrNull();
-        var usuarioPuedeUsarIa = currentUserId.HasValue &&
-            await _dbContext.Usuarios
-                .AsNoTracking()
-                .Where(x => x.Id == currentUserId.Value && x.Activo)
-                .Select(x => x.PuedeUsarIa)
-                .FirstOrDefaultAsync(cancellationToken);
+        // V-03.04: el bloque de IA sale del servicio (conexion efectiva del admin).
+        var scope = await _userAccessService.GetScopeAsync(User, cancellationToken);
 
         return Ok(new ConfiguracionSistemaResponse
         {
@@ -97,7 +98,7 @@ public sealed class ConfiguracionController : ControllerBase
                 ComisionesImporteMinimo = ParseDecimal(GetValue(config, "revision_comisiones_importe_minimo"), 1m),
                 SaldoBajoCooldownHoras = ParseInt(GetValue(config, "alerta_saldo_cooldown_horas"), 24)
             },
-            Ia = BuildIaConfigResponse(config, usuarioPuedeUsarIa)
+            Ia = await _atlasAiService.GetConfigAsync(scope, cancellationToken)
         });
     }
 
@@ -169,28 +170,9 @@ public sealed class ConfiguracionController : ControllerBase
         var config = await _dbContext.Configuraciones.ToListAsync(cancellationToken);
         var before = config.ToDictionary(x => x.Clave, x => x.Valor, StringComparer.OrdinalIgnoreCase);
         var aiRequest = request.Ia ?? new UpdateIaConfigRequest();
-        var aiProvider = AiConfiguration.NormalizeProvider(aiRequest.Provider);
-        if (!AiConfiguration.IsSupportedProvider(aiProvider))
-        {
-            return BadRequest(new { error = "Proveedor de IA no soportado. Atlas Balance admite OpenRouter, OpenAI o MiniMax con clave API de servidor." });
-        }
 
-        var aiModel = AiConfiguration.NormalizeGlobalConfigModel(aiProvider, aiRequest.Model);
-        if (!AiConfiguration.IsAllowedModel(aiProvider, aiModel))
-        {
-            return BadRequest(new { error = "Modelo de IA invalido para el proveedor seleccionado." });
-        }
-
-        // P2 V-03.01: los modelos gratuitos de OpenRouter no garantizan retencion cero
-        // de datos. Solo se puede guardar uno como ai_model si el flag llega activado
-        // en esta peticion: es el valor que se persiste debajo, asi que mirar el valor
-        // anterior permitiria desactivarlo dejando guardado un modelo gratuito.
-        if (aiProvider == "OPENROUTER" && AiConfiguration.IsOpenRouterFreeModel(aiModel) &&
-            !aiRequest.PermiteRetencionDatos)
-        {
-            return BadRequest(new { error = "Los modelos gratuitos de OpenRouter pueden conservar tus datos. Activa \"Permitir modelos gratuitos\" antes de guardar este modelo." });
-        }
-
+        // V-03.04: proveedor, modelo y claves ya no se guardan aqui. Desactivar la
+        // retencion no bloquea nada: los gratuitos dejan de ser elegibles en el chat.
         var aiValidationError = ValidateIaGovernance(aiRequest);
         if (aiValidationError is not null)
         {
@@ -241,24 +223,7 @@ public sealed class ConfiguracionController : ControllerBase
         Upsert(config, "revision_comisiones_importe_minimo", (request.Revision?.ComisionesImporteMinimo ?? 1m).ToString(CultureInfo.InvariantCulture), userId, now);
         Upsert(config, "alerta_saldo_cooldown_horas", Math.Clamp(request.Revision?.SaldoBajoCooldownHoras ?? 24, 1, 720).ToString(CultureInfo.InvariantCulture), userId, now);
         Upsert(config, "ai_enabled", aiRequest.Habilitada ? "true" : "false", userId, now);
-        Upsert(config, "ai_provider", aiProvider, userId, now);
-        Upsert(config, "ai_model", aiModel, userId, now);
         Upsert(config, "ai_allow_data_retention", aiRequest.PermiteRetencionDatos ? "true" : "false", userId, now);
-        var openRouterApiKey = aiRequest.OpenRouterApiKey;
-        if (!string.IsNullOrWhiteSpace(openRouterApiKey))
-        {
-            Upsert(config, "openrouter_api_key", openRouterApiKey, userId, now);
-        }
-        var openAiApiKey = aiRequest.OpenAiApiKey;
-        if (!string.IsNullOrWhiteSpace(openAiApiKey))
-        {
-            Upsert(config, "openai_api_key", openAiApiKey, userId, now);
-        }
-        var miniMaxApiKey = aiRequest.MiniMaxApiKey;
-        if (!string.IsNullOrWhiteSpace(miniMaxApiKey))
-        {
-            Upsert(config, "minimax_api_key", miniMaxApiKey, userId, now);
-        }
         Upsert(config, "ai_requests_per_minute", aiRequest.RequestsPorMinuto.ToString(CultureInfo.InvariantCulture), userId, now);
         Upsert(config, "ai_requests_per_hour", aiRequest.RequestsPorHora.ToString(CultureInfo.InvariantCulture), userId, now);
         Upsert(config, "ai_requests_per_day", aiRequest.RequestsPorDia.ToString(CultureInfo.InvariantCulture), userId, now);
@@ -454,139 +419,6 @@ public sealed class ConfiguracionController : ControllerBase
         return bool.TryParse(value, out var parsed) ? parsed : fallback;
     }
 
-    private static IaConfigResponse BuildIaConfigResponse(
-        IReadOnlyDictionary<string, string> config,
-        bool usuarioPuedeUsarIa)
-    {
-        var provider = AiConfiguration.NormalizeProvider(GetValue(config, "ai_provider", "OPENROUTER"));
-        var model = AiConfiguration.NormalizeStoredModel(provider, GetValue(config, "ai_model"));
-        var enabled = ParseBool(GetValue(config, "ai_enabled"), fallback: false);
-        var hasOpenRouterKey = !string.IsNullOrWhiteSpace(GetValue(config, "openrouter_api_key"));
-        var hasOpenAiKey = !string.IsNullOrWhiteSpace(GetValue(config, "openai_api_key"));
-        var hasMiniMaxKey = !string.IsNullOrWhiteSpace(GetValue(config, "minimax_api_key"));
-        var permiteRetencionDatos = ParseBool(GetValue(config, "ai_allow_data_retention"), fallback: false);
-        var currentMonthKey = DateTime.UtcNow.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-        var storedMonthKey = GetValue(config, "ai_usage_month_key");
-        var openRouterConfigured = provider == "OPENROUTER" &&
-                                   hasOpenRouterKey &&
-                                   !string.IsNullOrWhiteSpace(model) &&
-                                   AiConfiguration.IsAllowedOpenRouterModel(model);
-        var openAiConfigured = provider == "OPENAI" &&
-                               hasOpenAiKey &&
-                               !string.IsNullOrWhiteSpace(model) &&
-                               AiConfiguration.IsAllowedOpenAiModel(model);
-        var miniMaxConfigured = provider == "MINIMAX" &&
-                                hasMiniMaxKey &&
-                                !string.IsNullOrWhiteSpace(model) &&
-                                AiConfiguration.IsAllowedMiniMaxModel(model);
-
-        return new IaConfigResponse
-        {
-            Provider = provider,
-            Model = model,
-            Habilitada = enabled,
-            UsuarioPuedeUsar = usuarioPuedeUsarIa,
-            OpenRouterApiKeyConfigurada = hasOpenRouterKey,
-            OpenAiApiKeyConfigurada = hasOpenAiKey,
-            MiniMaxApiKeyConfigurada = hasMiniMaxKey,
-            Configurada = enabled && usuarioPuedeUsarIa && (openRouterConfigured || openAiConfigured || miniMaxConfigured),
-            MensajeEstado = BuildIaStatusMessage(enabled, usuarioPuedeUsarIa, provider, hasOpenRouterKey, hasOpenAiKey, hasMiniMaxKey, model, permiteRetencionDatos),
-            PermiteRetencionDatos = permiteRetencionDatos,
-            RequestsPorMinuto = Math.Max(0, ParseInt(GetValue(config, "ai_requests_per_minute"), AiConfigurationDefaults.RequestsPerMinute)),
-            RequestsPorHora = Math.Max(0, ParseInt(GetValue(config, "ai_requests_per_hour"), AiConfigurationDefaults.RequestsPerHour)),
-            RequestsPorDia = Math.Max(0, ParseInt(GetValue(config, "ai_requests_per_day"), AiConfigurationDefaults.RequestsPerDay)),
-            RequestsGlobalesPorDia = Math.Max(0, ParseInt(GetValue(config, "ai_global_requests_per_day"), AiConfigurationDefaults.GlobalRequestsPerDay)),
-            PresupuestoMensualEur = Math.Max(0, ParseDecimal(GetValue(config, "ai_monthly_budget_eur"), 0m)),
-            PresupuestoMensualUsuarioEur = Math.Max(0, ParseDecimal(GetValue(config, "ai_user_monthly_budget_eur"), 0m)),
-            PresupuestoTotalEur = Math.Max(0, ParseDecimal(GetValue(config, "ai_total_budget_eur"), 0m)),
-            CosteMesEstimadoEur = storedMonthKey == currentMonthKey ? Math.Max(0, ParseDecimal(GetValue(config, "ai_usage_month_cost_eur"), 0m)) : 0m,
-            CosteTotalEstimadoEur = Math.Max(0, ParseDecimal(GetValue(config, "ai_usage_total_cost_eur"), 0m)),
-            PorcentajeAvisoPresupuesto = Math.Clamp(ParseInt(GetValue(config, "ai_budget_warning_percent"), AiConfigurationDefaults.BudgetWarningPercent), 1, 100),
-            InputCostPerMillionTokensEur = Math.Max(0, ParseDecimal(GetValue(config, "ai_input_cost_per_1m_tokens_eur"), 0m)),
-            OutputCostPerMillionTokensEur = Math.Max(0, ParseDecimal(GetValue(config, "ai_output_cost_per_1m_tokens_eur"), 0m)),
-            MaxInputTokens = Math.Clamp(ParseInt(GetValue(config, "ai_max_input_tokens"), AiConfigurationDefaults.MaxInputTokens), 1000, 1000000),
-            MaxOutputTokens = Math.Clamp(ParseInt(GetValue(config, "ai_max_output_tokens"), AiConfigurationDefaults.MaxOutputTokens), 64, 4000),
-            MaxContextRows = Math.Clamp(ParseInt(GetValue(config, "ai_max_context_rows"), AiConfigurationDefaults.MaxContextRows), 0, 500),
-            ThinkingModes = BuildThinkingModeOptions(provider, model)
-        };
-    }
-
-    private static IReadOnlyList<IaThinkingModeOption> BuildThinkingModeOptions(string provider, string model)
-    {
-        return AiConfiguration.GetThinkingModesForProvider(provider, model)
-            .Select(value => new IaThinkingModeOption
-            {
-                Value = value,
-                Label = HumanizeThinkingMode(value)
-            })
-            .ToArray();
-    }
-
-    private static string HumanizeThinkingMode(string value)
-    {
-        return value switch
-        {
-            "low" => "Esfuerzo bajo",
-            "medium" => "Esfuerzo medio",
-            "high" => "Esfuerzo alto",
-            "xhigh" => "Esfuerzo muy alto",
-            "max" => "Esfuerzo máximo",
-            "on" => "Pensamiento activado",
-            "off" => "Pensamiento desactivado",
-            _ => "Esfuerzo automatico"
-        };
-    }
-
-    private static string BuildIaStatusMessage(bool enabled, bool userCanUse, string provider, bool hasOpenRouterKey, bool hasOpenAiKey, bool hasMiniMaxKey, string model, bool permiteRetencionDatos)
-    {
-        if (!enabled)
-        {
-            return "La IA esta desactivada globalmente.";
-        }
-
-        if (!userCanUse)
-        {
-            return "Tu usuario no tiene permiso para usar IA.";
-        }
-
-        if (!AiConfiguration.IsSupportedProvider(provider))
-        {
-            return "Proveedor de IA no soportado.";
-        }
-
-        if (provider == "OPENROUTER" && !hasOpenRouterKey)
-        {
-            return "Falta configurar la clave API de OpenRouter.";
-        }
-
-        if (provider == "OPENAI" && !hasOpenAiKey)
-        {
-            return "Falta configurar la clave API de OpenAI.";
-        }
-
-        if (provider == "MINIMAX" && !hasMiniMaxKey)
-        {
-            return "Falta configurar la clave API de MiniMax.";
-        }
-
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            return "Falta seleccionar el modelo de IA.";
-        }
-
-        if (!AiConfiguration.IsAllowedModel(provider, model))
-        {
-            return "El modelo seleccionado no esta permitido.";
-        }
-
-        if (provider == "OPENROUTER" && AiConfiguration.IsOpenRouterFreeModel(model) && !permiteRetencionDatos)
-        {
-            return "El modelo gratuito guardado requiere que actives \"Permitir modelos gratuitos\" para poder usarse.";
-        }
-
-        return "IA configurada.";
-    }
-
 
     private static string? ValidateIaGovernance(UpdateIaConfigRequest request)
     {
@@ -712,17 +544,7 @@ public sealed class ConfiguracionController : ControllerBase
             return true;
         }
 
-        if (request.Exchange is not null && request.Exchange.ApiKey is null)
-        {
-            return true;
-        }
-
-        return request.Ia is not null &&
-               (request.Ia.Provider is null ||
-                request.Ia.Model is null ||
-                request.Ia.OpenRouterApiKey is null ||
-                request.Ia.OpenAiApiKey is null ||
-                request.Ia.MiniMaxApiKey is null);
+        return request.Exchange is not null && request.Exchange.ApiKey is null;
     }
 
     private static Dictionary<string, string> RedactSensitiveConfig(IReadOnlyDictionary<string, string> source)

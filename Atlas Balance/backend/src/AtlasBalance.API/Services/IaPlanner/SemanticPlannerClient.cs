@@ -1,10 +1,7 @@
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
-using AtlasBalance.API.Constants;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.Services;
-using Microsoft.EntityFrameworkCore;
+using AtlasBalance.API.Services.IaConexiones;
 
 namespace AtlasBalance.API.Services.IaPlanner;
 
@@ -15,53 +12,54 @@ public sealed class SemanticPlannerClient : ISemanticPlannerClient
     private readonly AppDbContext _dbContext;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ISecretProtector _secretProtector;
+    private readonly IIaConexionService _conexiones;
 
     public SemanticPlannerClient(
         AppDbContext dbContext,
         IHttpClientFactory httpClientFactory,
-        ISecretProtector secretProtector)
+        ISecretProtector secretProtector,
+        IIaConexionService? conexiones = null)
     {
         _dbContext = dbContext;
         _httpClientFactory = httpClientFactory;
         _secretProtector = secretProtector;
+        _conexiones = conexiones ?? IaConexionServiceFactory.Crear(dbContext, httpClientFactory, secretProtector);
     }
 
     public async Task<SemanticPlanResponse> PlanToJsonAsync(
         string pregunta,
         IReadOnlyList<string> allowedOperations,
         CancellationToken cancellationToken,
+        string? modelo = null,
         AiPseudonymMap? pseudonyms = null)
     {
-        var config = await AiConfigSnapshot.GetAsync(
-            _dbContext,
-            async () => await _dbContext.Configuraciones.AsNoTracking()
-                .ToDictionaryAsync(x => x.Clave, x => x.Valor, StringComparer.OrdinalIgnoreCase, cancellationToken),
-            cancellationToken);
-        var provider = AiConfiguration.NormalizeProvider(Get(config, "ai_provider", "OPENROUTER"));
-        var model = AiConfiguration.NormalizeStoredModel(provider, Get(config, "ai_model"));
-        if (!AiConfiguration.IsSupportedProvider(provider) || !AiConfiguration.IsAllowedModel(provider, model))
+        // El modelo llega ya validado desde la consulta: no se lee de otro sitio.
+        if (string.IsNullOrWhiteSpace(modelo))
         {
             return new SemanticPlanResponse(null, false);
         }
 
-        var protectedKey = provider switch
+        var conexion = await _conexiones.ResolverAsync(cancellationToken);
+        if (conexion is null ||
+            conexion.Estado == Models.EstadoIaConexion.RequiereReautenticacion)
         {
-            "OPENAI" => Get(config, "openai_api_key"),
-            "MINIMAX" => Get(config, "minimax_api_key"),
-            _ => Get(config, "openrouter_api_key")
-        };
-        if (string.IsNullOrWhiteSpace(protectedKey)) return new SemanticPlanResponse(null, false);
+            return new SemanticPlanResponse(null, false);
+        }
 
-        string apiKey;
+        string credencial;
         try
         {
-            apiKey = _secretProtector.UnprotectFromStorage(protectedKey) ?? string.Empty;
+            credencial = await _conexiones.ObtenerCredencialAsync(conexion.Id, cancellationToken);
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is IaReautenticacionRequeridaException or InvalidOperationException)
         {
             return new SemanticPlanResponse(null, false);
         }
-        if (string.IsNullOrWhiteSpace(apiKey)) return new SemanticPlanResponse(null, false);
+
+        if (string.IsNullOrWhiteSpace(credencial) && conexion.Proveedor.Id != "PERSONALIZADO")
+        {
+            return new SemanticPlanResponse(null, false);
+        }
 
         // V-02.08: el mapa de seudonimos lo construye el caller (mismas
         // entidades que ve el resto del flujo de IA, dentro del scope del
@@ -73,56 +71,66 @@ public sealed class SemanticPlannerClient : ISemanticPlannerClient
             .Escanear(pregunta, "planificador");
         if (safeQuestion.FalloCerrado) return new SemanticPlanResponse(null, false);
 
-        var client = _httpClientFactory.CreateClient(provider.ToLowerInvariant());
-        using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (provider == "OPENROUTER")
-        {
-            request.Headers.TryAddWithoutValidation("X-OpenRouter-Title", "Atlas Balance");
-        }
-        request.Content = JsonContent.Create(BuildPayload(provider, model, safeQuestion, allowedOperations));
+        var info = conexion.Modelos.FirstOrDefault(x => string.Equals(x.Id, modelo, StringComparison.Ordinal));
+
+        var peticion = new IaPeticion(
+            conexion.Proveedor,
+            conexion.BaseUrl,
+            modelo,
+            info,
+            credencial,
+            BuildSystemInstruction(allowedOperations),
+            new[] { JsonSerializer.Serialize(safeQuestion.Texto) },
+            NivelPlanner(info),
+            MaxTokensRespuesta: 500,
+            Temperatura: 0);
+
+        var cliente = _httpClientFactory.CreateClient(conexion.Proveedor.HttpClientName ?? IaProveedores.ClienteGenerico);
+        using var request = IaPeticiones.Crear(peticion);
 
         // V-02.08: a partir de aqui la llamada de red se dispatcha de verdad
         // (es facturable), asi que Dispatched=true incluso si la respuesta
         // HTTP falla o el contenido no se puede extraer.
-        using var response = await client.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode) return new SemanticPlanResponse(null, true);
-        var payload = await response.Content.ReadAsStringAsync(cancellationToken);
-        return new SemanticPlanResponse(ExtractContent(payload), true);
-    }
-
-    // A-5: el payload del planificador aplica el MISMO bloque de privacidad
-    // que la llamada principal (AiConfiguration.OpenRouterPrivacyProvider):
-    // ZDR y data_collection=deny para OpenRouter con modelo de pago, y nada
-    // para los modelos gratuitos (no compatibles con esas restricciones).
-    private static Dictionary<string, object?> BuildPayload(
-        string provider,
-        string model,
-        DlpScanResult safeQuestion,
-        IReadOnlyList<string> allowedOperations)
-    {
-        var runtimeModel = provider == "OPENROUTER" ? AiConfiguration.ResolveOpenRouterRuntimeModel(model) : model;
-        var payload = new Dictionary<string, object?>
+        using var response = await cliente.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
         {
-            ["model"] = runtimeModel,
-            ["temperature"] = 0,
-            ["max_tokens"] = 500,
-            ["stream"] = false,
-            ["messages"] = new object[]
+            // Un 400 con nivel o temperatura: se reintenta una vez sin ajustes.
+            if ((int)response.StatusCode == 400 && !peticion.SinAjustes)
             {
-                new { role = "system", content = BuildSystemInstruction(allowedOperations) },
-                new { role = "user", content = JsonSerializer.Serialize(safeQuestion.Texto) }
+                using var reintento = IaPeticiones.Crear(peticion with { SinAjustes = true });
+                using var respuestaReintento = await cliente.SendAsync(reintento, cancellationToken);
+                if (!respuestaReintento.IsSuccessStatusCode) return new SemanticPlanResponse(null, true);
+                return new SemanticPlanResponse(
+                    ExtractContent(IaPeticiones.NormalizarRespuesta(
+                        conexion.Proveedor.Protocolo,
+                        await respuestaReintento.Content.ReadAsStringAsync(cancellationToken))),
+                    true);
             }
-        };
 
-        var privacy = AiConfiguration.OpenRouterPrivacyProvider(provider, runtimeModel);
-        if (privacy is not null)
-        {
-            payload["provider"] = privacy;
+            return new SemanticPlanResponse(null, true);
         }
 
-        return payload;
+        var payload = await response.Content.ReadAsStringAsync(cancellationToken);
+        return new SemanticPlanResponse(
+            ExtractContent(IaPeticiones.NormalizarRespuesta(conexion.Proveedor.Protocolo, payload)),
+            true);
+    }
+
+    // El planificador no debe razonar: el nivel mas bajo que el modelo declare.
+    private static string NivelPlanner(IaModeloInfo? info)
+    {
+        var niveles = info?.NivelesPensamiento;
+        if (niveles is null)
+        {
+            return "auto";
+        }
+
+        if (niveles.Contains("off", StringComparer.Ordinal))
+        {
+            return "off";
+        }
+
+        return niveles.Contains("low", StringComparer.Ordinal) ? "low" : "auto";
     }
 
     private static string BuildSystemInstruction(IReadOnlyList<string> operations) =>
@@ -152,7 +160,4 @@ public sealed class SemanticPlannerClient : ISemanticPlannerClient
             return null;
         }
     }
-
-    private static string Get(IReadOnlyDictionary<string, string> config, string key, string fallback = "") =>
-        config.TryGetValue(key, out var value) ? value : fallback;
 }

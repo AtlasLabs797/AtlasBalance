@@ -104,27 +104,8 @@ public class IaAcceptanceTests
             Tipo = "bool",
             Descripcion = "IA habilitada"
         });
-        db.Configuraciones.Add(new Configuracion
-        {
-            Clave = "openrouter_api_key",
-            Valor = "test-key",
-            Tipo = "secret",
-            Descripcion = "OpenRouter key"
-        });
-        db.Configuraciones.Add(new Configuracion
-        {
-            Clave = "ai_provider",
-            Valor = "OPENROUTER",
-            Tipo = "string",
-            Descripcion = "Proveedor IA"
-        });
-        db.Configuraciones.Add(new Configuracion
-        {
-            Clave = "ai_model",
-            Valor = AiConfiguration.OpenRouterDefaultModel,
-            Tipo = "string",
-            Descripcion = "Modelo"
-        });
+        // V-03.04: la conexion sustituye a ai_provider/ai_model y a la clave.
+        IaConexionTestSeed.Agregar(db, "OPENROUTER", AiConfiguration.OpenRouterDefaultModel);
         db.Configuraciones.Add(new Configuracion
         {
             Clave = "ai_max_output_tokens",

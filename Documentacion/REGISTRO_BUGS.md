@@ -2,6 +2,12 @@
 
 ## Abiertos
 
+### 2026-12-27 - V-03.04 - Abierto - El coste de IA no distingue modelos
+
+- **Sintoma:** el coste estimado y los presupuestos usan un unico precio por token (`Configuracion`). Al elegir modelo en cada consulta, uno caro puede gastar mas de lo que Atlas Balance calcula.
+- **Mitigacion:** poner el limite de gasto tambien en la web del proveedor.
+- **Arreglo propuesto:** guardar el precio por modelo cuando el catalogo lo publique.
+
 ### 2026-12-27 - V-03.04 - Abierto - Consultas que siguen lentas
 
 - Revision de comisiones (1,3 s) y de seguros (2,2 s) para el administrador con 200.000 movimientos: recorren todos los conceptos buscando varios textos. Arreglo propuesto: guardar la clasificacion al insertar el movimiento.

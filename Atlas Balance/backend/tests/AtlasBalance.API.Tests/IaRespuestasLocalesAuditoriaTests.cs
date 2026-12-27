@@ -125,10 +125,8 @@ public class IaRespuestasLocalesAuditoriaTests
             PuedeUsarIa = true
         });
         db.Configuraciones.AddRange(
-            new Configuracion { Clave = "ai_enabled", Valor = "true", Tipo = "bool", Descripcion = "IA habilitada" },
-            new Configuracion { Clave = "ai_provider", Valor = "OPENROUTER", Tipo = "string", Descripcion = "Proveedor IA" },
-            new Configuracion { Clave = "ai_model", Valor = AtlasBalance.API.Constants.AiConfiguration.OpenRouterAutoModel, Tipo = "string", Descripcion = "Modelo IA" },
-            new Configuracion { Clave = "openrouter_api_key", Valor = "test-key", Tipo = "secret", Descripcion = "API key" });
+            new Configuracion { Clave = "ai_enabled", Valor = "true", Tipo = "bool", Descripcion = "IA habilitada" });
+        IaConexionTestSeed.Agregar(db, "OPENROUTER", AtlasBalance.API.Constants.AiConfiguration.OpenRouterAutoModel);
         var titularId = Guid.NewGuid();
         db.Titulares.Add(new Titular { Id = titularId, Nombre = "Atlas Labs", Tipo = TipoTitular.EMPRESA });
         var cuentaId = Guid.NewGuid();

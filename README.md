@@ -31,7 +31,7 @@ Atlas Balance es una aplicación web **on-premise** para centralizar saldos, mov
 | **Alertas y previsión** | Alertas de saldo bajo, vencimientos de plazo fijo y notificaciones dentro de la aplicación y por email. |
 | **Backups y exportaciones** | Copias locales programadas, exportaciones XLSX, retención, restauración y subida cifrada a Google Drive. |
 | **Seguridad** | MFA con Authenticator, cookies httpOnly, CSRF, rate limiting, permisos en backend, Row Level Security y auditoría firmada. |
-| **IA e integraciones** | IA opcional con OpenRouter, OpenAI o MiniMax, límites y presupuesto; OpenClaw mediante tokens con scopes y acceso financiero de solo lectura. |
+| **IA e integraciones** | IA opcional con el proveedor que elijas (clave API o cuenta de ChatGPT), límites y presupuesto; Agent Harness mediante tokens con scopes y acceso financiero de solo lectura. |
 | **Operación del sistema** | Actualización desde la interfaz con verificación de digest/firma, backup previo, rollback y health check. |
 
 ## Así se ve
@@ -65,7 +65,7 @@ Atlas Balance está diseñado para una instalación controlada dentro de la red 
 
 Antes de usarlo con datos reales hay que verificar HTTPS, BitLocker, ACL de `config`, `backups` y `exports`, certificado/proxy, el ZIP final y un ciclo real de copia y restauración. Las copias locales dependen de la protección del servidor; la copia que se sube a Google Drive se cifra antes de salir.
 
-La IA está desactivada por defecto y queda sujeta a permisos, límites de uso, presupuesto, seudonimización y política de no retención del proveedor cuando aplica. OpenClaw es de solo lectura en el estado actual.
+La IA está desactivada por defecto y queda sujeta a permisos, límites de uso, presupuesto, seudonimización y política de no retención del proveedor cuando aplica. Agent Harness es de solo lectura en el estado actual.
 
 ## Desarrollo local
 

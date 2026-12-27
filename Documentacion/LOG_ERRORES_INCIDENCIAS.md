@@ -1,3 +1,12 @@
+## 2026-12-27 - V-03.04 - Conexiones de IA
+
+- **Nivel de pensamiento sin efecto o rechazado.** Causa: los niveles eran una lista fija por proveedor, no por modelo. Solucion: se leen del catalogo y se validan contra el modelo pedido.
+- **Modelo del catalogo rechazado por formato.** Causa: la validacion de identificadores de OpenRouter se aplicaba antes de mirar el catalogo. Solucion: manda el catalogo; el formato solo distingue el motivo del rechazo.
+- **Correo de la cuenta ChatGPT visible para otros usuarios.** Detectado en revision, sin publicar. Causa: el aviso de volver a autenticar usaba el nombre de la conexion. Solucion: usa el del proveedor.
+- **El chat no mostraba el aviso del plan de ChatGPT.** Detectado en revision. Causa: el servidor serializaba `usa_plan_chat_gpt` y la pantalla lee `usa_plan_chatgpt`; la API simulada de los e2e lo ocultaba. Solucion: nombre JSON explicito y prueba del contrato.
+- **MiniMax termina sin cambiar nada y con codigo 0.** Causa: busco archivos fuera de `--cwd` y se le denego la lectura. Solucion: poner la ruta absoluta en el encargo y mirar "accesos denegados" en la salida.
+- **`dotnet test --filter` ignorado.** El ejecutor es xUnit v3: usar el ejecutable de pruebas con `-class "*Nombre*"`.
+
 ## 2026-12-27 - V-03.04 - Lentitud general para usuarios no administradores
 
 - **Sintoma:** listar movimientos tardaba unos 15 s para un gerente con 200.000 movimientos, y 1 s para un administrador. Confirmar una importacion de 100 filas pasaba de 7 minutos.

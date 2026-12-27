@@ -1289,6 +1289,115 @@ namespace AtlasBalance.API.Migrations
                     b.ToTable("FORMATOS_IMPORTACION", (string)null);
                 });
 
+            modelBuilder.Entity("AtlasBalance.API.Models.IaConexion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("boolean")
+                        .HasColumnName("activa");
+
+                    b.Property<string>("BaseUrl")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("base_url");
+
+                    b.Property<Guid?>("CreadoPorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("creado_por_id");
+
+                    b.Property<string>("CredencialProtegida")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("credencial_protegida");
+
+                    b.Property<string>("CuentaEmail")
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("cuenta_email");
+
+                    b.Property<int>("Estado")
+                        .HasColumnType("integer")
+                        .HasColumnName("estado");
+
+                    b.Property<DateTime>("FechaCreacion")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fecha_creacion");
+
+                    b.Property<DateTime?>("FechaModificacion")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fecha_modificacion");
+
+                    b.Property<string>("IdTokenProtegido")
+                        .HasColumnType("text")
+                        .HasColumnName("id_token_protegido");
+
+                    b.Property<string>("Modelo")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("modelo");
+
+                    b.Property<DateTime?>("ModelosActualizadosEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("modelos_actualizados_en");
+
+                    b.Property<string>("ModelosJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("modelos_json");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("nombre");
+
+                    b.Property<string>("OauthClientId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("oauth_client_id");
+
+                    b.Property<string>("OauthSub")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("oauth_sub");
+
+                    b.Property<string>("Proveedor")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("proveedor");
+
+                    b.Property<string>("RefreshTokenProtegido")
+                        .HasColumnType("text")
+                        .HasColumnName("refresh_token_protegido");
+
+                    b.Property<DateTime?>("TokenExpiraEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("token_expira_en");
+
+                    b.Property<string>("UltimoError")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("ultimo_error");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ia_conexiones");
+
+                    b.HasIndex("Activa")
+                        .IsUnique()
+                        .HasDatabaseName("ix_ia_conexiones_activa")
+                        .HasFilter("\"activa\"");
+
+                    b.HasIndex("CreadoPorId")
+                        .HasDatabaseName("ix_ia_conexiones_creado_por_id");
+
+                    b.ToTable("IA_CONEXIONES", (string)null);
+                });
+
             modelBuilder.Entity("AtlasBalance.API.Models.IaUsoUsuario", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1647,6 +1756,12 @@ namespace AtlasBalance.API.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<bool>("AnonimizarNombres")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("anonimizar_nombres");
 
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("timestamp with time zone")
@@ -3009,6 +3124,15 @@ namespace AtlasBalance.API.Migrations
                         .HasForeignKey("UsuarioCreadorId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_formatos_importacion_usuarios_usuario_creador_id");
+                });
+
+            modelBuilder.Entity("AtlasBalance.API.Models.IaConexion", b =>
+                {
+                    b.HasOne("AtlasBalance.API.Models.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("CreadoPorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_ia_conexiones_usuarios_creado_por_id");
                 });
 
             modelBuilder.Entity("AtlasBalance.API.Models.IaUsoUsuario", b =>

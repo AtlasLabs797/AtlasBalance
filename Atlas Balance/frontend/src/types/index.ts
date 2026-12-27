@@ -313,14 +313,6 @@ export interface ConfiguracionSistema {
     saldo_bajo_cooldown_horas: number;
   };
   ia: {
-    provider: string;
-    openrouter_api_key: string;
-    openrouter_api_key_configurada: boolean;
-    openai_api_key: string;
-    openai_api_key_configurada: boolean;
-    minimax_api_key: string;
-    minimax_api_key_configurada: boolean;
-    model: string;
     habilitada: boolean;
     usuario_puede_usar: boolean;
     configurada: boolean;
@@ -390,14 +382,26 @@ export interface RevisionSeguroItem {
   divisa: string;
 }
 
+// V-03.04: la configuracion de IA es general para toda la aplicacion (como
+// mucho una conexion activa). El modelo y el esfuerzo se eligen en la caja del
+// chat, entre todos los modelos detectados de la conexion activa.
+export interface IaConfigModelo {
+  id: string;
+  nombre: string;
+  niveles_pensamiento: string[];
+  nivel_predeterminado?: string | null;
+  gratuito: boolean;
+}
+
 export interface IaConfig {
+  // V-03.04: el proveedor y el modelo salen de la conexion activa. Cadena
+  // vacia si no hay ninguna.
   provider: string;
-  // S-04 (LOTE 4): el backend solo expone a ADMIN la configuracion global.
-  // Para el resto de usuarios estas propiedades no vienen en la respuesta.
-  openrouter_api_key_configurada?: boolean;
-  openai_api_key_configurada?: boolean;
-  minimax_api_key_configurada?: boolean;
+  // Modelo inicial heredado de la conexion activa (cadena vacia si no hay).
   model: string;
+  // Nombre de la conexion activa y si usa un plan de ChatGPT.
+  conexion_nombre?: string;
+  usa_plan_chatgpt: boolean;
   habilitada: boolean;
   usuario_puede_usar: boolean;
   configurada: boolean;
@@ -405,9 +409,8 @@ export interface IaConfig {
   // P2 V-03.01: opt-in explicito del admin para permitir modelos gratuitos de
   // OpenRouter, que no garantizan retencion cero de datos financieros.
   permite_retencion_datos: boolean;
-  // P4 V-03.01: modelos que el usuario actual puede elegir en el selector del
-  // chat (el configurado por el admin, mas los gratuitos si esta permitido).
-  modelos_permitidos: string[];
+  // Modelos detectados de la conexion activa (lista vacia si no hay).
+  modelos: IaConfigModelo[];
   requests_por_minuto?: number;
   requests_por_hora?: number;
   requests_por_dia?: number;
@@ -427,10 +430,6 @@ export interface IaConfig {
   max_input_tokens?: number;
   max_output_tokens?: number;
   max_context_rows?: number;
-  // V-02.09 (Fase UI): lista de modos de pensamiento disponibles segun el
-  // provider. Si el backend no la envia (versiones anteriores) el frontend
-  // usa el fallback local de `getThinkingModeOptions`.
-  thinking_modes?: IaThinkingModeOption[];
 }
 
 export interface IaChatResponse {
@@ -450,21 +449,52 @@ export interface IaChatResponse {
   thinking_mode_aplicado?: string | null;
 }
 
-export interface IaModel {
+// V-03.04: conexiones de IA. La credencial nunca viaja al frontend.
+export type IaConexionEstado = 'conectada' | 'requiere_reautenticacion' | 'error';
+export type IaOrigenNiveles = 'proveedor' | 'referencia' | 'desconocido';
+
+export interface IaConexionModelo {
   id: string;
-  nombre: string;
-  context_length: number | null;
-  // V-02.09 (Fase 1.5): el backend ya filtra a solo modelos permitidos, pero el
-  // campo explicito permite etiquetar la entrada en el UI (p.ej. "(no permitido)"
-  // si en futuro se envia el catalogo completo).
-  permitido: boolean;
+  nombre: string | null;
+  context_length?: number | null;
+  niveles_pensamiento: string[];
+  nivel_predeterminado?: string | null;
+  origen_niveles: IaOrigenNiveles | string;
 }
 
-// V-02.09 (Fase UI): el backend publica los modos de pensamiento que admite el
-// provider configurado. Se renderizan en el selector dentro del composer.
-interface IaThinkingModeOption {
-  value: string;
-  label: string;
+export interface IaConexion {
+  id: string;
+  nombre: string;
+  proveedor: string;
+  proveedor_nombre: string;
+  tipo_autenticacion: 'api_key' | 'oauth';
+  base_url?: string | null;
+  estado: IaConexionEstado;
+  ultimo_error?: string | null;
+  cuenta_email?: string | null;
+  // V-03.04: no hay conexiones personales ni modelo por conexion: la conexion
+  // activa es unica para toda la aplicacion y el modelo se elige en el chat.
+  activa: boolean;
+  modelos: IaConexionModelo[];
+  modelos_actualizados_en?: string | null;
+  fecha_creacion: string;
+}
+
+export interface IaProveedor {
+  id: string;
+  nombre: string;
+  tipo_autenticacion: 'api_key' | 'oauth';
+  requiere_url: boolean;
+}
+
+export interface IaConexionesResponse {
+  conexiones: IaConexion[];
+  proveedores: IaProveedor[];
+}
+
+export interface IaChatGptInicioResponse {
+  url: string;
+  expira_en: string;
 }
 
 export interface BackupItem {
@@ -603,6 +633,9 @@ export interface IntegrationTokenListItem {
   fecha_revocacion: string | null;
   rotated_from_token_id: string | null;
   scopes: string[];
+  // V-03.04: true = el agente ve seudonimos; false = nombres reales de
+  // titulares y cuentas. El IBAN y el numero de cuenta no se envian nunca.
+  anonimizar_nombres: boolean;
   last_used_ip_address: string | null;
   usuario_creador_id: string;
   deleted_at: string | null;

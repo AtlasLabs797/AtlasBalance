@@ -29,6 +29,9 @@ public sealed class IntegrationOpenClawController : ControllerBase
     private readonly IIntegrationAuthorizationService _integrationAuthorizationService;
     private readonly ITiposCambioService _tiposCambioService;
 
+    // Token de la peticion en curso: decide si los nombres salen seudonimizados.
+    private IntegrationToken? _tokenActual;
+
     public IntegrationOpenClawController(
         AppDbContext dbContext,
         IIntegrationAuthorizationService integrationAuthorizationService,
@@ -60,19 +63,21 @@ public sealed class IntegrationOpenClawController : ControllerBase
             .GroupBy(x => new { x.TitularId, x.TitularNombre, x.TitularTipo })
             // V-02.07: ordenar por el seudonimo opaco (no por el nombre real) para
             // no filtrar el orden alfabetico que el formato opaco pretende ocultar.
-            .OrderBy(x => IntegrationPseudonyms.ForTitular(x.Key.TitularId))
+            .OrderBy(x => NombreTitular(x.Key.TitularId, x.Key.TitularNombre))
+            .ThenBy(x => x.Key.TitularId)
             .Select(group => new
             {
                 id = group.Key.TitularId,
-                nombre = IntegrationPseudonyms.ForTitular(group.Key.TitularId),
+                nombre = NombreTitular(group.Key.TitularId, group.Key.TitularNombre),
                 tipo = group.Key.TitularTipo,
                 cuentas = group
                     // V-02.07: idem, ordenar por el seudonimo de cuenta.
-                    .OrderBy(x => IntegrationPseudonyms.ForCuenta(x.CuentaId))
+                    .OrderBy(x => NombreCuenta(x.CuentaId, x.CuentaNombre))
+                    .ThenBy(x => x.CuentaId)
                     .Select(x => new
                     {
                         id = x.CuentaId,
-                        nombre = IntegrationPseudonyms.ForCuenta(x.CuentaId),
+                        nombre = NombreCuenta(x.CuentaId, x.CuentaNombre),
                         divisa = x.Divisa,
                         es_efectivo = x.EsEfectivo,
                         activa = x.Activa
@@ -169,10 +174,10 @@ public sealed class IntegrationOpenClawController : ControllerBase
                 titular = new
                 {
                     id = cuenta.TitularId,
-                    nombre = IntegrationPseudonyms.ForTitular(cuenta.TitularId),
+                    nombre = NombreTitular(cuenta.TitularId, cuenta.TitularNombre),
                     tipo = cuenta.TitularTipo
                 },
-                nombre = IntegrationPseudonyms.ForCuenta(cuenta.CuentaId),
+                nombre = NombreCuenta(cuenta.CuentaId, cuenta.CuentaNombre),
                 es_efectivo = cuenta.EsEfectivo,
                 divisa = cuenta.Divisa,
                 saldo_actual = Decimal.Round(saldoActual, 2),
@@ -330,13 +335,13 @@ public sealed class IntegrationOpenClawController : ControllerBase
                 cuenta = new
                 {
                     id = cuenta.CuentaId,
-                    nombre = IntegrationPseudonyms.ForCuenta(cuenta.CuentaId),
+                    nombre = NombreCuenta(cuenta.CuentaId, cuenta.CuentaNombre),
                     divisa = cuenta.Divisa
                 },
                 titular = new
                 {
                     id = cuenta.TitularId,
-                    nombre = IntegrationPseudonyms.ForTitular(cuenta.TitularId)
+                    nombre = NombreTitular(cuenta.TitularId, cuenta.TitularNombre)
                 },
                 fecha = x.Fecha,
                 concepto = x.Concepto,
@@ -345,9 +350,9 @@ public sealed class IntegrationOpenClawController : ControllerBase
                 // la empresa sin seudonimizar (no es seudonimizable: es prosa).
                 // La auditoria de RLS del 2026-07-31 lo levanto como candidato a
                 // retirarse junto con `usuario_creacion`; se decide mantenerlo
-                // porque OpenClaw es un consumidor de confianza y el campo se
+                // porque Agent Harness es un consumidor de confianza y el campo se
                 // expuso de forma deliberada. Queda documentado como dato que
-                // cruza la frontera, no como descuido. Si algun dia OpenClaw deja
+                // cruza la frontera, no como descuido. Si algun dia Agent Harness deja
                 // de ser de confianza, este es el primer campo a quitar.
                 comentarios = x.Comentarios,
                 monto = Decimal.Round(x.Monto, 2),
@@ -673,9 +678,9 @@ public sealed class IntegrationOpenClawController : ControllerBase
                 return new
                 {
                     cuenta_id = cuenta.CuentaId,
-                    cuenta_nombre = IntegrationPseudonyms.ForCuenta(cuenta.CuentaId),
+                    cuenta_nombre = NombreCuenta(cuenta.CuentaId, cuenta.CuentaNombre),
                     titular_id = cuenta.TitularId,
-                    titular_nombre = IntegrationPseudonyms.ForTitular(cuenta.TitularId),
+                    titular_nombre = NombreTitular(cuenta.TitularId, cuenta.TitularNombre),
                     divisa = cuenta.Divisa,
                     saldo_actual = Decimal.Round(saldoActual, 2),
                     saldo_minimo = alerta?.SaldoMinimo,
@@ -828,9 +833,9 @@ public sealed class IntegrationOpenClawController : ControllerBase
                 entidad_tipo = x.EntidadTipo,
                 entidad_id = x.EntidadId,
                 cuenta_id = resolvedCuentaId,
-                cuenta_nombre = cuenta is null ? null : IntegrationPseudonyms.ForCuenta(cuenta.CuentaId),
+                cuenta_nombre = cuenta is null ? null : NombreCuenta(cuenta.CuentaId, cuenta.CuentaNombre),
                 titular_id = cuenta?.TitularId,
-                titular_nombre = cuenta is null ? null : IntegrationPseudonyms.ForTitular(cuenta.TitularId),
+                titular_nombre = cuenta is null ? null : NombreTitular(cuenta.TitularId, cuenta.TitularNombre),
                 celda_referencia = x.CeldaReferencia,
                 columna_nombre = x.ColumnaNombre,
                 valor_anterior = x.ValorAnterior,
@@ -969,6 +974,8 @@ public sealed class IntegrationOpenClawController : ControllerBase
             return (null, new IntegrationAccessScope(), IntegrationError(StatusCodes.Status401Unauthorized, "UNAUTHORIZED: Token de integracion no autenticado"));
         }
 
+        _tokenActual = token;
+
         var scope = await _integrationAuthorizationService.GetScopeAsync(token.Id, cancellationToken, "lectura");
         if (!scope.HasPermissions)
         {
@@ -1010,7 +1017,7 @@ public sealed class IntegrationOpenClawController : ControllerBase
             .Where(x => titularIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, cancellationToken);
 
-        return cuentas
+        var items = cuentas
             .Where(x => titulares.ContainsKey(x.TitularId))
             .Select(x =>
             {
@@ -1028,9 +1035,14 @@ public sealed class IntegrationOpenClawController : ControllerBase
                     TitularTipo = titular.Tipo.ToString()
                 };
             })
-            // V-02.07: reordenar por el seudonimo opaco de cuenta antes de devolver,
-            // ya que este es el orden final que ven varios endpoints de lectura.
-            .OrderBy(x => IntegrationPseudonyms.ForCuenta(x.CuentaId))
+            .ToList();
+
+        // V-02.07: reordenar por el seudonimo opaco de cuenta antes de devolver,
+        // ya que este es el orden final que ven varios endpoints de lectura. Sin
+        // anonimizar el orden es por nombre real y despues Id.
+        return items
+            .OrderBy(x => NombreCuenta(x.CuentaId, x.CuentaNombre))
+            .ThenBy(x => x.CuentaId)
             .ToList();
     }
 
@@ -1254,6 +1266,17 @@ public sealed class IntegrationOpenClawController : ControllerBase
         }
         return total;
     }
+
+    // Conmutable por token: por defecto seudonimo opaco; con el flag desactivado
+    // el nombre real. Se usa tambien como clave de ordenacion, para no filtrar
+    // el orden alfabetico real cuando el token si anonimiza.
+    private bool AnonimizarNombres => _tokenActual?.AnonimizarNombres ?? true;
+
+    private string NombreTitular(Guid id, string nombreReal)
+        => AnonimizarNombres ? IntegrationPseudonyms.ForTitular(id) : nombreReal;
+
+    private string NombreCuenta(Guid id, string nombreReal)
+        => AnonimizarNombres ? IntegrationPseudonyms.ForCuenta(id) : nombreReal;
 
     private bool TryGetToken(out IntegrationToken token)
     {

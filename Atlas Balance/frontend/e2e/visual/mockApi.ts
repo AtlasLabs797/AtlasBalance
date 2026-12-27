@@ -140,14 +140,20 @@ const backupConfig = {
   google_drive: { client_id: 'demo-client.apps.googleusercontent.com', client_secret_configured: true, connected: true, account_email: 'backups@corales.example', folder_id: 'folder-demo', last_validated_at: '2026-11-14T10:00:00Z', last_error: null, encryption_key_configured: true },
 };
 
+// V-03.04: /ia/config sale de la unica conexion activa (configuracion general
+// de la aplicacion). Ya no expone claves ni modelos permitidos por usuario:
+// publica los modelos detectados de la conexion con sus niveles.
 const iaConfig = {
-  provider: 'openrouter', openrouter_api_key_configurada: true, openai_api_key_configurada: false, minimax_api_key_configurada: false,
-  model: 'openai/gpt-4o-mini', habilitada: true, usuario_puede_usar: true, configurada: true, mensaje_estado: 'Asistente listo', permite_retencion_datos: false,
-  modelos_permitidos: ['openai/gpt-4o-mini'], requests_por_minuto: 10, requests_por_hora: 60, requests_por_dia: 200, requests_globales_por_dia: 1000,
+  provider: 'CHATGPT', model: 'gpt-5', conexion_nombre: 'ChatGPT del equipo', usa_plan_chatgpt: true,
+  habilitada: true, usuario_puede_usar: true, configurada: true, mensaje_estado: 'Asistente listo', permite_retencion_datos: false,
+  modelos: [
+    { id: 'gpt-5', nombre: 'GPT-5', niveles_pensamiento: ['minimal', 'low', 'medium', 'high'], nivel_predeterminado: 'medium', gratuito: false },
+    { id: 'gpt-5-mini', nombre: 'GPT-5 mini', niveles_pensamiento: ['minimal', 'low', 'medium', 'high'], nivel_predeterminado: 'medium', gratuito: false },
+  ],
+  requests_por_minuto: 10, requests_por_hora: 60, requests_por_dia: 200, requests_globales_por_dia: 1000,
   presupuesto_mensual_eur: 20, presupuesto_mensual_usuario_eur: 5, presupuesto_total_eur: 100, coste_mes_estimado_eur: 2.4, coste_mes_usuario_estimado_eur: 0.8,
   coste_total_estimado_eur: 9.1, requests_mes_usuario: 34, tokens_entrada_mes_usuario: 52000, tokens_salida_mes_usuario: 14000, porcentaje_aviso_presupuesto: 80,
   input_cost_per_million_tokens_eur: 0.15, output_cost_per_million_tokens_eur: 0.6, max_input_tokens: 12000, max_output_tokens: 2000, max_context_rows: 200,
-  thinking_modes: [{ value: 'auto', label: 'Automatico' }],
 };
 const configuracion = {
   smtp: { host: 'smtp.corales.example', port: 587, user: 'avisos@corales.example', password: '', from: 'Atlas Balance <avisos@corales.example>' },
@@ -155,7 +161,7 @@ const configuracion = {
   exchange: { api_key: '', api_key_configurada: true },
   dashboard: { color_ingresos: '#16a34a', color_egresos: '#dc2626', color_saldo: '#2563eb' },
   revision: { comisiones_importe_minimo: 1, saldo_bajo_cooldown_horas: 24 },
-  ia: { ...iaConfig, openrouter_api_key: '', openai_api_key: '', minimax_api_key: '' },
+  ia: iaConfig,
 };
 const divisas = [
   { codigo: 'EUR', nombre: 'Euro', simbolo: 'EUR', activa: true, es_base: true },
@@ -242,9 +248,52 @@ const lotesImportacionFixture = [
 ];
 
 const tokensFixture = [
-  { id: ID(901), nombre: 'Token lectura demo', descripcion: 'Asistente de consulta', tipo: 'OPENCLAW', estado: 'activo', permiso_lectura: true, permiso_escritura: false, fecha_creacion: '2026-10-01T09:00:00Z', fecha_expiracion: '2027-10-01T23:59:59Z', fecha_ultima_uso: '2026-11-14T10:20:00Z', fecha_revocacion: null, rotated_from_token_id: null, scopes: ['titulares', 'saldos', 'extractos'], last_used_ip_address: '203.0.113.10', usuario_creador_id: USER_ID, deleted_at: null },
-  { id: ID(902), nombre: 'Token informes demo', descripcion: null, tipo: 'OPENCLAW', estado: 'activo', permiso_lectura: true, permiso_escritura: false, fecha_creacion: '2026-10-05T09:00:00Z', fecha_expiracion: null, fecha_ultima_uso: null, fecha_revocacion: null, rotated_from_token_id: null, scopes: ['evolucion', 'alertas'], last_used_ip_address: null, usuario_creador_id: USER_ID, deleted_at: null },
+  { id: ID(901), nombre: 'Token lectura demo', descripcion: 'Asistente de consulta', tipo: 'OPENCLAW', estado: 'activo', permiso_lectura: true, permiso_escritura: false, fecha_creacion: '2026-10-01T09:00:00Z', fecha_expiracion: '2027-10-01T23:59:59Z', fecha_ultima_uso: '2026-11-14T10:20:00Z', fecha_revocacion: null, rotated_from_token_id: null, scopes: ['titulares', 'saldos', 'extractos'], anonimizar_nombres: true, last_used_ip_address: '203.0.113.10', usuario_creador_id: USER_ID, deleted_at: null },
+  { id: ID(902), nombre: 'Token informes demo', descripcion: null, tipo: 'OPENCLAW', estado: 'activo', permiso_lectura: true, permiso_escritura: false, fecha_creacion: '2026-10-05T09:00:00Z', fecha_expiracion: null, fecha_ultima_uso: null, fecha_revocacion: null, rotated_from_token_id: null, scopes: ['evolucion', 'alertas'], anonimizar_nombres: false, last_used_ip_address: null, usuario_creador_id: USER_ID, deleted_at: null },
 ];
+
+// V-03.04: conexiones de IA. La configuracion es general: como mucho hay una
+// conexion activa (la de ChatGPT) y la usan todos los usuarios.
+const iaConexionesFixture = {
+  conexiones: [
+    {
+      id: ID(1101), nombre: 'ChatGPT del equipo', proveedor: 'CHATGPT', proveedor_nombre: 'ChatGPT', tipo_autenticacion: 'oauth',
+      base_url: 'https://api.openai.com/v1/', estado: 'conectada', ultimo_error: null, cuenta_email: 'admin@atlasbalance.local',
+      activa: true,
+      modelos: [
+        { id: 'gpt-5', nombre: 'GPT-5', context_length: 400000, niveles_pensamiento: ['minimal', 'low', 'medium', 'high'], nivel_predeterminado: 'medium', origen_niveles: 'proveedor' },
+        { id: 'gpt-5-mini', nombre: 'GPT-5 mini', context_length: 400000, niveles_pensamiento: ['minimal', 'low', 'medium', 'high'], nivel_predeterminado: 'medium', origen_niveles: 'proveedor' },
+      ],
+      modelos_actualizados_en: '2026-11-14T10:00:00Z', fecha_creacion: '2026-10-01T09:00:00Z',
+    },
+    {
+      id: ID(1102), nombre: 'OpenRouter corporativo', proveedor: 'OPENROUTER', proveedor_nombre: 'OpenRouter', tipo_autenticacion: 'api_key',
+      base_url: 'https://openrouter.ai/api/v1/', estado: 'conectada', ultimo_error: null, cuenta_email: null,
+      activa: false,
+      modelos: [
+        { id: 'openrouter/auto', nombre: 'OpenRouter Auto', context_length: 200000, niveles_pensamiento: [], nivel_predeterminado: 'auto', origen_niveles: 'desconocido' },
+        { id: 'qwen/qwen3-coder:free', nombre: 'Qwen3 Coder (free)', context_length: 128000, niveles_pensamiento: ['low', 'medium', 'high'], nivel_predeterminado: 'medium', origen_niveles: 'referencia' },
+      ],
+      modelos_actualizados_en: '2026-11-15T06:00:00Z', fecha_creacion: '2026-09-20T09:00:00Z',
+    },
+    {
+      id: ID(1103), nombre: 'MiniMax backup', proveedor: 'MINIMAX', proveedor_nombre: 'MiniMax', tipo_autenticacion: 'api_key',
+      base_url: 'https://api.minimax.io/v1/', estado: 'requiere_reautenticacion', ultimo_error: 'La clave API ha caducado.', cuenta_email: null,
+      activa: false,
+      modelos: [
+        { id: 'MiniMax-M3', nombre: 'MiniMax M3', context_length: 1000000, niveles_pensamiento: ['on'], nivel_predeterminado: 'on', origen_niveles: 'proveedor' },
+      ],
+      modelos_actualizados_en: '2026-11-01T08:00:00Z', fecha_creacion: '2026-08-02T09:00:00Z',
+    },
+  ],
+  proveedores: [
+    { id: 'CHATGPT', nombre: 'ChatGPT', tipo_autenticacion: 'oauth', requiere_url: false },
+    { id: 'OPENAI', nombre: 'OpenAI', tipo_autenticacion: 'api_key', requiere_url: false },
+    { id: 'OPENROUTER', nombre: 'OpenRouter', tipo_autenticacion: 'api_key', requiere_url: false },
+    { id: 'MINIMAX', nombre: 'MiniMax', tipo_autenticacion: 'api_key', requiere_url: false },
+    { id: 'PERSONALIZADO', nombre: 'Otro (compatible con OpenAI)', tipo_autenticacion: 'api_key', requiere_url: true },
+  ],
+};
 
 const alertasFixture = [
   { id: ID(951), cuenta_id: null, tipo_titular: null, alcance: 'GLOBAL', cuenta_nombre: null, titular_id: null, titular_nombre: null, divisa: null, saldo_minimo: 5000, activa: true, fecha_creacion: '2026-09-01T09:00:00Z', fecha_ultima_alerta: null, destinatarios: [{ usuario_id: USER_ID, nombre_completo: 'Marta Admin', email_login: 'admin@atlasbalance.local' }] },
@@ -373,7 +422,7 @@ const routes: Array<[RegExp, Handler]> = [
   [/^\/sistema\/version-disponible$/, () => ({ version_actual: '3.2.0', version_disponible: null, actualizacion_disponible: false, instalable: false, bloqueos: [], asset_zip_nombre: null, asset_zip_detectado: false, firma_detectada: false, digest_presente: false, clave_publica_configurada: true, watchdog_disponible: true, mensaje: null })],
   [/^\/sistema\/estado$/, () => ({ estado: 'IDLE', operacion: null, mensaje: null, updated_at: null })],
   [/^\/ia\/config$/, () => iaConfig],
-  [/^\/ia\/modelos$/, () => [{ id: 'openai/gpt-4o-mini', nombre: 'GPT-4o mini', context_length: 128000, permitido: true }]],
+  [/^\/ia\/conexiones$/, () => iaConexionesFixture],
   [/^\/dashboard\/principal$/, () => dashboardPrincipal],
   [/^\/dashboard\/evolucion$/, (u) => ({ ...evolucion, periodo: u.searchParams.get('periodo') ?? '6m' })],
   [/^\/dashboard\/saldos-divisa$/, () => saldosDivisa],

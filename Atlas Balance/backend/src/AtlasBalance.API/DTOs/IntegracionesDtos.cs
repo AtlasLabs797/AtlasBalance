@@ -20,6 +20,8 @@ public sealed class IntegrationTokenListItemResponse
     public string Estado { get; set; } = string.Empty;
     public bool PermisoLectura { get; set; }
     public bool PermisoEscritura { get; set; }
+    // Si es false, el agente ve los nombres reales de titulares y cuentas.
+    public bool AnonimizarNombres { get; set; } = true;
     public DateTime FechaCreacion { get; set; }
     public DateTime? FechaExpiracion { get; set; }
     public DateTime? FechaUltimaUso { get; set; }
@@ -46,6 +48,7 @@ public sealed class CreateIntegrationTokenRequest
     public string? Descripcion { get; set; }
     public bool PermisoLectura { get; set; } = true;
     public bool PermisoEscritura { get; set; }
+    public bool AnonimizarNombres { get; set; } = true;
     public DateTime? FechaExpiracion { get; set; }
     public bool SinExpiracionConfirmada { get; set; }
     public string? SinExpiracionTextoConfirmacion { get; set; }
@@ -53,6 +56,13 @@ public sealed class CreateIntegrationTokenRequest
     public IReadOnlyList<string> Scopes { get; set; } = [];
     [MaxLength(500)]
     public IReadOnlyList<SaveIntegrationPermissionRequest> Permisos { get; set; } = [];
+}
+
+// Nullable para distinguir "campo omitido" (400) de false explicito.
+public sealed class ActualizarAnonimizacionRequest
+{
+    [Required]
+    public bool? AnonimizarNombres { get; set; }
 }
 
 public sealed class SaveIntegrationPermissionRequest

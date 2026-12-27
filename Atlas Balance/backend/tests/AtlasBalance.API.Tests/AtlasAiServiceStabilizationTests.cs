@@ -77,17 +77,15 @@ public class AtlasAiServiceStabilizationTests
         });
         db.Configuraciones.AddRange(
             new Configuracion { Clave = "ai_enabled", Valor = "true", Tipo = "bool", Descripcion = "IA habilitada" },
-            new Configuracion { Clave = "ai_provider", Valor = provider, Tipo = "string", Descripcion = "Proveedor IA" },
-            new Configuracion { Clave = "openrouter_api_key", Valor = "test-key", Tipo = "secret", Descripcion = "API key" },
-            new Configuracion { Clave = "openai_api_key", Valor = "test-openai-key", Tipo = "secret", Descripcion = "API key OpenAI" },
-            new Configuracion { Clave = "minimax_api_key", Valor = "test-minimax-key", Tipo = "secret", Descripcion = "API key MiniMax" },
-            new Configuracion { Clave = "ai_model", Valor = model, Tipo = "string", Descripcion = "Modelo IA" },
             new Configuracion { Clave = "ai_max_output_tokens", Valor = "100", Tipo = "int", Descripcion = "Salida" },
             new Configuracion { Clave = "ai_max_context_rows", Valor = maxContextRows.ToString(), Tipo = "int", Descripcion = "Contexto" });
         if (extraConfig is not null)
         {
             db.Configuraciones.AddRange(extraConfig);
         }
+
+        // V-03.04: la conexion sustituye a ai_provider/ai_model y a las claves.
+        IaConexionTestSeed.Agregar(db, provider, model);
 
         await db.SaveChangesAsync();
         return userId;
@@ -261,63 +259,6 @@ public class AtlasAiServiceStabilizationTests
             audit.DetallesJson.Should().NotContain("12345678Z");
             audit.DetallesJson.Should().NotContain("4111 1111 1111 1111");
         }
-    }
-
-    // V-02.09 (Fase 1.5): el catalogo de OpenRouter solo expone los
-    // modelos que pasan la allowlist local. Antes llegaban ~80
-    // modelos libres y el usuario podia seleccionar uno que el
-    // backend rechazaba luego con 400.
-    [Fact]
-    public async Task GetModelsAsync_OpenRouter_Should_Only_Return_Allowed_Models()
-    {
-        await using var db = BuildDbContext();
-        // No hace falta sembrar usuario; GetModelsAsync no consulta permisos.
-        var sut = BuildSut(db, new StaticAiHttpClientFactory(openRouterModelsBody: """
-            {"data":[
-              {"id":"openrouter/auto","name":"Auto"},
-              {"id":"nvidia/nemotron-3-super-120b-a12b:free","name":"Nemotron"},
-              {"id":"openai/gpt-oss-120b:free","name":"gpt-oss-120b"},
-              {"id":"google/gemma-4-31b-it:free","name":"Gemma 4"},
-              {"id":"minimax/minimax-m2.5:free","name":"MiniMax M2.5"},
-              {"id":"z-ai/glm-4.5-air:free","name":"GLM 4.5 Air"},
-              {"id":"qwen/qwen3-coder:free","name":"Qwen3 Coder"},
-              {"id":"anthropic/claude-3.5-sonnet","name":"Claude 3.5"},
-              {"id":"openai/gpt-4o","name":"GPT-4o"},
-              {"id":"meta-llama/llama-3.1-70b-instruct","name":"Llama 3.1"}
-            ]}
-            """));
-
-        var models = await sut.GetModelsAsync("OPENROUTER", null, CancellationToken.None);
-
-        models.Should().NotBeEmpty();
-        // Todos los modelos devueltos deben estar en la allowlist.
-        foreach (var m in models)
-        {
-            AiConfiguration.IsAllowedOpenRouterModel(m.Id).Should().BeTrue($"model {m.Id} should be in allowlist");
-            m.Permitido.Should().BeTrue();
-        }
-        // Y especificamente, los modelos de pago que NO estan en la allowlist
-        // (Claude 3.5, GPT-4o, Llama 3.1) NO deben aparecer.
-        models.Should().NotContain(x => x.Id == "anthropic/claude-3.5-sonnet");
-        models.Should().NotContain(x => x.Id == "openai/gpt-4o");
-        models.Should().NotContain(x => x.Id == "meta-llama/llama-3.1-70b-instruct");
-    }
-
-    // V-02.09 (Fase 1.5): OpenAI y MiniMax tambien marcan permitido=true
-    // en sus catalogos estaticos.
-    [Fact]
-    public async Task GetModelsAsync_OpenAi_And_MiniMax_Should_Mark_All_Models_Allowed()
-    {
-        await using var db = BuildDbContext();
-        var sut = BuildSut(db);
-
-        var openAi = await sut.GetModelsAsync("OPENAI", null, CancellationToken.None);
-        openAi.Should().NotBeEmpty();
-        openAi.Should().OnlyContain(m => m.Permitido);
-
-        var miniMax = await sut.GetModelsAsync("MINIMAX", null, CancellationToken.None);
-        miniMax.Should().NotBeEmpty();
-        miniMax.Should().OnlyContain(m => m.Permitido);
     }
 
     // V-02.09 (Fase 1.4): incluso cuando el error es 4xx/5xx con un

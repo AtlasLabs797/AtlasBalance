@@ -7,6 +7,7 @@ using AtlasBalance.API.Data;
 using AtlasBalance.API.Constants;
 using AtlasBalance.API.Models;
 using AtlasBalance.API.Services;
+using AtlasBalance.API.Services.IaConexiones;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -150,20 +151,6 @@ public class AtlasAiServiceTests
                 Valor = "true",
                 Tipo = "bool",
                 Descripcion = "IA habilitada"
-            },
-            new Configuracion
-            {
-                Clave = "ai_provider",
-                Valor = "OPENROUTER",
-                Tipo = "string",
-                Descripcion = "Proveedor IA"
-            },
-            new Configuracion
-            {
-                Clave = "ai_model",
-                Valor = "",
-                Tipo = "string",
-                Descripcion = "Modelo IA"
             });
         await db.SaveChangesAsync();
 
@@ -188,34 +175,8 @@ public class AtlasAiServiceTests
             CancellationToken.None);
 
         await act.Should().ThrowAsync<IaConfigurationException>()
-            .WithMessage("Falta configurar IA*");
-    }
-
-    [Fact]
-    public async Task GetConfigAsync_Should_Report_OpenAi_Key_State()
-    {
-        await using var db = BuildDbContext();
-
-        var sut = new AtlasAiService(
-            db,
-            new StaticHttpClientFactory(),
-            new PlainTextSecretProtector(),
-            new UserAccessService(db, new CacheService(new MemoryCache(new MemoryCacheOptions()), NullLogger<CacheService>.Instance), Options.Create(new CachingOptions())),
-            TestAuditService.Create(db),
-            NullLogger<AtlasAiService>.Instance);
-
-        var result = await sut.GetConfigAsync(
-            new UserAccessScope
-            {
-                UserId = Guid.NewGuid(),
-                IsAdmin = true,
-                HasPermissions = true,
-                HasGlobalAccess = true
-            },
-            CancellationToken.None);
-
-        result.OpenAiApiKeyConfigurada.Should().BeFalse();
-        result.Configurada.Should().BeFalse();
+            .WithMessage("Falta configurar la IA: un administrador debe conectar un proveedor en Configuracion > Revision e IA.");
+        (await db.Auditorias.SingleAsync()).DetallesJson.Should().Contain("missing_configuration");
     }
 
     [Fact]
@@ -1520,7 +1481,8 @@ public class AtlasAiServiceTests
         httpFactory.RequestCount.Should().Be(1);
         httpFactory.LastClientName.Should().Be("minimax");
         httpFactory.LastPayload.Should().Contain($"\"model\":\"{AiConfiguration.MiniMaxM3Model}\"");
-        httpFactory.LastPayload.Should().Contain("\"max_completion_tokens\":100");
+        // V-03.04: el tope de salida incluye la reserva de razonamiento (8000 en auto).
+        httpFactory.LastPayload.Should().Contain("\"max_completion_tokens\":8100");
         httpFactory.LastPayload.Should().Contain("\"reasoning_split\":true");
         httpFactory.LastPayload.Should().Contain("\"thinking\":{\"type\":\"disabled\"}");
         httpFactory.LastPayload.Should().NotContain("\"max_tokens\"");
@@ -1736,6 +1698,11 @@ public class AtlasAiServiceTests
         var userId = await SeedAiUserAndConfigAsync(db, model: AiConfiguration.OpenRouterDefaultModel, extraConfig:
         [
             new Configuracion { Clave = "ai_allow_data_retention", Valor = "true", Tipo = "bool", Descripcion = "Permite modelos gratuitos" }
+        ],
+        catalogo:
+        [
+            new IaModeloInfo { Id = AiConfiguration.OpenRouterDefaultModel, Nombre = "Auto", NivelesPensamiento = ["auto"] },
+            new IaModeloInfo { Id = "qwen/qwen3-coder:free", Nombre = "Qwen", NivelesPensamiento = ["auto"] }
         ]);
         var httpFactory = new CapturingHttpClientFactory();
         var sut = new AtlasAiService(
@@ -1757,7 +1724,9 @@ public class AtlasAiServiceTests
         httpFactory.LastPayload.Should().Contain("\"model\":\"qwen/qwen3-coder:free\"");
         httpFactory.LastPayload.Should().NotContain("\"only\"");
         httpFactory.LastPayload.Should().NotContain("\"models\"");
-        db.Configuraciones.Single(x => x.Clave == "ai_model").Valor.Should().Be(AiConfiguration.OpenRouterDefaultModel);
+        // Pedir un modelo no cambia el configurado en la conexion.
+        (await db.IaConexiones.AsNoTracking().SingleAsync()).Modelo
+            .Should().Be(AiConfiguration.OpenRouterDefaultModel);
     }
 
     [Fact]
@@ -1788,27 +1757,6 @@ public class AtlasAiServiceTests
         audit.DetallesJson.Should().Contain("requested_model_invalid");
         audit.DetallesJson.Should().Contain("evil model");
         audit.DetallesJson.Should().NotContain("Resumen de gastos");
-    }
-
-    [Fact]
-    public async Task AskAsync_Should_Block_Stored_Custom_OpenRouter_Model_Before_Provider_Call()
-    {
-        await using var db = BuildDbContext();
-        var userId = await SeedAiUserAndConfigAsync(db, model: "anthropic/claude-3.5-sonnet");
-        var httpFactory = new CapturingHttpClientFactory();
-        var sut = new AtlasAiService(
-            db,
-            httpFactory,
-            new PlainTextSecretProtector(),
-            new UserAccessService(db, new CacheService(new MemoryCache(new MemoryCacheOptions()), NullLogger<CacheService>.Instance), Options.Create(new CachingOptions())),
-            TestAuditService.Create(db),
-            NullLogger<AtlasAiService>.Instance);
-
-        var act = () => sut.AskAsync(AdminScope(userId), "Resumen de gastos", "127.0.0.1", CancellationToken.None);
-
-        await act.Should().ThrowAsync<IaConfigurationException>()
-            .WithMessage("*Modelo de IA invalido*");
-        httpFactory.RequestCount.Should().Be(0);
     }
 
     [Fact]
@@ -2081,7 +2029,8 @@ public class AtlasAiServiceTests
         string model = AiConfiguration.OpenRouterDefaultModel,
         string provider = "OPENROUTER",
         int maxContextRows = 10,
-        IReadOnlyList<Configuracion>? extraConfig = null)
+        IReadOnlyList<Configuracion>? extraConfig = null,
+        IReadOnlyList<IaModeloInfo>? catalogo = null)
     {
         var userId = Guid.NewGuid();
         db.Usuarios.Add(new Usuario
@@ -2096,17 +2045,15 @@ public class AtlasAiServiceTests
         });
         db.Configuraciones.AddRange(
             new Configuracion { Clave = "ai_enabled", Valor = "true", Tipo = "bool", Descripcion = "IA habilitada" },
-            new Configuracion { Clave = "ai_provider", Valor = provider, Tipo = "string", Descripcion = "Proveedor IA" },
-            new Configuracion { Clave = "openrouter_api_key", Valor = "test-key", Tipo = "secret", Descripcion = "API key" },
-            new Configuracion { Clave = "openai_api_key", Valor = "test-openai-key", Tipo = "secret", Descripcion = "API key OpenAI" },
-            new Configuracion { Clave = "minimax_api_key", Valor = "test-minimax-key", Tipo = "secret", Descripcion = "API key MiniMax" },
-            new Configuracion { Clave = "ai_model", Valor = model, Tipo = "string", Descripcion = "Modelo IA" },
             new Configuracion { Clave = "ai_max_output_tokens", Valor = "100", Tipo = "int", Descripcion = "Salida" },
             new Configuracion { Clave = "ai_max_context_rows", Valor = maxContextRows.ToString(), Tipo = "int", Descripcion = "Contexto" });
         if (extraConfig is not null)
         {
             db.Configuraciones.AddRange(extraConfig);
         }
+
+        // V-03.04: la conexion sustituye a ai_provider/ai_model y a las claves.
+        IaConexionTestSeed.Agregar(db, provider, model, catalogo: catalogo);
 
         await db.SaveChangesAsync();
         return userId;

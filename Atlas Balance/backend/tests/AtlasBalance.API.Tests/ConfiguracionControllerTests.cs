@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using AtlasBalance.API;
+using AtlasBalance.API.Caching;
 using AtlasBalance.API.Controllers;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
@@ -11,7 +12,9 @@ using AtlasBalance.API.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace AtlasBalance.API.Tests;
@@ -156,262 +159,6 @@ public sealed class ConfiguracionControllerTests
     }
 
     [Fact]
-    public async Task Update_Should_Accept_OpenAi_With_Server_Api_Key_And_Redact_Audit()
-    {
-        await using var db = BuildDbContext();
-        db.Configuraciones.Add(new Configuracion { Clave = "openai_api_key", Valor = "old-openai-key" });
-        await db.SaveChangesAsync();
-        var controller = BuildController(db);
-
-        var result = await controller.Update(new UpdateConfiguracionRequest
-        {
-            Smtp = new UpdateSmtpConfigRequest
-            {
-                Host = "smtp.local",
-                Port = 587,
-                User = "user",
-                Password = "",
-                From = "noreply@test.local"
-            },
-            General = new UpdateGeneralConfigRequest
-            {
-                AppBaseUrl = "https://app.local",
-                AppUpdateCheckUrl = ConfigurationDefaults.UpdateCheckUrl,
-                BackupPath = "C:\\backups",
-                ExportPath = "C:\\exports"
-            },
-            Dashboard = new UpdateDashboardConfigRequest(),
-            Ia = new UpdateIaConfigRequest
-            {
-                Provider = "OPENAI",
-                Model = "gpt-4o-mini",
-                Habilitada = true,
-                OpenAiApiKey = "openai-test-placeholder"
-            }
-        }, CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>();
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "ai_provider")).Valor.Should().Be("OPENAI");
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "openai_api_key")).Valor.Should().Be("openai-test-placeholder");
-
-        var audit = await db.Auditorias.SingleAsync(x => x.TipoAccion == AuditActions.UpdateConfiguracion);
-        audit.DetallesJson.Should().NotContain("openai-test-placeholder");
-        audit.DetallesJson.Should().Contain("[REDACTED]");
-    }
-
-    [Fact]
-    public async Task Update_Should_Accept_MiniMax_With_Server_Api_Key_And_Redact_Audit()
-    {
-        await using var db = BuildDbContext();
-        db.Configuraciones.Add(new Configuracion { Clave = "minimax_api_key", Valor = "old-minimax-key" });
-        await db.SaveChangesAsync();
-        var controller = BuildController(db);
-
-        var result = await controller.Update(new UpdateConfiguracionRequest
-        {
-            Smtp = new UpdateSmtpConfigRequest
-            {
-                Host = "smtp.local",
-                Port = 587,
-                User = "user",
-                Password = "",
-                From = "noreply@test.local"
-            },
-            General = new UpdateGeneralConfigRequest
-            {
-                AppBaseUrl = "https://app.local",
-                AppUpdateCheckUrl = ConfigurationDefaults.UpdateCheckUrl,
-                BackupPath = "C:\\backups",
-                ExportPath = "C:\\exports"
-            },
-            Dashboard = new UpdateDashboardConfigRequest(),
-            Ia = new UpdateIaConfigRequest
-            {
-                Provider = "MINIMAX",
-                Model = AiConfiguration.DefaultMiniMaxModel,
-                Habilitada = true,
-                MaxInputTokens = 999300,
-                MiniMaxApiKey = "minimax-test-placeholder"
-            }
-        }, CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>();
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "ai_provider")).Valor.Should().Be("MINIMAX");
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "ai_model")).Valor.Should().Be(AiConfiguration.DefaultMiniMaxModel);
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "ai_max_input_tokens")).Valor.Should().Be("999300");
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "minimax_api_key")).Valor.Should().Be("minimax-test-placeholder");
-
-        var audit = await db.Auditorias.SingleAsync(x => x.TipoAccion == AuditActions.UpdateConfiguracion);
-        audit.DetallesJson.Should().NotContain("minimax-test-placeholder");
-        audit.DetallesJson.Should().Contain("[REDACTED]");
-    }
-
-    [Fact]
-    public async Task Update_Should_Default_Blank_OpenRouter_Model_To_Auto_And_Save_Key()
-    {
-        await using var db = BuildDbContext();
-        db.Configuraciones.AddRange(
-            new Configuracion { Clave = "openrouter_api_key", Valor = "old-openrouter-key" },
-            new Configuracion { Clave = "ai_model", Valor = "" });
-        await db.SaveChangesAsync();
-        var controller = BuildController(db);
-
-        var result = await controller.Update(new UpdateConfiguracionRequest
-        {
-            Smtp = new UpdateSmtpConfigRequest
-            {
-                Host = "smtp.local",
-                Port = 587,
-                User = "user",
-                Password = "",
-                From = "noreply@test.local"
-            },
-            General = new UpdateGeneralConfigRequest
-            {
-                AppBaseUrl = "https://app.local",
-                AppUpdateCheckUrl = ConfigurationDefaults.UpdateCheckUrl,
-                BackupPath = "C:\\backups",
-                ExportPath = "C:\\exports"
-            },
-            Dashboard = new UpdateDashboardConfigRequest(),
-            Ia = new UpdateIaConfigRequest
-            {
-                Provider = "OPENROUTER",
-                Model = "",
-                Habilitada = true,
-                OpenRouterApiKey = "openrouter-test-placeholder"
-            }
-        }, CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>();
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "ai_model")).Valor.Should().Be(AiConfiguration.OpenRouterDefaultModel);
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "openrouter_api_key")).Valor.Should().Be("openrouter-test-placeholder");
-
-        var audit = await db.Auditorias.SingleAsync(x => x.TipoAccion == AuditActions.UpdateConfiguracion);
-        audit.DetallesJson.Should().NotContain("openrouter-test-placeholder");
-        audit.DetallesJson.Should().Contain("[REDACTED]");
-    }
-
-    [Fact]
-    public async Task Update_Should_Normalize_Unknown_OpenRouter_Model_To_Auto()
-    {
-        await using var db = BuildDbContext();
-        var controller = BuildController(db);
-
-        var result = await controller.Update(new UpdateConfiguracionRequest
-        {
-            Smtp = new UpdateSmtpConfigRequest
-            {
-                Host = "smtp.local",
-                Port = 587,
-                User = "user",
-                Password = "",
-                From = "noreply@test.local"
-            },
-            General = new UpdateGeneralConfigRequest
-            {
-                AppBaseUrl = "https://app.local",
-                AppUpdateCheckUrl = ConfigurationDefaults.UpdateCheckUrl,
-                BackupPath = "C:\\backups",
-                ExportPath = "C:\\exports"
-            },
-            Dashboard = new UpdateDashboardConfigRequest(),
-            Ia = new UpdateIaConfigRequest
-            {
-                Provider = "OPENROUTER",
-                Model = "random/expensive-model",
-                Habilitada = true,
-                OpenRouterApiKey = "openrouter-test-placeholder"
-            }
-        }, CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>();
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "ai_model")).Valor.Should().Be(AiConfiguration.OpenRouterDefaultModel);
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "openrouter_api_key")).Valor.Should().Be("openrouter-test-placeholder");
-    }
-
-    // P2 V-03.01: no se puede guardar un modelo gratuito de OpenRouter como
-    // ai_model sin activar ai_allow_data_retention en la misma peticion (o
-    // que ya estuviera activado antes).
-    [Fact]
-    public async Task Update_Should_Reject_Free_OpenRouter_Model_Without_Data_Retention_Flag()
-    {
-        await using var db = BuildDbContext();
-        var controller = BuildController(db);
-
-        var result = await controller.Update(new UpdateConfiguracionRequest
-        {
-            Smtp = new UpdateSmtpConfigRequest
-            {
-                Host = "smtp.local",
-                Port = 587,
-                User = "user",
-                Password = "",
-                From = "noreply@test.local"
-            },
-            General = new UpdateGeneralConfigRequest
-            {
-                AppBaseUrl = "https://app.local",
-                AppUpdateCheckUrl = ConfigurationDefaults.UpdateCheckUrl,
-                BackupPath = "C:\\backups",
-                ExportPath = "C:\\exports"
-            },
-            Dashboard = new UpdateDashboardConfigRequest(),
-            Ia = new UpdateIaConfigRequest
-            {
-                Provider = "OPENROUTER",
-                Model = AiConfiguration.OpenRouterFreeModel,
-                Habilitada = true,
-                OpenRouterApiKey = "openrouter-test-placeholder",
-                PermiteRetencionDatos = false
-            }
-        }, CancellationToken.None);
-
-        var badRequest = result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        badRequest.Value.Should().NotBeNull();
-        (await db.Configuraciones.Where(x => x.Clave == "ai_model").ToListAsync()).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Update_Should_Accept_Free_OpenRouter_Model_When_Data_Retention_Flag_Enabled()
-    {
-        await using var db = BuildDbContext();
-        var controller = BuildController(db);
-
-        var result = await controller.Update(new UpdateConfiguracionRequest
-        {
-            Smtp = new UpdateSmtpConfigRequest
-            {
-                Host = "smtp.local",
-                Port = 587,
-                User = "user",
-                Password = "",
-                From = "noreply@test.local"
-            },
-            General = new UpdateGeneralConfigRequest
-            {
-                AppBaseUrl = "https://app.local",
-                AppUpdateCheckUrl = ConfigurationDefaults.UpdateCheckUrl,
-                BackupPath = "C:\\backups",
-                ExportPath = "C:\\exports"
-            },
-            Dashboard = new UpdateDashboardConfigRequest(),
-            Ia = new UpdateIaConfigRequest
-            {
-                Provider = "OPENROUTER",
-                Model = AiConfiguration.OpenRouterFreeModel,
-                Habilitada = true,
-                OpenRouterApiKey = "openrouter-test-placeholder",
-                PermiteRetencionDatos = true
-            }
-        }, CancellationToken.None);
-
-        result.Should().BeOfType<OkObjectResult>();
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "ai_model")).Valor.Should().Be(AiConfiguration.OpenRouterFreeModel);
-        (await db.Configuraciones.SingleAsync(x => x.Clave == "ai_allow_data_retention")).Valor.Should().Be("true");
-    }
-
-    [Fact]
     public async Task Update_Should_Reject_NonOfficial_Update_Check_Url()
     {
         await using var db = BuildDbContext();
@@ -487,13 +234,25 @@ public sealed class ConfiguracionControllerTests
     private static ConfiguracionController BuildController(AppDbContext db)
     {
         var userId = Guid.NewGuid();
+        var userAccess = new UserAccessService(
+            db,
+            new CacheService(new MemoryCache(new MemoryCacheOptions()), NullLogger<CacheService>.Instance),
+            Options.Create(new CachingOptions()));
         var controller = new ConfiguracionController(
             db,
             new NoOpEmailService(),
             TestAuditService.Create(db),
             NullLogger<ConfiguracionController>.Instance,
             new PlainTextSecretProtector(),
-            new SmtpTestRateLimit());
+            new SmtpTestRateLimit(),
+            new AtlasAiService(
+                db,
+                new StaticHttpClientFactory(),
+                new PlainTextSecretProtector(),
+                userAccess,
+                TestAuditService.Create(db),
+                NullLogger<AtlasAiService>.Instance),
+            userAccess);
 
         controller.ControllerContext = new ControllerContext
         {

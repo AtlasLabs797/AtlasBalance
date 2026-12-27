@@ -67,6 +67,9 @@ public interface IIntentPlanner
         string pregunta,
         DateOnly anchor,
         CancellationToken cancellationToken,
+        // V-03.04: modelo efectivo de la consulta (ya validado). Vacio = no hay
+        // llamada semantica.
+        string? modelo = null,
         Func<CancellationToken, Task<AiPseudonymMap>>? pseudonymsFactory = null,
         ConversationContext? previousContext = null,
         Func<CancellationToken, Task>? beforeSemanticDispatchAsync = null);
@@ -89,6 +92,7 @@ public interface ISemanticPlannerClient
         string pregunta,
         IReadOnlyList<string> allowedOperations,
         CancellationToken cancellationToken,
+        string? modelo = null,
         AiPseudonymMap? pseudonyms = null);
 }
 
@@ -98,6 +102,7 @@ public sealed class NullSemanticPlannerClient : ISemanticPlannerClient
         string pregunta,
         IReadOnlyList<string> allowedOperations,
         CancellationToken cancellationToken,
+        string? modelo = null,
         AiPseudonymMap? pseudonyms = null)
     {
         return Task.FromResult(new SemanticPlanResponse(null, false));
@@ -134,6 +139,7 @@ public sealed class IntentPlanner : IIntentPlanner
         string pregunta,
         DateOnly anchor,
         CancellationToken cancellationToken,
+        string? modelo = null,
         Func<CancellationToken, Task<AiPseudonymMap>>? pseudonymsFactory = null,
         ConversationContext? previousContext = null,
         Func<CancellationToken, Task>? beforeSemanticDispatchAsync = null)
@@ -238,7 +244,7 @@ public sealed class IntentPlanner : IIntentPlanner
             var pseudonyms = pseudonymsFactory is not null
                 ? await pseudonymsFactory(cancellationToken)
                 : null;
-            var semanticResponse = await _semantic.PlanToJsonAsync(texto, OperacionesPermitidas, cancellationToken, pseudonyms);
+            var semanticResponse = await _semantic.PlanToJsonAsync(texto, OperacionesPermitidas, cancellationToken, modelo, pseudonyms);
             var raw = semanticResponse.Json;
             if (string.IsNullOrWhiteSpace(raw))
             {

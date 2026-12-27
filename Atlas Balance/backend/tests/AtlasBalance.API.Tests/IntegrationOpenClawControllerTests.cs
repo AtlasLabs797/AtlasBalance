@@ -684,6 +684,130 @@ public sealed class IntegrationOpenClawControllerTests
         JsonSerializer.Serialize(objectResult.Value).Should().Contain("BAD_REQUEST");
     }
 
+    // V-03.04: por defecto los cinco endpoints de lectura devuelven seudonimos.
+    [Fact]
+    public async Task Endpoints_Should_Return_Pseudonyms_By_Default()
+    {
+        await using var db = BuildDbContext();
+        var (titular, cuenta, token) = await SeedAnonimizacionAsync(db, true);
+
+        var controller = BuildController(db, token);
+
+        foreach (var payload in await CallReadEndpointsAsync(controller, cuenta.Id))
+        {
+            payload.Should().Contain(IntegrationPseudonyms.ForTitular(titular.Id));
+            payload.Should().Contain(IntegrationPseudonyms.ForCuenta(cuenta.Id));
+            payload.Should().NotContain("Nombre Real Titular V0304");
+            payload.Should().NotContain("Nombre Real Cuenta V0304");
+        }
+    }
+
+    // V-03.04: con AnonimizarNombres=false salen los nombres reales, y el IBAN
+    // sigue sin enviarse en ningun caso.
+    [Fact]
+    public async Task Endpoints_Should_Return_Real_Names_When_Token_Does_Not_Anonymize()
+    {
+        await using var db = BuildDbContext();
+        var (_, cuenta, token) = await SeedAnonimizacionAsync(db, false);
+
+        var controller = BuildController(db, token);
+
+        foreach (var payload in await CallReadEndpointsAsync(controller, cuenta.Id))
+        {
+            payload.Should().Contain("Nombre Real Titular V0304");
+            payload.Should().Contain("Nombre Real Cuenta V0304");
+            payload.Should().NotContain(IntegrationPseudonyms.ForTitular(cuenta.TitularId));
+            payload.Should().NotContain(IntegrationPseudonyms.ForCuenta(cuenta.Id));
+            payload.Should().NotContain("ES9121000418450200051332");
+            payload.Should().NotContain("iban");
+        }
+    }
+
+    private static async Task<(Titular Titular, Cuenta Cuenta, IntegrationToken Token)> SeedAnonimizacionAsync(
+        AppDbContext db,
+        bool anonimizarNombres)
+    {
+        var titular = new Titular { Id = Guid.NewGuid(), Nombre = "Nombre Real Titular V0304", Tipo = TipoTitular.EMPRESA };
+        var cuenta = new Cuenta
+        {
+            Id = Guid.NewGuid(),
+            TitularId = titular.Id,
+            Nombre = "Nombre Real Cuenta V0304",
+            Iban = "ES9121000418450200051332",
+            Divisa = "EUR"
+        };
+        var token = new IntegrationToken
+        {
+            Id = Guid.NewGuid(),
+            Nombre = "token",
+            TokenHash = "hash",
+            PermisoLectura = true,
+            Estado = EstadoTokenIntegracion.Activo,
+            AnonimizarNombres = anonimizarNombres,
+            UsuarioCreadorId = Guid.NewGuid()
+        };
+        var extractoId = Guid.NewGuid();
+
+        db.Titulares.Add(titular);
+        db.Cuentas.Add(cuenta);
+        db.IntegrationTokens.Add(token);
+        db.IntegrationPermissions.Add(new IntegrationPermission
+        {
+            Id = Guid.NewGuid(),
+            TokenId = token.Id,
+            CuentaId = cuenta.Id,
+            AccesoTipo = "lectura"
+        });
+        db.Extractos.Add(new Extracto
+        {
+            Id = extractoId,
+            CuentaId = cuenta.Id,
+            Fecha = new DateOnly(2026, 5, 1),
+            Concepto = "Ingreso",
+            Monto = 10m,
+            Saldo = 10m,
+            FilaNumero = 1
+        });
+        db.AlertasSaldo.Add(new AlertaSaldo
+        {
+            Id = Guid.NewGuid(),
+            CuentaId = cuenta.Id,
+            SaldoMinimo = 1m,
+            Activa = true
+        });
+        db.Auditorias.Add(new Auditoria
+        {
+            Id = Guid.NewGuid(),
+            TipoAccion = "cuenta_update",
+            EntidadTipo = "CUENTAS",
+            EntidadId = cuenta.Id,
+            ValorAnterior = "10",
+            ValorNuevo = "20",
+            Timestamp = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        return (titular, cuenta, token);
+    }
+
+    // Los cinco endpoints de lectura que exponen nombres: titulares, saldos,
+    // extractos, alertas y auditoria.
+    private static async Task<List<string>> CallReadEndpointsAsync(IntegrationOpenClawController controller, Guid cuentaId)
+    {
+        var results = new List<IActionResult>
+        {
+            await controller.Titulares("full", CancellationToken.None),
+            await controller.Saldos("full", null, null, CancellationToken.None),
+            await controller.Extractos("full", cuentaId, null, null, null, 100, 1, "fecha", "asc", CancellationToken.None),
+            await controller.Alertas("full", "todos", null, CancellationToken.None),
+            await controller.Auditoria("full", cuentaId, null, null, null, "all", 100, 1, CancellationToken.None)
+        };
+
+        return results
+            .Select(x => JsonSerializer.Serialize(x.Should().BeOfType<OkObjectResult>().Subject.Value))
+            .ToList();
+    }
+
     private sealed class TiposCambioServiceStub : ITiposCambioService
     {
         public Task<decimal> ConvertAsync(decimal amount, string divisaOrigen, string divisaDestino, CancellationToken cancellationToken)

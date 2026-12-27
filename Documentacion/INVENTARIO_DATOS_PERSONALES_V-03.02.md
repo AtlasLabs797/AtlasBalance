@@ -76,6 +76,8 @@ El servidor llama a hosts externos configurados en `Program.cs` (`AddHttpClient`
 
 ### 4.1 Proveedores de IA (OpenRouter, OpenAI, MiniMax)
 
+> **V-03.04 (2026-12-27).** El destino ya no es fijo: lo decide la conexion activa de `IA_CONEXIONES` (OpenAI, ChatGPT, OpenRouter, MiniMax, Anthropic, Google, Mistral, DeepSeek, Groq, xAI o una direccion propia del administrador). La seudonimizacion y el DLP de abajo se aplican igual a todos; la exigencia de no retencion solo existe para OpenRouter. La tabla guarda ademas el correo y el identificador de la cuenta ChatGPT conectada, y las credenciales cifradas. El catalogo publico de modelos de OpenRouter se consulta sin enviar datos.
+
 - Activacion: solo si ADMIN configura clave y modelo y el usuario tiene `USUARIOS.puede_usar_ia`. Endpoint de uso: `POST /api/ia/chat` (`IaController`, `[Authorize]`).
 - Hosts: `openrouter.ai`, `api.openai.com`, `api.minimax.io` (`Program.cs:289-319`, `AtlasAiService.ProviderHostName`).
 - Que sale: la pregunta del usuario y un contexto financiero (resumen de periodo, saldos, y hasta N movimientos relevantes con fecha, titular, cuenta, divisa, importe, saldo y concepto; cada texto recortado a 180 caracteres) (`AtlasAiService.BuildFinancialContextAsync`, `SanitizeContextText`).
@@ -117,9 +119,10 @@ El servidor llama a hosts externos configurados en `Program.cs` (`AddHttpClient`
 
 - Hosts `api.github.com` y `github.com` (`ActualizacionService.cs`, validacion de host en lineas 323, 463). Se envia `User-Agent: AtlasBalance/<version>` y, si esta configurado, `github_update_token` como Bearer. No salen datos de usuarios ni financieros; GitHub ve la IP publica del servidor y la version instalada.
 
-### 4.7 Integracion externa OpenClaw (cliente de confianza, no es un servidor de terceros hosteado por Atlas)
+### 4.7 Integracion externa Agent Harness, antes OpenClaw (cliente de confianza, no es un servidor de terceros hosteado por Atlas)
 
 - Endpoints `api/integration/openclaw/*` (`IntegrationOpenClawController.cs`), autenticados con bearer token (`INTEGRATION_TOKENS`, guardado como hash).
+- **V-03.04:** la seudonimizacion se decide por token (`INTEGRATION_TOKENS.anonimizar_nombres`, activada por defecto). Desactivada, salen los nombres reales de titular y cuenta; el IBAN y el numero de cuenta siguen sin salir.
 - Nombres de titular y cuenta se devuelven como seudonimos opacos `TITULAR-xxxxxxxx` y `CUENTA-xxxxxxxx` derivados del GUID (`API/Services/IntegrationPseudonyms.cs`); el GUID completo viaja igualmente en `id`, y existe `POST /api/integration/openclaw/resolver-nombres` para resolverlos bajo demanda con el scope del token.
 - Salen sin seudonimizar: `concepto` y `comentarios` de cada extracto (`IntegrationOpenClawController.cs:332-345`, con comentario explicito del propio codigo). Los IBAN no aparecen en esos endpoints.
 - **Alcances por defecto (corregido 2026-11-16, S-24):** los tokens nuevos ya no reciben por defecto el alcance `vencimientos` (que no abria ninguna direccion) ni el alcance `auditoria` (que devuelve el valor anterior y el nuevo de los movimientos modificados). `auditoria` sigue siendo concedible de forma explicita, y `vencimientos` deja de ser concedible. Los tokens ya existentes no se modifican. La vigencia maxima de un token es de 365 dias (S-23) y el limite de 100 req/min se aplica antes del chequeo de alcance (S-22), de modo que el sondeo de rutas consume cuota.

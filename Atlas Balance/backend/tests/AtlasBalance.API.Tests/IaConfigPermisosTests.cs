@@ -82,9 +82,6 @@ public class IaConfigPermisosTests
                      "porcentaje_aviso_presupuesto",
                      "input_cost_per_million_tokens_eur",
                      "output_cost_per_million_tokens_eur",
-                     "openrouter_api_key_configurada",
-                     "openai_api_key_configurada",
-                     "minimax_api_key_configurada",
                      "max_input_tokens",
                      "max_output_tokens",
                      "max_context_rows"
@@ -112,13 +109,52 @@ public class IaConfigPermisosTests
         root.GetProperty("configurada").GetBoolean().Should().BeTrue();
         root.GetProperty("mensaje_estado").GetString().Should().Be("IA configurada.");
         root.GetProperty("permite_retencion_datos").GetBoolean().Should().BeFalse();
-        root.GetProperty("modelos_permitidos").GetArrayLength().Should().Be(1);
-        root.GetProperty("thinking_modes").GetArrayLength().Should().BeGreaterThan(0);
+        root.GetProperty("modelos").GetArrayLength().Should().Be(1);
+        root.GetProperty("modelos")[0].GetProperty("id").GetString().Should().Be(AiConfiguration.OpenRouterAutoModel);
+        root.GetProperty("modelos")[0].GetProperty("gratuito").GetBoolean().Should().BeFalse();
         root.GetProperty("presupuesto_mensual_usuario_eur").GetDecimal().Should().Be(5m);
         root.GetProperty("coste_mes_usuario_estimado_eur").GetDecimal().Should().Be(0.25m);
         root.GetProperty("requests_mes_usuario").GetInt32().Should().Be(4);
         root.GetProperty("tokens_entrada_mes_usuario").GetInt64().Should().Be(120);
         root.GetProperty("tokens_salida_mes_usuario").GetInt64().Should().Be(30);
+    }
+
+    // V-03.04: un usuario que no es ADMIN recibe los modelos que puede elegir
+    // junto a la caja del chat, pero ni los campos globales, ni la credencial,
+    // ni el email de la cuenta conectada.
+    [Fact]
+    public async Task GetConfigAsync_Sin_Admin_Incluye_Modelos_Y_No_Filtra_Credenciales_Ni_Email()
+    {
+        await using var db = BuildDbContext();
+        var userId = await SeedAsync(db, puedeUsarIa: true);
+        // Solo puede haber una conexion activa: se desactiva la de la siembra.
+        foreach (var existente in await db.IaConexiones.ToListAsync())
+        {
+            existente.Activa = false;
+        }
+
+        IaConexionTestSeed.Agregar(
+            db,
+            "CHATGPT",
+            "gpt-5",
+            apiKey: "sk-secreta-chatgpt",
+            activa: true,
+            nombre: "ChatGPT (admin@chatgpt.local)",
+            cuentaEmail: "admin@chatgpt.local");
+        await db.SaveChangesAsync();
+
+        var response = await BuildSut(db).GetConfigAsync(EmpleadoScope(userId), CancellationToken.None);
+        var json = JsonSerializer.Serialize(response, ApiJsonOptions);
+
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+        root.GetProperty("modelos").GetArrayLength().Should().Be(1);
+        root.GetProperty("modelos")[0].GetProperty("id").GetString().Should().Be("gpt-5");
+        root.TryGetProperty("conexion_nombre", out _).Should().BeFalse();
+        root.TryGetProperty("presupuesto_mensual_eur", out _).Should().BeFalse();
+
+        json.Should().NotContain("admin@chatgpt.local");
+        json.Should().NotContain("sk-secreta-chatgpt");
     }
 
     [Fact]
@@ -188,9 +224,6 @@ public class IaConfigPermisosTests
         });
         db.Configuraciones.AddRange(
             new Configuracion { Clave = "ai_enabled", Valor = "true", Tipo = "bool", Descripcion = "IA habilitada" },
-            new Configuracion { Clave = "ai_provider", Valor = "OPENROUTER", Tipo = "string", Descripcion = "Proveedor IA" },
-            new Configuracion { Clave = "ai_model", Valor = AiConfiguration.OpenRouterAutoModel, Tipo = "string", Descripcion = "Modelo IA" },
-            new Configuracion { Clave = "openrouter_api_key", Valor = "test-key", Tipo = "secret", Descripcion = "API key" },
             new Configuracion { Clave = "ai_monthly_budget_eur", Valor = "25", Tipo = "decimal", Descripcion = "Presupuesto mensual" },
             new Configuracion { Clave = "ai_user_monthly_budget_eur", Valor = "5", Tipo = "decimal", Descripcion = "Presupuesto mensual usuario" },
             new Configuracion { Clave = "ai_total_budget_eur", Valor = "100", Tipo = "decimal", Descripcion = "Presupuesto total" },
@@ -199,6 +232,8 @@ public class IaConfigPermisosTests
             new Configuracion { Clave = "ai_usage_total_cost_eur", Valor = "7", Tipo = "decimal", Descripcion = "Coste total" },
             new Configuracion { Clave = "ai_input_cost_per_1m_tokens_eur", Valor = "1", Tipo = "decimal", Descripcion = "Coste entrada" },
             new Configuracion { Clave = "ai_output_cost_per_1m_tokens_eur", Valor = "2", Tipo = "decimal", Descripcion = "Coste salida" });
+        // V-03.04: la conexion efectiva sustituye a ai_provider/ai_model y a la clave.
+        IaConexionTestSeed.Agregar(db, "OPENROUTER", AiConfiguration.OpenRouterAutoModel);
         await db.SaveChangesAsync();
         return userId;
     }

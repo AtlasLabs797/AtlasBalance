@@ -1,4 +1,5 @@
-import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUp,
   Check,
@@ -15,13 +16,15 @@ import { IconAiFace, type AiFaceState } from '@/components/Icons';
 import { AiMessageContent } from '@/components/ia/AiMessageContent';
 import { useAuthStore } from '@/stores/authStore';
 import { useAiChatStore, type ChatMessage } from '@/stores/aiChatStore';
+import type { IaConfigModelo } from '@/types';
 import {
-  getAiModelLabel,
-  getThinkingModeOptions,
-  normalizeAiModel,
-  normalizeAiProvider,
+  etiquetaCortaNivelPensamiento,
+  etiquetaModelo,
+  filtrarModelos,
+  resolveActiveModel,
   type ThinkingMode,
 } from '@/utils/aiModels';
+import { etiquetaNivelPensamiento, opcionesNivelPensamiento } from '@/utils/iaConexiones';
 
 interface AiChatPanelProps {
   compact?: boolean;
@@ -45,6 +48,9 @@ const SUGGESTED_PROMPTS = [
 ];
 const COMPACT_SUGGESTED_PROMPTS = ['¿Qué cuenta baja del umbral?', 'Resumen de agosto'];
 const MAX_PROMPT_LENGTH = 500;
+// V-03.04: a partir de este numero de modelos el desplegable muestra un
+// buscador (OpenRouter puede publicar varios cientos).
+const MODEL_SEARCH_THRESHOLD = 8;
 
 function formatMessageTime(timestamp: number) {
   const date = new Date(timestamp);
@@ -54,26 +60,7 @@ function formatMessageTime(timestamp: number) {
 }
 
 function humanizeThinkingMode(value: string | null | undefined) {
-  switch (value) {
-    case 'low':
-      return 'Esfuerzo bajo';
-    case 'medium':
-      return 'Esfuerzo medio';
-    case 'high':
-      return 'Esfuerzo alto';
-    case 'xhigh':
-      return 'Esfuerzo muy alto';
-    case 'max':
-      return 'Esfuerzo máximo';
-    case 'on':
-      return 'Pensamiento activado';
-    case 'off':
-      return 'Pensamiento desactivado';
-    case 'auto':
-      return 'Esfuerzo automático';
-    default:
-      return 'Esfuerzo automático';
-  }
+  return etiquetaNivelPensamiento(value);
 }
 
 interface AiMenuProps {
@@ -100,22 +87,26 @@ function AiMenu({ value, options, onChange, icon: MenuIcon, ariaLabel, buttonLab
         setOpen(false);
       }
     };
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-      }
-    };
 
     document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [open]);
 
   return (
-    <div ref={rootRef} className="ai-chat-tool-menu">
+    <div
+      ref={rootRef}
+      className="ai-chat-tool-menu"
+      onKeyDown={(event) => {
+        // Escape cierra el desplegable y no el chat entero.
+        if (event.key === 'Escape' && open) {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
       <button
         type="button"
         className="ai-chat-tool"
@@ -153,6 +144,298 @@ function AiMenu({ value, options, onChange, icon: MenuIcon, ariaLabel, buttonLab
   );
 }
 
+interface AiModelPickerProps {
+  models: IaConfigModelo[];
+  value: string;
+  label: string;
+  onChange: (id: string) => void;
+  disabled?: boolean;
+}
+
+interface PopoverPosition {
+  left: number;
+  width: number;
+  maxHeight: number;
+  top?: number;
+  bottom?: number;
+}
+
+// V-03.04: desplegable de modelos. Siempre visible en el pie de la caja de
+// texto, con scroll y buscador cuando hay muchos. Se pinta en un portal para
+// que no quede cortado dentro del chat flotante ni se salga en movil.
+function AiModelPicker({ models, value, label, onChange, disabled = false }: AiModelPickerProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [position, setPosition] = useState<PopoverPosition | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const listId = useId();
+
+  const showSearch = models.length > MODEL_SEARCH_THRESHOLD;
+  const filtered = useMemo(() => filtrarModelos(models, query), [models, query]);
+
+  const updatePosition = useCallback(() => {
+    const button = buttonRef.current;
+    if (!button) {
+      return;
+    }
+
+    const rect = button.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const width = Math.min(320, viewportWidth - 16);
+    const left = Math.max(8, Math.min(rect.left, viewportWidth - width - 8));
+    const spaceAbove = rect.top - 16;
+    const spaceBelow = viewportHeight - rect.bottom - 16;
+    // El compositor esta abajo del todo: se abre hacia arriba si cabe.
+    const placeAbove = spaceAbove > spaceBelow;
+    setPosition({
+      left,
+      width,
+      maxHeight: Math.max(160, Math.min(360, placeAbove ? spaceAbove : spaceBelow)),
+      ...(placeAbove ? { bottom: viewportHeight - rect.top + 8 } : { top: rect.bottom + 8 }),
+    });
+  }, []);
+
+  const close = useCallback((restoreFocus: boolean) => {
+    setOpen(false);
+    setQuery('');
+    setActiveIndex(0);
+    if (restoreFocus) {
+      buttonRef.current?.focus();
+    }
+  }, []);
+
+  const openMenu = () => {
+    if (disabled) {
+      return;
+    }
+
+    const selectedIndex = models.findIndex((model) => model.id === value);
+    setQuery('');
+    setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
+    updatePosition();
+    setOpen(true);
+  };
+
+  const select = (id: string) => {
+    onChange(id);
+    close(true);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+
+    updatePosition();
+    const handleViewportChange = (event: Event) => {
+      // El scroll de la propia lista no mueve el boton: no hay que recolocar.
+      const target = event.target;
+      if (target instanceof Node && dialogRef.current?.contains(target)) {
+        return;
+      }
+      updatePosition();
+    };
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [open, updatePosition]);
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (buttonRef.current?.contains(target) || dialogRef.current?.contains(target)) {
+        return;
+      }
+      close(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [close, open]);
+
+  // Foco automatico al abrir: al buscador si existe; si no, a la lista.
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    if (showSearch) {
+      searchRef.current?.focus();
+    } else {
+      listRef.current?.focus();
+    }
+  }, [open, showSearch]);
+
+  useEffect(() => {
+    setActiveIndex((current) => (filtered.length === 0 ? -1 : Math.min(current, filtered.length - 1)));
+  }, [filtered.length]);
+
+  useEffect(() => {
+    if (!open || activeIndex < 0) {
+      return;
+    }
+
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`)
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, filtered, open]);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (filtered.length === 0) {
+        return;
+      }
+      setActiveIndex((current) => {
+        const next = current + (event.key === 'ArrowDown' ? 1 : -1);
+        if (next < 0) {
+          return filtered.length - 1;
+        }
+        return next >= filtered.length ? 0 : next;
+      });
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const option = filtered[activeIndex];
+      if (option) {
+        select(option.id);
+      }
+    }
+  };
+
+  const activeOptionId = activeIndex >= 0 ? `${listId}-option-${activeIndex}` : undefined;
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="ai-chat-tool ai-chat-tool--model"
+        aria-label="Modelo de IA"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={label}
+        disabled={disabled}
+        onClick={() => (open ? close(false) : openMenu())}
+        onKeyDown={(event) => {
+          // Si el foco sigue en el boton, Escape cierra el desplegable y no el chat.
+          if (event.key === 'Escape' && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            close(true);
+          }
+        }}
+      >
+        <Sparkles size={14} strokeWidth={1.8} aria-hidden="true" />
+        <span>{label}</span>
+        <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
+      </button>
+      {open && position
+        ? createPortal(
+            <div
+              ref={dialogRef}
+              className="ai-chat-model-popover"
+              role="group"
+              aria-label="Modelo de IA"
+              style={{
+                left: position.left,
+                width: position.width,
+                maxHeight: position.maxHeight,
+                top: position.top,
+                bottom: position.bottom,
+              }}
+              onKeyDown={handleKeyDown}
+            >
+              {showSearch ? (
+                <input
+                  ref={searchRef}
+                  className="ai-chat-model-search"
+                  type="text"
+                  role="combobox"
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setActiveIndex(0);
+                  }}
+                  placeholder="Buscar modelo"
+                  aria-label="Buscar modelo"
+                  aria-controls={listId}
+                  aria-activedescendant={activeOptionId}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              ) : null}
+              <div
+                ref={listRef}
+                id={listId}
+                className="ai-chat-model-list"
+                role="listbox"
+                aria-label="Modelos disponibles"
+                tabIndex={showSearch ? undefined : -1}
+                aria-activedescendant={showSearch ? undefined : activeOptionId}
+              >
+                {filtered.length === 0 ? (
+                  <p className="ai-chat-model-empty" role="status">
+                    Sin resultados
+                  </p>
+                ) : (
+                  filtered.map((modelo, index) => {
+                    const nombre = modelo.nombre?.trim() || modelo.id;
+                    return (
+                      <div
+                        key={modelo.id}
+                        id={`${listId}-option-${index}`}
+                        role="option"
+                        aria-selected={modelo.id === value}
+                        data-index={index}
+                        data-active={index === activeIndex ? 'true' : undefined}
+                        className="ai-chat-model-option"
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          select(modelo.id);
+                        }}
+                        onMouseEnter={() => setActiveIndex(index)}
+                      >
+                        <span className="ai-chat-model-option-name">{etiquetaModelo(modelo)}</span>
+                        {modelo.id !== nombre ? <span className="ai-chat-model-option-id">{modelo.id}</span> : null}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
+
 function getUserInitials(name: string | null | undefined) {
   const source = name?.trim() || '';
   if (!source) {
@@ -165,31 +448,6 @@ function getUserInitials(name: string | null | undefined) {
   }
 
   return source.slice(0, 2).toUpperCase();
-}
-
-function getThinkingControlLabel(value: string, label: string) {
-  switch (value) {
-    case 'auto':
-      return 'Auto';
-    case 'low':
-      return 'Bajo';
-    case 'medium':
-      return 'Medio';
-    case 'high':
-      return 'Alto';
-    default:
-      return label;
-  }
-}
-
-function getModelControlLabel(value: string, label: string) {
-  if (value === 'openrouter/auto') {
-    return 'Auto';
-  }
-  if (value.endsWith(':free')) {
-    return 'Gratis';
-  }
-  return label;
 }
 
 export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
@@ -220,46 +478,24 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
   const disabledReason = config?.mensaje_estado || 'Falta configurar la IA en Ajustes.';
   const accessBlocked = Boolean(config && (!config.habilitada || !config.usuario_puede_usar));
   const canAsk = configured && !accessBlocked;
-  const configProvider = config?.provider;
-  const configModel = config?.model;
-  const selectedProvider = normalizeAiProvider(configProvider);
-  const activeModel = normalizeAiModel(selectedProvider, selectedModel || configModel);
-  const activeModelLabel = getAiModelLabel(selectedProvider, activeModel);
+
+  // V-03.04: el modelo se elige aqui, entre todos los que detecta la conexion
+  // activa. Sin modelo activo no se puede preguntar.
+  const models = useMemo(() => config?.modelos ?? [], [config?.modelos]);
+  const activeModel = resolveActiveModel(selectedModel, config?.model, models);
+  const activeModelo = models.find((model) => model.id === activeModel);
+  const activeModelLabel = activeModelo
+    ? activeModelo.nombre?.trim() || activeModelo.id
+    : activeModel || 'Elige un modelo';
+  const hasModel = Boolean(activeModel);
+
+  // El esfuerzo ofrece "auto" mas los niveles que informa el modelo elegido.
+  const thinkingModeOptions = useMemo(() => opcionesNivelPensamiento(activeModelo), [activeModelo]);
+
   const userInitials = useMemo(
     () => getUserInitials(usuario?.nombre_completo || usuario?.email),
     [usuario?.email, usuario?.nombre_completo],
   );
-
-  // P4 V-03.01: el usuario solo puede elegir entre los modelos que el backend
-  // autoriza para su configuracion (el configurado por el admin, mas los
-  // gratuitos de OpenRouter si esta permitido) — no el catalogo completo del
-  // provider. Si el backend no envia la lista (version anterior), el
-  // fallback es mostrar solo el modelo configurado.
-  const allowedModels = config?.modelos_permitidos;
-  const modelOptions = useMemo(() => {
-    const allowed = allowedModels && allowedModels.length > 0
-      ? allowedModels
-      : configModel
-        ? [configModel]
-        : [];
-    const options = allowed.map((value) => ({ value, label: getAiModelLabel(selectedProvider, value) }));
-    return options.some((option) => option.value === activeModel)
-      ? options
-      : [{ value: activeModel, label: activeModelLabel }, ...options];
-  }, [activeModel, activeModelLabel, allowedModels, configModel, selectedProvider]);
-
-  // V-02.09 (Fase UI): el backend publica los modos de pensamiento del provider;
-  // si no llega la lista usamos el fallback local en `getThinkingModeOptions`.
-  const thinkingModeOptions = useMemo(() => {
-    if (selectedProvider === 'MINIMAX' && activeModel === 'MiniMax-M3.1-Flash') {
-      return getThinkingModeOptions(selectedProvider, activeModel);
-    }
-    const backend = config?.thinking_modes ?? [];
-    if (backend.length === 0) {
-      return getThinkingModeOptions(selectedProvider);
-    }
-    return backend.map((option) => ({ value: option.value, label: option.label }));
-  }, [activeModel, config?.thinking_modes, selectedProvider]);
 
   useEffect(() => {
     void ensureConfig();
@@ -284,14 +520,7 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
     element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
   }, [input]);
 
-  // V-02.09 (Fase UI): si el provider actual no admite el thinking_mode
-  // seleccionado, degradamos a auto para no enviar valores no soportados.
-  useEffect(() => {
-    const allowed = thinkingModeOptions.map((option) => option.value);
-    if (!allowed.includes(thinkingMode)) {
-      setThinkingMode('auto');
-    }
-  }, [thinkingModeOptions, thinkingMode, setThinkingMode]);
+  const canSend = canAsk && !loading && hasModel;
 
   const handleQuickAsk = (prompt: string) => {
     void useAiChatStore.getState().ask(prompt);
@@ -300,7 +529,7 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const prompt = input.trim();
-    if (!prompt) {
+    if (!prompt || !canSend) {
       return;
     }
     setInput('');
@@ -321,7 +550,7 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
 
     event.preventDefault();
     const prompt = input.trim();
-    if (!prompt) {
+    if (!prompt || !canSend) {
       return;
     }
     setInput('');
@@ -330,8 +559,6 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
 
   const showReset = messages.length > 0;
   const faceState: AiFaceState = loading ? 'thinking' : input.trim() ? 'listening' : 'idle';
-  const selectedThinkingLabel = thinkingModeOptions.find((option) => option.value === thinkingMode)?.label
-    || humanizeThinkingMode(thinkingMode);
   const suggestedPrompts = compact ? COMPACT_SUGGESTED_PROMPTS : SUGGESTED_PROMPTS;
 
   return (
@@ -409,7 +636,7 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
                 ) : null}
                 <div className="ai-chat-suggestions">
                   {suggestedPrompts.map((prompt) => (
-                    <button type="button" key={prompt} onClick={() => handleQuickAsk(prompt)} disabled={!canAsk || loading}>
+                    <button type="button" key={prompt} onClick={() => handleQuickAsk(prompt)} disabled={!canSend}>
                       {prompt}
                     </button>
                   ))}
@@ -417,7 +644,7 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
               </div>
             ) : (
               messages.map((message, index) =>
-                renderMessage(message, index, messages, activeModelLabel, loading, userInitials),
+                renderMessage(message, index, messages, activeModel, loading, userInitials),
               )
             )}
             {loading ? (
@@ -440,7 +667,7 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
             <div className="ai-chat-error" role="alert">
               <p>{error}</p>
               {lastFailedPrompt ? (
-                <button type="button" className="button-secondary" onClick={() => handleQuickAsk(lastFailedPrompt)} disabled={loading}>
+                <button type="button" className="button-secondary" onClick={() => handleQuickAsk(lastFailedPrompt)} disabled={!canSend}>
                   Reintentar última pregunta
                 </button>
               ) : null}
@@ -449,6 +676,11 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
 
           <form className="ai-chat-composer" onSubmit={submit}>
             <div className="ai-chat-composer-box">
+              {hasModel ? null : (
+                <p className="ai-chat-composer-aviso" role="status">
+                  Elige un modelo para empezar.
+                </p>
+              )}
               <label className="sr-only" htmlFor={compact ? 'ai-chat-floating-question' : 'ai-chat-page-question'}>
                 Pregunta para la IA financiera
               </label>
@@ -466,16 +698,15 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
               />
               <div className="ai-chat-composer-footer">
                 <div className="ai-chat-composer-footer-left">
-                  {modelOptions.length > 1 ? (
-                    <AiMenu
-                      value={activeModel}
-                      options={modelOptions}
-                      onChange={setSelectedModel}
-                      icon={Sparkles}
-                      ariaLabel="Modelo de IA"
-                      buttonLabel={getModelControlLabel(activeModel, activeModelLabel)}
-                      disabled={!canAsk || loading}
-                    />
+                  <AiModelPicker
+                    models={models}
+                    value={activeModel}
+                    label={activeModelLabel}
+                    onChange={setSelectedModel}
+                    disabled={!canAsk || loading}
+                  />
+                  {config?.usa_plan_chatgpt ? (
+                    <span className="import-muted">Plan de ChatGPT conectado</span>
                   ) : null}
                   <AiMenu
                     value={thinkingMode}
@@ -483,14 +714,14 @@ export function AiChatPanel({ compact = false, onClose }: AiChatPanelProps) {
                     onChange={(value) => setThinkingMode(value as ThinkingMode)}
                     icon={Gauge}
                     ariaLabel="Modo de pensamiento"
-                    buttonLabel={getThinkingControlLabel(thinkingMode, selectedThinkingLabel)}
+                    buttonLabel={etiquetaCortaNivelPensamiento(thinkingMode)}
                     disabled={!canAsk || loading}
                   />
                 </div>
                 <button
                   type="submit"
                   className={`ai-chat-composer-send${loading ? ' ai-chat-composer-send--loading' : ''}`}
-                  disabled={!canAsk || loading || !input.trim()}
+                  disabled={!canSend || !input.trim()}
                   aria-label="Enviar pregunta a IA"
                   title="Enviar"
                 >
@@ -510,7 +741,7 @@ function renderMessage(
   message: ChatMessage,
   index: number,
   messages: ChatMessage[],
-  activeModelLabel: string,
+  activeModel: string,
   loading: boolean,
   userInitials: string,
 ) {
@@ -574,7 +805,7 @@ function renderMessage(
                       <button
                         type="button"
                         onClick={() => useAiChatStore.getState().ask(opcion.etiqueta)}
-                        disabled={loading}
+                        disabled={loading || !activeModel}
                       >
                         {opcion.etiqueta}
                       </button>
@@ -629,7 +860,7 @@ function renderMessage(
               <span>{formatMessageTime(message.timestamp)}</span>
               <span aria-hidden="true">·</span>
               <span className="ai-chat-message-meta-model">
-                {message.meta?.model ?? activeModelLabel}
+                {message.meta?.model ?? activeModel}
               </span>
               {message.meta?.thinkingModeAplicado && message.meta.thinkingModeAplicado !== 'auto' ? (
                 <>

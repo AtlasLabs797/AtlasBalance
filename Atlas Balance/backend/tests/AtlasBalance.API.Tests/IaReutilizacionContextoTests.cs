@@ -67,11 +67,9 @@ public sealed class IaReutilizacionContextoTests
             });
             await UpsertConfigAsync(setup,
                 ("ai_enabled", "true", "bool"),
-                ("ai_provider", "OPENROUTER", "string"),
-                ("ai_model", AtlasBalance.API.Constants.AiConfiguration.OpenRouterAutoModel, "string"),
-                ("openrouter_api_key", "test-key", "secret"),
                 ("ai_max_output_tokens", "100", "int"),
                 ("ai_max_context_rows", "10", "int"));
+            IaConexionTestSeed.Agregar(setup, "OPENROUTER", AtlasBalance.API.Constants.AiConfiguration.OpenRouterAutoModel);
             var titularId = Guid.NewGuid();
             setup.Titulares.Add(new Titular { Id = titularId, Nombre = "Atlas Labs", Tipo = TipoTitular.EMPRESA });
             var cuentaId = Guid.NewGuid();

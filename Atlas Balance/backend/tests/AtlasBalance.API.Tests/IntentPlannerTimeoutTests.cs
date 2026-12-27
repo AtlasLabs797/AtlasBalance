@@ -23,6 +23,7 @@ public class IntentPlannerTimeoutTests
             string pregunta,
             IReadOnlyList<string> allowedOperations,
             CancellationToken cancellationToken,
+            string? modelo = null,
             AiPseudonymMap? pseudonyms = null)
         {
             throw _excepcion();

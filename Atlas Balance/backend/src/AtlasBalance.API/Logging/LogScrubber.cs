@@ -16,9 +16,62 @@ internal static class LogScrubber
             return null;
         }
 
-        var sanitized = NeutralizeControlChars(value);
+        var sanitized = RedactSecrets(NeutralizeControlChars(value));
 
         return sanitized.Length > MaxLength ? sanitized[..MaxLength] : sanitized;
+    }
+
+    /// <summary>
+    /// V-03.04: redaccion por FORMA de credencial (Bearer, claves de proveedor,
+    /// JWT) y de los parametros OAuth de una URL. No depende de la palabra clave
+    /// vecina, que es lo que falla cuando el valor no va pegado a ella.
+    /// </summary>
+    public static string RedactSecrets(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return value;
+        }
+
+        try
+        {
+            var redacted = Regex.Replace(
+                value,
+                @"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+",
+                "Bearer [REDACTED]",
+                RegexOptions.CultureInvariant,
+                RegexTimeout);
+
+            redacted = Regex.Replace(
+                redacted,
+                @"\b(?:sk-ant-|sk-proj-|sk-or-v1-|sk-|gsk_|xai-|AIza)[A-Za-z0-9_-]{8,}",
+                "[REDACTED]",
+                RegexOptions.CultureInvariant,
+                RegexTimeout);
+
+            // JWT: tres bloques base64url separados por puntos.
+            redacted = Regex.Replace(
+                redacted,
+                @"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*)?",
+                "[REDACTED]",
+                RegexOptions.CultureInvariant,
+                RegexTimeout);
+
+            // Parametros OAuth de una URL: el valor puede ser un code o un token.
+            redacted = Regex.Replace(
+                redacted,
+                @"(?i)\b(code|state|id_token_hint|access_token|refresh_token)=[^&\s""']+",
+                "$1=[REDACTED]",
+                RegexOptions.CultureInvariant,
+                RegexTimeout);
+
+            return redacted;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // Fallo cerrado: si la redaccion expira no se devuelve el valor original.
+            return "[REDACTED: timeout de redaccion]";
+        }
     }
 
     /// <summary>

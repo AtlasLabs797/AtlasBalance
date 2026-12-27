@@ -1,3 +1,18 @@
+# 2026-12-27 - V-03.04 - Conexiones de IA, modelo en el chat y Agent Harness
+
+- Trabajo: peticion del usuario. MiniMax escribio la mayor parte del codigo por encargos; Claude definio el contrato y el esquema, reviso los diffs, corrigio y probo.
+  1. IA: entrar con ChatGPT (OAuth oficial de OpenAI) o anadir la clave API de nueve proveedores o de cualquier servicio compatible con OpenAI. Se detectan los modelos y sus niveles de pensamiento.
+  2. Lista de conexiones para usar, actualizar modelos, volver a autenticar y eliminar.
+  3. Por decision del usuario, la conexion es unica para toda la aplicacion y cada consulta elige modelo y esfuerzo en la caja del chat. Sustituye a la regla P4 (solo el modelo configurado).
+  4. "OpenClaw" pasa a "Agent Harness" en lo visible. La anonimizacion de nombres se activa o quita en cada token.
+- Archivos: backend `Services/IaConexiones/` (nuevo), `Controllers/IaConexionesController` (nuevo), `Migrations/20261227173612_AddIaConexionesYAnonimizacionToken` (nuevo), `AtlasAiService`, `IaPlanner/`, `ConfiguracionController`, `IaController`, `IntegracionesController`, `IntegrationOpenClawController`, `IntegrationAuthMiddleware`, `LogScrubber`, `SeedData` y pruebas; frontend `components/ia/`, `components/integraciones/`, `stores/aiChatStore.ts`, `utils/` (`aiModels`, `iaConexiones`, `sessionScope`), `pages/ConfiguracionPage.tsx`, estilos, `e2e/visual/`; `scripts/purge-delivery-data.sql`; `SPEC.md`, `DOCUMENTACION_USUARIO.md`, inventario de datos personales y `README.md`.
+- Verificacion:
+  - `AtlasBalance.API.Tests` 1646 correctas, 0 fallos y 1 omitida (el benchmark, optativo), con PostgreSQL en Docker. Despues se corrigio el nombre JSON `usa_plan_chatgpt` y se anadieron pruebas: se repitieron las 262 de IA, integracion y validacion, 0 fallos. `AtlasBalance.Caching.Tests` 13/13.
+  - Frontend: lint, `test:unit` 376/376 y build OK. `e2e/visual` 71 correctas y 1 omitida que ya lo estaba, con API simulada.
+  - Nombres JSON de servidor y pantalla contrastados a mano; `El_Json_De_Ia_Usa_Los_Nombres_Que_Lee_El_Frontend` fija los principales.
+- Decisiones visuales: el desplegable de modelos se abre hacia arriba, con buscador a partir de 9 modelos, y no se corta en el chat flotante ni en 390 px. En Configuracion quedan solo las conexiones, con sus modelos plegados.
+- Pendientes: sin prueba con una cuenta de ChatGPT ni con claves reales. El coste estimado usa un precio por token unico para todos los modelos (`REGISTRO_BUGS.md`).
+
 # 2026-12-27 - V-03.04 - Rendimiento de consultas, dashboard e importacion
 
 - Trabajo: peticion del usuario (ir unas 10 veces mas rapido). Se midio antes de tocar nada. MiniMax escribio el benchmark, los cambios de dashboard, alertas, integracion, importacion y frontend; Claude hizo la RLS, el insertado en bloque y el listado, reviso cada diff, reescribio las consultas de ultimo saldo y repuso el guardado por bloques de la importacion, que una prueba detecto.

@@ -8,6 +8,10 @@ version anterior instalada.
 
 ## Novedades de uso (V-03.04)
 
+- **IA: conecta el proveedor que quieras.** En «Configuracion > Revision + IA > Conexiones de IA» puedes entrar con tu cuenta de ChatGPT o anadir la clave API de OpenAI, OpenRouter, MiniMax, Anthropic, Google Gemini, Mistral, DeepSeek, Groq, xAI u otro servicio compatible con OpenAI. Atlas Balance detecta sus modelos y los niveles de pensamiento. En la misma lista cambias la clave, vuelves a entrar o eliminas la conexion.
+- **IA: el modelo y el esfuerzo se eligen en el chat.** Los dos botones estan debajo de donde escribes. La conexion es una sola para toda la aplicacion.
+- **OpenClaw pasa a llamarse Agent Harness.** Solo cambia el nombre en pantalla: los tokens y las direcciones que ya usas siguen funcionando.
+- **Agent Harness: tu decides si los nombres van anonimizados.** Se elige en cada token, al crearlo o despues. Los tokens que ya existian siguen anonimizados.
 - **La aplicacion va mas rapida, sobre todo si no eres administrador.** Movimientos, dashboard, revision e importaciones tardan mucho menos. Al cambiar de pagina, la tabla mantiene las filas anteriores hasta que llegan las nuevas; durante ese momento no se pueden editar.
 - **Importar y confirmar son ahora dos permisos separados.** Con «Importar extractos» preparas la importacion; con «Confirmar importaciones» (antes «Aprobar importaciones») haces que los movimientos entren en la cuenta. Con las dos casillas puedes hacer todo. Al actualizar, revisa en Usuarios a quien solo tenga «Importar extractos»: ya no podra confirmar.
 - **Importacion: nueva pestana «Pendientes».** Quien puede confirmar ve ahi las importaciones que esperan, de todas sus cuentas. Con «Descartar» quitas las que no valen.
@@ -235,7 +239,7 @@ Con teclado, la tabla de Extractos permite moverse por celdas con flechas, Home/
   ni alterar saldos.
 - **Caducidad de tokens en tu hora local.** La fecha de expiracion que eliges para un token
   se interpreta como el final de ese dia en tu zona horaria.
-- **Integracion OpenClaw.** Hoy es de solo lectura; el permiso de escritura de un token no
+- **Integracion Agent Harness.** Hoy es de solo lectura; el permiso de escritura de un token no
   habilita ninguna operacion todavia (se indica en la pantalla de creacion de tokens).
 
 ## Acceso con Google Authenticator
@@ -312,28 +316,40 @@ Desde la misma pantalla puedes:
 
 Aviso importante: las copias en Drive dependen de la clave local `backup_cloud_encryption_key`. Si pierdes esa clave o reinstalas sin conservar la configuracion protegida, los `.enc` de Drive no se podran descifrar. Drive sera almacenamiento, no magia.
 
-## IA y modelos OpenRouter
+## Conexiones de IA
 
-En `Configuracion > Revision e IA`, OpenRouter usa `openrouter/auto` como
-modelo predeterminado desde `V-03.01` (correcciones del 2026-09-25). Ese
-modelo exige retencion cero de datos (ZDR) al proveedor, ademas de la
-seudonimizacion del contexto financiero que ya hace Atlas Balance antes de
-enviarlo.
+En `Configuracion > Revision + IA > Conexiones de IA` un administrador ve todo lo
+que esta conectado. La conexion marcada como «En uso» es la de toda la aplicacion: solo
+puede haber una. Al usar otra, la anterior deja de usarse.
 
-Bajo el selector de proveedor hay una nueva opcion para administradores:
-**Permitir modelos gratuitos de OpenRouter**. Esta desactivada por defecto.
-Si la activas, podras guardar y usar modelos gratuitos (`openrouter/free` o
-cualquier modelo `:free`); Atlas Balance te avisa expresamente de que esos
-modelos gratuitos pueden guardar y usar para entrenamiento los datos que se
-les envian (importes, saldos y conceptos), asi que solo debes activarla si
-tu empresa lo acepta. Si tu instalacion ya tenia guardado un modelo gratuito
-de una version anterior, la aplicacion lo bloqueara hasta que un
-administrador entre a `Configuracion` y active esta opcion explicitamente.
+**Con una clave API.** Pulsa «Añadir clave API», elige el proveedor y pega la clave.
+Atlas Balance la comprueba y trae los modelos disponibles. Si tu proveedor no esta en
+la lista pero es compatible con OpenAI, elige «Otro» y escribe su direccion base.
+Las direcciones sin `https` solo se admiten en tu propia red.
 
-Guarda tu API key de OpenRouter en esa pantalla. La clave se protege en el
-backend y nunca se muestra en la interfaz ni se escribe en la auditoria.
+**Con tu cuenta de ChatGPT.** Pulsa «Continuar con ChatGPT» y sigue los pasos. Al
+aceptar, el navegador abrira una pagina que no carga: es lo esperado. Copia la
+direccion completa de esa pestaña y pegala en Atlas Balance. Si la
+pones en uso, todos los usuarios con acceso a la IA gastan ese plan. Las condiciones de
+OpenAI no permiten que otras personas usen tu cuenta: si sois varios, conecta una clave API.
 
-Si OpenRouter rechaza un modelo por saldo, privacidad, proveedor no disponible o ID inexistente, Atlas Balance muestra un error limpio. Si escribes un ID con formato invalido, el backend lo rechaza antes de llamar al proveedor.
+**Modelos y niveles de pensamiento.** «Ver modelos y niveles de pensamiento» muestra lo
+detectado. Si un modelo no informa de sus niveles, pone «Solo automatico». Con
+«Actualizar modelos» se vuelve a consultar la lista. El modelo se elige en el chat.
+
+**Si caduca o cambia la clave.** La tarjeta avisa de que hay que volver a
+autenticarse. Cambias la clave o vuelves a entrar en ChatGPT. «Eliminar» borra la credencial de Atlas Balance; para anularla del todo,
+hazlo tambien en la web del proveedor.
+
+Las claves se guardan cifradas y no se vuelven a mostrar.
+
+**Al actualizar a V-03.04** las claves que tenias pasan solas a esta lista. Pulsa
+«Actualizar modelos» en cada una para ver sus modelos y niveles.
+
+**Modelos gratuitos de OpenRouter.** La opcion **Permitir modelos gratuitos de
+OpenRouter** esta desactivada por defecto. Esos modelos pueden guardar y usar para
+entrenamiento lo que se les envia (importes, saldos y conceptos); activala solo si tu
+empresa lo acepta. El resto de consultas a OpenRouter exigen que no se guarden datos.
 
 El chat se puede abrir desde `IA` para trabajar a pantalla completa o desde la
 cara morada de la esquina inferior derecha en cualquier pantalla compatible.
@@ -416,7 +432,7 @@ Antes de publicar o entregar una base local, ejecuta la purga de entrega desde l
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Purge-DeliveryData.ps1" -ConfirmDeliveryPurge
 ```
 
-Esto borra usuarios, titulares, cuentas, extractos, tokens, auditorias, backups/exportaciones registradas y consumo IA. Tambien deja vacias las claves SMTP, OpenRouter, OpenAI, MiniMax y tipos de cambio externos.
+Esto borra usuarios, titulares, cuentas, extractos, tokens, auditorias, backups/exportaciones registradas y consumo IA. Tambien elimina las conexiones de IA y deja vacias las claves SMTP y de tipos de cambio externos.
 
 No ejecutes esta purga contra una base de cliente en produccion salvo que quieras dejarla vacia. Su nombre no es decorativo.
 
@@ -665,33 +681,26 @@ Las respuestas del chat se muestran como texto legible dentro de una burbuja vio
 
 Tu pregunta aparece como burbuja a la derecha con fondo suave; la respuesta de la IA aparece a la izquierda con la hora y el modelo debajo. La cara cambia suavemente entre reposo, escritura y pensamiento; si tienes activado `prefers-reduced-motion`, no se mueve. Cuando cambia el dia entre mensajes se muestra un divisor `Hoy` / `Ayer` / `DD MMM`.
 
-El composer (la caja de texto inferior) es una tarjeta. En la fila inferior veras el **modo de pensamiento** (a la izquierda) y el modelo activo + el boton de enviar (a la derecha). El modo de pensamiento cambia la profundidad de razonamiento que pide al proveedor:
+El composer (la caja de texto inferior) es una tarjeta. En la fila inferior estan el **modelo**, el **esfuerzo** y el boton de enviar.
 
-- `OPENAI`: `Esfuerzo automatico / bajo / medio / alto` (mapeado a `reasoning_effort`).
-- `MINIMAX`: `Esfuerzo automatico / Pensamiento activado / Pensamiento desactivado` (mapeado a `thinking.type`).
-- `OPENROUTER`: solo `Esfuerzo automatico` (los modelos concretos pueden aceptar `reasoning.effort`, pero el `openrouter/auto` lo ignora).
+- **Modelo:** todos los que ofrece la conexion en uso. Si hay muchos, sale un buscador.
+- **Esfuerzo:** cuanto razona el modelo antes de responder. Solo aparecen los niveles que admite; si no se conocen, queda `Auto`. Al cambiar a un modelo que no admite el nivel elegido, vuelve a `Auto`.
 
-El modelo activo se sigue eligiendo desde `Configuracion` (no hay selector de modelo dentro del chat). En la cabecera del chat veras el chip del provider (`OpenAI` / `MiniMax` / `OpenRouter`); el boton de la flecha circular es `Nueva conversacion` (limpia los mensajes pero mantiene el modo de pensamiento elegido).
+Tu eleccion se recuerda en ese navegador hasta que cierras sesion y no cambia la de los demas. Los modelos no cuestan lo mismo y los limites de gasto de la aplicacion usan un precio por token unico: con modelos caros, el gasto real puede superar el que calcula Atlas Balance.
+
+El boton de la flecha circular es `Nueva conversacion` (limpia los mensajes y mantiene el modelo y el esfuerzo elegidos).
 
 Atlas Balance tambien filtra razonamiento interno del proveedor. No deberias ver textos como `We need to answer`, bloques `<think>`, notas de analisis ni placeholders tipo `[PERSON_NAME]`; si un dato no viene en el contexto accesible, la respuesta debe decir que no consta.
 
 Si el proveedor externo devuelve algo que Atlas Balance no puede usar, el error debe indicar una categoria tecnica corta, por ejemplo `invalid_json` o `unsupported_content`, en vez de repetir un mensaje generico de respuesta malformada.
 
-Si falla la conexion con OpenRouter, OpenAI o MiniMax, el chat muestra un error generico. El administrador puede revisar la auditoria, donde solo queda una categoria tecnica segura como `tls_certificate`, `proxy_unavailable`, `dns_resolution_failed`, `connection_refused` o `network_error`; no se muestran hostnames internos, proxy, puertos, certificados, prompt, respuesta completa ni API key.
+Si falla la conexion con el proveedor, el chat muestra un error generico. El administrador puede revisar la auditoria, donde solo queda una categoria tecnica segura como `tls_certificate`, `proxy_unavailable`, `dns_resolution_failed`, `connection_refused` o `network_error`; no se muestran hostnames internos, proxy, puertos, certificados, prompt, respuesta completa ni API key.
 
 En el chat, `Enter` envia la pregunta y `Shift+Enter` inserta una linea nueva.
 
 El chat esta limitado a Atlas Balance, funcionamiento de la app y datos financieros disponibles. Puede responder sobre gastos, ingresos, importes, montos, Seguridad Social, impuestos, comisiones, seguros, recibos, facturas, nominas, cuotas, cargos y cobros si esos datos estan en el contexto financiero accesible para tu usuario. Si preguntas por recetas, cocina, programacion, noticias, ocio, salud, asesoramiento legal externo o cualquier asunto externo, la app debe rechazar la consulta.
 
-En `Configuracion > Revision e IA` puedes activar o desactivar la IA, elegir proveedor `OpenRouter`, `OpenAI` o `MiniMax`, guardar la API key correspondiente, elegir modelo, definir limites por minuto/hora/dia, limite global, presupuesto mensual/total, coste estimado por token y limites de contexto/respuesta. Para OpenRouter gratuito, el coste por tokens del proveedor es cero, pero siguen aplicando sus limites de uso y la disponibilidad de sus modelos.
-
-Para OpenRouter, puedes dejar `Auto (gratis permitido)`. Atlas Balance guarda `openrouter/auto`, pero no usa el Auto Router abierto de OpenRouter porque puede chocar con las restricciones de modelos de tu cuenta. En su lugar, usa fallback con un maximo de 3 modelos por consulta, que es el limite efectivo de OpenRouter: `Nemotron 3 Super (free)`, `Gemma 4 31B (free)` y `MiniMax M2.5 (free)`. Si quieres forzar otro modelo gratis permitido, el selector del chat y el de Configuracion tambien muestran `gpt-oss-120b (free)`, `GLM 4.5 Air (free)` y `Qwen3 Coder 480B A35B (free)`.
-
-Para MiniMax, el modelo predeterminado es `MiniMax-M3.1-Flash`; tambien estan disponibles `MiniMax-M3` y `MiniMax-M2.7`. En Configuracion > IA selecciona MiniMax o M3.1 Flash y guarda: se propone un limite de 1.000.000 de tokens de contexto, reservando los tokens de salida configurados. Las instalaciones existentes conservan su configuracion hasta guardarla. En el chat se puede elegir esfuerzo bajo, medio, alto, muy alto o maximo; automatico usa el maximo del proveedor. El razonamiento no se puede desactivar. El limite de tokens es aproximado; el numero de movimientos y el periodo de datos siguen limitados por la aplicacion. Atlas Balance llama directamente a `https://api.minimax.io/v1/chat/completions` con la clave API del servidor.
-
-Aviso serio: Atlas Balance envia a OpenRouter `zdr=true` y `data_collection=deny` en cada consulta. Si un modelo gratis no puede cumplir esa politica de privacidad, la consulta debe fallar. Eso es molesto, pero sacar finanzas a un proveedor con retencion seria peor.
-
-El chat interno usa una API key de servidor para llamar a OpenRouter, OpenAI o MiniMax.
+En `Configuracion > Revision + IA` puedes activar o desactivar la IA, gestionar las conexiones y definir limites por minuto/hora/dia, limite global, presupuesto mensual/total, coste estimado por token y limites de contexto/respuesta.
 
 Si el servidor necesita proxy corporativo para salir a internet, configuralo en `appsettings.Production.json` con `Ia:UseSystemProxy=true` o con `Ia:ProxyUrl`. Por defecto Atlas Balance no usa proxies heredados de variables de entorno para la IA, porque ya provocaron errores falsos de OpenRouter.
 
@@ -863,9 +872,11 @@ Estados disponibles: `pendiente`, `sugerida`, `conciliada`, `excepcion` y `resue
 
 Si vas con prisa y editas en caliente, ese modo separado existe para salvarte de ti mismo.
 
-## Tokens OpenClaw
+## Tokens Agent Harness
 
 Los tokens de integracion tienen expiracion por defecto de 90 dias. Tambien muestran scopes, ultimo uso, IP reciente, rotacion y revocacion.
+
+**Anonimizacion.** Con «Anonimizar nombres de titulares y cuentas» activado, el agente ve seudonimos como `CUENTA-1a2b3c4d`. Desactivado, recibe los nombres reales. Se cambia en la columna «Nombres» de la lista de tokens y queda en la auditoria. El IBAN y el numero de cuenta no se envian nunca. Los conceptos y comentarios de los movimientos se envian tal cual en los dos casos.
 
 Un token sin expiracion requiere confirmacion explicita y queda auditado. Es comodo, pero tambien es peor seguridad; usalo solo si tienes un motivo real.
 
