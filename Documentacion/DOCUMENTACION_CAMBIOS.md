@@ -1,3 +1,10 @@
+# 2026-12-28 - V-03.04 - Auditoria NuGet del PR 44
+
+- Trabajo: corregir GHSA-jhxf-6qff-p2jg en la dependencia transitiva y el runtime de Windows.
+- Archivos: `global.json`, `AtlasBalance.API.csproj`, `packages.lock.json` de la API y las dos suites de pruebas, registro de version, documentacion tecnica, incidencias y bitacora.
+- Verificacion: restauracion con `--locked-mode` y runtime 10.0.16, auditoria NuGet sin hallazgos en los cuatro proyectos.
+- Pendientes: repetir CI y publicar el paquete firmado.
+
 # 2026-12-28 - V-03.04 - Preparacion de la release
 
 - Trabajo: documentar la actualizacion desde V-03.03 y la correspondencia entre rama, etiqueta y paquete.

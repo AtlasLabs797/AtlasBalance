@@ -1,3 +1,7 @@
+## 2026-12-28 - V-03.04 - Auditoria NuGet del PR 44
+
+Los jobs de push y PR fallaron con NU1903. Microsoft.IdentityModel.Tokens 8.19.2 resolvia Microsoft.Bcl.Cryptography 10.0.2, afectado por GHSA-jhxf-6qff-p2jg. La API fija 10.0.16 y se actualizan los tres archivos de bloqueo afectados. El SDK 10.0.116 incorpora el runtime corregido. La restauracion bloqueada y la auditoria de dependencias transitivas pasaron en los cuatro proyectos.
+
 ## 2026-12-27 - V-03.04 - Conexiones de IA
 
 - **Nivel de pensamiento sin efecto o rechazado.** Causa: los niveles eran una lista fija por proveedor, no por modelo. Solucion: se leen del catalogo y se validan contra el modelo pedido.
