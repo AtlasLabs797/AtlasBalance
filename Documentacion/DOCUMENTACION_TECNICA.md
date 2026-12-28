@@ -1,3 +1,93 @@
+# 2026-12-28 - V-03.04 - Publicacion Windows x64
+
+La API fija Microsoft.Bcl.Cryptography 10.0.16 para resolver la dependencia de Microsoft.IdentityModel.Tokens. El SDK 10.0.116 de `global.json` aporta el runtime 10.0.16 para la publicacion autonoma. Ambos cambios corrigen GHSA-jhxf-6qff-p2jg.
+
+El workflow Release usa la rama `V-03.04` y la entrada `V-03-04` para generar `AtlasBalance-V-03-04-win-x64.zip` y su firma `.zip.sig`. El README del paquete documenta las acciones del administrador tras las migraciones de IA y permisos.
+
+# 2026-12-27 - V-03.04 - Conexiones de IA y Agent Harness
+
+- **Conexion unica:** `IA_CONEXIONES` admite varias filas y una sola activa (indice unico parcial). `IaConexionService.ResolverAsync` la devuelve con su catalogo; `ModelosElegibles` quita los gratuitos de OpenRouter si no esta autorizada la retencion.
+- **Modelo por consulta:** `POST /api/ia/chat` recibe `model` y `thinking_mode`. El servidor rechaza un modelo fuera del catalogo (`requested_model_not_allowed`) y degrada a `auto` un nivel que el modelo no declara. Sin modelo siguen las respuestas locales; antes de llamar al proveedor se corta con `missing_model`.
+- **`GET /api/ia/config`:** publica `modelos` (`id`, `nombre`, `niveles_pensamiento`, `nivel_predeterminado`, `gratuito`). Desaparecen `modelos_permitidos`, `thinking_modes` y `GET /api/ia/modelos`. El nombre de la conexion no se envia a quien no es administrador: puede llevar el correo de la cuenta.
+- **Niveles:** salen del catalogo del proveedor o, como referencia, del catalogo publico de OpenRouter para el mismo modelo. Sin dato, solo `auto`. No se inventan.
+- **ChatGPT:** OAuth con PKCE y retorno a `http://127.0.0.1:1455/auth/callback`; el administrador pega la direccion. Las consultas van a `POST /v1/responses`. El refresh token rota: hay un semaforo por conexion y se guarda antes de usarlo.
+- **Seguridad:** gestion solo para administradores, credenciales cifradas con `ISecretProtector`, nunca devueltas ni escritas en logs o auditoria. Las direcciones propias exigen `https` fuera de la red local y bloquean las de enlace local.
+- **Migracion `20261227173612`:** traslada proveedor, modelo y claves de `CONFIGURACION` a `IA_CONEXIONES`, borra las antiguas y anade `INTEGRATION_TOKENS.anonimizar_nombres` (true por defecto).
+- **Agent Harness:** `PUT /api/integraciones/tokens/{id}/anonimizacion`; invalida la cache de tokens y audita. Rotar un token hereda el valor. Sin anonimizar, titulares, saldos, extractos, alertas y auditoria llevan nombres reales; nunca IBAN ni numero de cuenta. No cambian la ruta `/api/integration/openclaw`, `tipo` ni los scopes.
+
+# 2026-12-27 - V-03.04 - Rendimiento
+
+**Causa principal.** Las policies RLS llamaban a funciones por fila y cada llamada volvia a validar la firma HMAC del contexto: 7.624 veces para contar los movimientos de una sola cuenta. Por eso un gerente tardaba 15 s donde un administrador tardaba 1 s.
+
+- **RLS** (`20261226130000_EvaluateRlsScopeOncePerQuery`): `atlas_security.ambitos`, `cuentas_legibles()` y `cuentas_escribibles()` calculan el alcance una vez. Las policies usan `(SELECT is_admin_or_system()) OR cuenta_id = ANY ((SELECT atlas_security.cuentas_legibles())::uuid[])`. El `(SELECT ...)` es lo que hace que PostgreSQL lo evalue una vez por consulta: **no lo quites** y usalo en policies nuevas. Los permisos no cambian.
+- **Altas en bloque** (`InsercionEnBloqueInterceptor`): con 20 o mas altas, transaccion abierta y solo entidades `Extracto`, `ExtractoColumnaExtra`, `ImportacionLoteFila` o `Auditoria`, usa `INSERT ... SELECT FROM json_populate_recordset`. La ultima fila la inserta EF para que `SaveChanges` devuelva un valor mayor que 0 y se invalide la cache. La RLS se aplica igual. Un `PostgresException` llega como `DbUpdateException`.
+- **JIT** (`Program.cs`): la conexion de la aplicacion anade `Options=-c jit=off`. Si la cadena de conexion ya trae `Options`, no se toca.
+- **Ultimo saldo por cuenta:** subconsulta escalar con `FirstOrDefault()`. Con `GroupBy(...).First()` o `SelectMany(...Take(1))`, EF genera `ROW_NUMBER()` y recorre todo el historico.
+- **Columnas extra disponibles:** una consulta recursiva salta de un nombre al siguiente por el indice nuevo `ix_extractos_columnas_extra_nombre_columna` (`20261226140000`). Es SQL escrito a mano: si cambia el filtro del listado, hay que cambiarlo tambien ahi. Con una cuenta elegida o con eliminados se sigue usando `DISTINCT`.
+- **`GET /api/extractos/titulares-resumen`:** las cuentas de cada titular salen ordenadas por nombre.
+
+**Medicion.** 200.000 movimientos en 40 cuentas, PostgreSQL en Docker, sin red ni navegador.
+
+| Operacion (mediana, ms) | Gerente antes | Gerente ahora | Mejora | Admin antes | Admin ahora | Mejora |
+|---|---|---|---|---|---|---|
+| Listar movimientos, pagina 1 | 15002 | 327 | 46x | 1124 | 108 | 10x |
+| Listar movimientos del ultimo mes | 14832 | 297 | 50x | 1048 | 68 | 15x |
+| Listar movimientos de una cuenta | 13736 | 346 | 40x | 555 | 126 | 4,4x |
+| Buscar por texto | 15569 | 382 | 41x | 1438 | 640 | 2,2x |
+| Resumen por titular | 8265 | 330 | 25x | 226 | 250 | 0,9x |
+| Resumen de una cuenta | 5989 | 375 | 16x | 50 | 45 | 1,1x |
+| Dashboard principal | 3983 | 183 | 22x | 375 | 53 | 7,1x |
+| Saldos por divisa | 4754 | 208 | 23x | 384 | 42 | 9x |
+| Evolucion 1 mes | 5645 | 224 | 25x | 438 | 101 | 4,3x |
+| Evolucion 24 meses | 5929 | 422 | 14x | 716 | 621 | 1,2x |
+| Revision de comisiones | 22750 | 567 | 40x | 1124 | 1275 | 0,9x |
+| Revision de seguros | 3646 | 1220 | 3x | 1991 | 2170 | 0,9x |
+
+Importar un lote como gerente (crear y confirmar): 100 filas, de 472 s a 3,2 s. Con 1.000 filas tarda ahora entre 4 y 8 s; el codigo anterior no se midio completo porque pasaba de 17 minutos. Entre pasadas, una misma ruta puede variar hasta el doble segun la carga de la maquina.
+
+**Repetir la medicion:** `ATLAS_BENCH=1` al ejecutar `Benchmark_RutasCalientes`. Opciones: `ATLAS_BENCH_FILAS`, `ATLAS_BENCH_SOLO`, `ATLAS_BENCH_IMPORTAR`, `ATLAS_BENCH_OUT` y `ATLAS_BENCH_SQL_OUT`.
+
+# 2026-12-26 - V-03.04 - Descartar importaciones pendientes
+
+- **API:** `POST /api/importacion/lotes/{id}/descartar`, sin cuerpo. Permiso: `puede_aprobar_importaciones`, o ser el autor del lote con `puede_importar`. 403 sin permiso, 404 si no existe, 409 si el lote no esta en `validado` o `validado_con_errores`. Usa el mismo advisory lock por lote que la confirmacion. Auditoria: `importacion_lote_descartado`.
+- **Esquema:** migracion `20261226120000_AddEstadoDescartadoImportacionLotes`; `ck_importacion_lotes_estado` admite `descartado`. El modelo de EF no cambia. El Down repone el CHECK anterior con `NOT VALID` para conservar los lotes ya descartados.
+- **Retencion:** un lote descartado cuenta como cerrado y `LimpiezaImportacionLotesJob` vacia sus filas en el mismo plazo.
+
+# 2026-12-26 - V-03.04 - Importar y confirmar importaciones, permisos separados
+
+- **Regla:** crear y validar lotes = `puede_importar`; confirmar un lote = `puede_aprobar_importaciones`. Antes `AprobarImportacion` admitia las dos y `ConfirmarCoreAsync` volvia a exigir `puede_importar`, asi que quien solo aprobaba no podia confirmar. `ConfirmarAsync` (sin lote previo, sin endpoint) exige ambos. Los movimientos de plazo fijo siguen en `puede_importar`: no pasan por lote.
+- **RLS:** migracion `20261226110000_AllowImportApproverRlsWrites`. `can_write_cuenta` y la rama de escritura de `can_read_cuenta` admiten `puede_aprobar_importaciones`. Solo cambian esas dos funciones; modelo y snapshot iguales. La RLS respalda el alcance por cuenta, no la accion: que un aprobador no cree lotes ni edite lineas lo decide el servicio.
+- **Lectura:** en peticiones GET la cuenta exige `puede_ver_cuentas`, tambien para importar o confirmar. No se ha ampliado.
+- **API:** `GET /api/importacion/contexto` devuelve tambien las cuentas donde solo se confirma, con `puede_importar` y `puede_aprobar_importaciones` por cuenta. Nuevo `GET /api/importacion/lotes/pendientes?paisId&page&pageSize`: lotes sin confirmar, con filas validas, de las cuentas donde el usuario puede confirmar.
+- **Frontend:** `ConciliacionPage` usa el mismo contexto y filtra por `puede_importar` para no cambiar su lista.
+- **Datos:** no se modifican permisos guardados.
+
+# 2026-12-26 - V-03.04 - Cuentas inactivas y plazos fijos vencidos en Alertas
+
+- **Dashboard:** todas las consultas excluyen las cuentas inactivas, tambien en los periodos pasados de la evolucion: al desactivar una cuenta, su historico sale del grafico. Un titular con todas sus cuentas inactivas responde a cero, no 404.
+- **`GET /api/alertas/activas`:** cada elemento lleva `tipo` (`SALDO_BAJO` o `PLAZO_FIJO_VENCIDO`) y `fecha_vencimiento`. En los plazos, `alerta_id` es el id del plazo fijo. Se calculan por fecha (hoy incluido), sin depender del job, con el mismo alcance por permisos que las alertas de saldo. No hay cambio de esquema.
+- **Frontend:** `utils/alertasActivas.ts` decide severidad y resumen para la pagina, la campana y el aviso flotante. Un plazo vencido va en ambar.
+
+# 2026-12-26 - V-03.04 - Revision integral
+
+Auditoria de backend y frontend. MiniMax M4 implemento los lotes de correcciones; la migracion, la auditoria de servidor, la integracion y la verificacion se hicieron en la sesion principal. El detalle de cada fallo (sintoma, causa, solucion) esta en `LOG_ERRORES_INCIDENCIAS.md`.
+
+- **RLS:** migracion `20261226100000_FixSoftDeleteHijosExtractoRls`, solo policies. El modelo y el snapshot de EF no cambian. Regla a recordar: en una tabla con soft delete, alguna policy aplicable a SELECT tiene que admitir la fila ya borrada para quien la borra.
+- **Auditoria de servidor:** lo que escribe el propio servidor en `AUDITORIAS` fuera de una sesion de usuario va bajo `SystemContextScope`. Efecto: los 401/403 anonimos ahora cuentan para las reglas de alerta de seguridad, que antes no los veian.
+- **Cache:** `DashboardCacheInvalidationInterceptor` decide en `SavingChanges` y aplica en `SavedChanges`, con el estado pendiente por contexto (`ConditionalWeakTable`).
+- **API:** `GET /api/dashboard/evolucion` anade `divisas_sin_tipo_cambio`, como los otros endpoints del dashboard. `POST /api/importacion/lotes/{id}/confirmar` responde 500 con `code: importacion_error_base_datos` si falla PostgreSQL; el resto de casos sigue en 409.
+- **Conciliacion:** `SugerirAsync` sin cuenta excluye las cuentas inactivas y ordena con desempate por id antes de recortar a 1000.
+- **Correo:** el resumen de plazos fijos ya no muestra la fecha 01/01/0001 ni un enlace a una cuenta vacia.
+- **Guardarrail de autorizacion:** `ControllerAuthorizationCoverageTests` cubre la ruta de clase, las acciones heredadas y los controllers del Watchdog.
+- **Frontend, shell:** en movil desplaza `.app-content`, igual que en escritorio. El aviso de saldo se ancla abajo a la izquierda en la segunda fila de `.app-main`.
+- **Frontend, accesibilidad:** paleta con patron combobox/listbox; `useDialogFocus` admite `shouldRestoreFocus` e ignora los elementos con `tabindex="-1"`; `aria-pressed` en los selectores de vista; nombre fijo en los conmutadores de tema y contrasena; campo culpable marcado y enfocado en Usuario y Desglose; la columna de seleccion de la tabla de movimientos es una sola parada de Tab; `usePrefersReducedMotion` desactiva la animacion de los graficos.
+- **Dependencias:** `package-lock.json` sube axios a 1.23.0, es-toolkit a 1.54.0 y semver a 6.3.2 (una alerta alta y dos moderadas de `npm audit`). `package.json` solo cambia en `test:unit`.
+- **Pruebas de navegador:** `e2e/visual/accesibilidad.spec.ts` (API simulada) entra en el job E2E existente.
+
+# 2026-12-26 - V-03.04 - Inicio de version
+
+La version activa pasa a V-03.04 / 3.4.0. Se alinean las fuentes runtime, el valor inicial de app_version y los valores de empaquetado y release; el workflow de release exige la rama V-03.04. La comprobacion Check-VersionAlignment valida estas fuentes.
+
 # 2026-11-25 - V-03.03 - Inicio de version
 
 La version activa pasa a V-03.03 / 3.3.0. Se alinean las fuentes runtime, el valor inicial de app_version y los valores de empaquetado y release; el workflow de release exige la rama V-03.03. La comprobacion Check-VersionAlignment valida estas fuentes.

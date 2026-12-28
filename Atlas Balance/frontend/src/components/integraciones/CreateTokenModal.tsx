@@ -5,14 +5,19 @@ import type { CreateIntegrationTokenResponse } from '@/types';
 import { TokenPermissionsEditor, type TokenPermisoDraft } from '@/components/integraciones/TokenPermissionsEditor';
 import { extractErrorMessage } from '@/utils/errorMessage';
 
-// Scopes marcados por defecto al abrir el modal.
-const OPENCLAW_SCOPES_POR_DEFECTO = ['titulares', 'saldos', 'extractos', 'evolucion', 'alertas', 'auditoria'] as const;
+// Scopes marcados por defecto al abrir el modal. `auditoria` NO viene marcado:
+// sus respuestas contienen importes y saldos, asi que el backend lo saco de los
+// defaults y hay que concederlo a proposito.
+const SCOPES_POR_DEFECTO = ['titulares', 'saldos', 'extractos', 'evolucion', 'alertas'] as const;
 
 // V-02.07: `resolver-nombres` se ofrece pero NO viene marcado. Deshace la
 // pseudonimizacion de nombres (re-identificacion), asi que se concede solo si el
 // admin lo marca a proposito. Mismo criterio que `KnownOpenClawScopes` vs
 // `DefaultOpenClawScopes` en IntegracionesController.
-const OPENCLAW_SCOPES = [...OPENCLAW_SCOPES_POR_DEFECTO, 'resolver-nombres'] as const;
+const SCOPES_CONOCIDOS = [...SCOPES_POR_DEFECTO, 'auditoria', 'resolver-nombres'] as const;
+
+// Texto que el backend exige para confirmar un token sin expiracion.
+const TEXTO_CONFIRMACION_SIN_EXPIRACION = 'NO_EXPIRAR';
 
 interface CatalogoPermisos {
   paises: Array<{ id: string; nombre: string }>;
@@ -37,7 +42,9 @@ export function CreateTokenModal({ open, busy, catalogos, onClose, onCreated, on
   const [tokenEscritura, setTokenEscritura] = useState(false);
   const [tokenExpiracion, setTokenExpiracion] = useState('');
   const [sinExpiracion, setSinExpiracion] = useState(false);
-  const [tokenScopes, setTokenScopes] = useState<string[]>([...OPENCLAW_SCOPES_POR_DEFECTO]);
+  const [sinExpiracionTexto, setSinExpiracionTexto] = useState('');
+  const [anonimizarNombres, setAnonimizarNombres] = useState(true);
+  const [tokenScopes, setTokenScopes] = useState<string[]>([...SCOPES_POR_DEFECTO]);
   const [tokenPermisos, setTokenPermisos] = useState<TokenPermisoDraft[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const formErrorId = useId();
@@ -59,6 +66,13 @@ export function CreateTokenModal({ open, busy, catalogos, onClose, onCreated, on
 
     if (!tokenNombre.trim()) {
       setFormError('Escribe un nombre para el token.');
+      return;
+    }
+
+    // El backend exige el texto de confirmacion ademas de la marca: sin el,
+    // un token sin expiracion siempre se rechazaba con 400.
+    if (sinExpiracion && sinExpiracionTexto.trim() !== TEXTO_CONFIRMACION_SIN_EXPIRACION) {
+      setFormError(`Escribe ${TEXTO_CONFIRMACION_SIN_EXPIRACION} para confirmar que el token no caduca.`);
       return;
     }
 
@@ -106,7 +120,11 @@ export function CreateTokenModal({ open, busy, catalogos, onClose, onCreated, on
         permiso_escritura: tokenEscritura,
         fecha_expiracion: buildExpiracionIso(),
         sin_expiracion_confirmada: sinExpiracion,
-        scopes: tokenScopes,
+        sin_expiracion_texto_confirmacion: sinExpiracion ? TEXTO_CONFIRMACION_SIN_EXPIRACION : undefined,
+        anonimizar_nombres: anonimizarNombres,
+        // Con la anonimizacion desactivada el scope `resolver-nombres` no se
+        // ofrece ni se envia.
+        scopes: anonimizarNombres ? tokenScopes : tokenScopes.filter((scope) => scope !== 'resolver-nombres'),
         permisos: tokenPermisos,
       });
       setTokenNombre('');
@@ -115,7 +133,9 @@ export function CreateTokenModal({ open, busy, catalogos, onClose, onCreated, on
       setTokenEscritura(false);
       setTokenExpiracion('');
       setSinExpiracion(false);
-      setTokenScopes([...OPENCLAW_SCOPES_POR_DEFECTO]);
+      setSinExpiracionTexto('');
+      setAnonimizarNombres(true);
+      setTokenScopes([...SCOPES_POR_DEFECTO]);
       setTokenPermisos([]);
       closeModal();
       onCreated(data.token_plano);
@@ -131,7 +151,7 @@ export function CreateTokenModal({ open, busy, catalogos, onClose, onCreated, on
       open={open}
       onClose={closeModal}
       titleId="create-token-modal-title"
-      title="Crear token OpenClaw"
+      title="Crear token Agent Harness"
       descriptionId={formError ? formErrorId : undefined}
       size="lg"
       busy={busy || submitting}
@@ -162,7 +182,7 @@ export function CreateTokenModal({ open, busy, catalogos, onClose, onCreated, on
           <label><input type="checkbox" checked={tokenEscritura} onChange={(event) => setTokenEscritura(event.target.checked)} /> Escritura</label>
         </fieldset>
         <p className="import-muted">
-          La integración OpenClaw es de solo lectura por ahora: los endpoints disponibles
+          La integración Agent Harness es de solo lectura por ahora: los endpoints disponibles
           solo consultan datos. El permiso de escritura no habilita ninguna operación todavía.
         </p>
         <div className="config-grid-3">
@@ -175,19 +195,40 @@ export function CreateTokenModal({ open, busy, catalogos, onClose, onCreated, on
               onChange={(event) => setTokenExpiracion(event.target.value)}
             />
           </label>
-          <label className="users-check-row">
+          <label className="config-check">
             <input
               type="checkbox"
               checked={sinExpiracion}
               onChange={(event) => setSinExpiracion(event.target.checked)}
             />
-            Sin expiracion
+            Sin expiración
           </label>
           <p className="import-muted">Si no eliges fecha, la API usa 90 días.</p>
         </div>
+        {sinExpiracion ? (
+          <label>
+            Escribe NO_EXPIRAR para confirmar
+            <input
+              value={sinExpiracionTexto}
+              onChange={(event) => setSinExpiracionTexto(event.target.value)}
+              autoComplete="off"
+            />
+          </label>
+        ) : null}
+        <label className="config-check">
+          <input
+            type="checkbox"
+            checked={anonimizarNombres}
+            onChange={(event) => setAnonimizarNombres(event.target.checked)}
+          />
+          Anonimizar nombres de titulares y cuentas
+        </label>
+        <p className="import-muted">
+          Activado, el agente ve seudónimos como CUENTA-1a2b3c4d. Desactivado, recibe los nombres reales. El IBAN y el número de cuenta no se envían nunca.
+        </p>
         <fieldset className="config-token-scopes">
-          <legend>Scopes OpenClaw</legend>
-          {OPENCLAW_SCOPES.map((scope) => (
+          <legend>Scopes Agent Harness</legend>
+          {SCOPES_CONOCIDOS.filter((scope) => anonimizarNombres || scope !== 'resolver-nombres').map((scope) => (
             <label key={scope}>
               <input
                 type="checkbox"

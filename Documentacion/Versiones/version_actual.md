@@ -1,22 +1,22 @@
 # Version actual
 
-Version actual del proyecto: `V-03.03`
+Version actual del proyecto: `V-03.04`
 
-Fecha de registro: 2026-11-25
+Fecha de registro: 2026-12-26
 
 ## Fuentes de version
 
-- Runtime backend: `Atlas Balance/Directory.Build.props` (`3.3.0` / `V-03.03`)
-- Runtime frontend: `Atlas Balance/frontend/package.json` (`3.3.0` / `V-03.03`)
-- Trazabilidad de paquete: `Atlas Balance/VERSION` (`V-03.03`)
-- Documentacion de version: `Documentacion/Versiones/v-03.03.md`
+- Runtime backend: `Atlas Balance/Directory.Build.props` (`3.4.0` / `V-03.04`)
+- Runtime frontend: `Atlas Balance/frontend/package.json` (`3.4.0` / `V-03.04`)
+- Trazabilidad de paquete: `Atlas Balance/VERSION` (`V-03.04`)
+- Documentacion de version: `Documentacion/Versiones/v-03.04.md`
 
 El script `Atlas Balance/scripts/Check-VersionAlignment.ps1` verifica las fuentes de version y configuracion de release.
 
 ## Base anterior
 
-- Version anterior: `V-03.02`
-- Documentacion historica: `Documentacion/Versiones/v-03.02.md`
+- Version anterior: `V-03.03`
+- Documentacion historica: `Documentacion/Versiones/v-03.03.md`
 
 ## Reglas
 
@@ -27,4 +27,4 @@ El script `Atlas Balance/scripts/Check-VersionAlignment.ps1` verifica las fuente
 
 ## Origen de la version
 
-La rama `V-03.03` parte de `main` en el commit `c57e53c` el 2026-11-25.
+La rama `V-03.04` parte de `main` en el commit `4ea5433` el 2026-12-26.

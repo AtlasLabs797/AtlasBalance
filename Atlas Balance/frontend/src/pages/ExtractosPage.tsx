@@ -109,7 +109,8 @@ export default function ExtractosPage() {
   const canEditCuenta = usePermisosStore((s) => s.canEditCuenta);
   const canAddInCuenta = usePermisosStore((s) => s.canAddInCuenta);
   const getColumnasEditables = usePermisosStore((s) => s.getColumnasEditables);
-  usePermisosStore((s) => s.permisos);
+  // Se suscribe a `permisos` porque las funciones del store leen `get().permisos`.
+  const permisos = usePermisosStore((s) => s.permisos);
 
   const cuentasOptions = useMemo(() => {
     const items: Array<{ id: string; nombre: string; titular_id: string; titular_nombre: string; divisa: string; pais_id: string | null }> = [];
@@ -214,7 +215,10 @@ export default function ExtractosPage() {
           paisId: columnasVisiblesParams.paisId ?? undefined,
         },
       }).then((res) => res.data),
-    enabled: Boolean(usuarioId),
+    // Con cuenta elegida, titularId sale del resumen: sin esta espera la
+    // consulta se pide dos veces (una sin titular y otra con el). Si el
+    // resumen falla, !isPending la deja lanzarse igualmente.
+    enabled: Boolean(usuarioId) && (!cuentaFiltro || !resumenQuery.isPending),
     staleTime: QUERY_STALE_TIMES.EXTRACTOS_MS,
   });
 
@@ -677,7 +681,7 @@ export default function ExtractosPage() {
                 : row,
             ),
           );
-          setDesgloseError(`${message} Se recargo la version vigente.`);
+          setDesgloseError(`${message} Se recargó la versión vigente.`);
         } catch {
           setDesgloseError(message);
         }
@@ -689,13 +693,28 @@ export default function ExtractosPage() {
     }
   };
 
-  const canEditCell = (row: Extracto, column: string) => {
-    if (modo !== 'edicion') return false;
-    if (!row.cuenta_id) return false;
-    if (!canEditCuenta(row.cuenta_id, row.titular_id, row.pais_id)) return false;
-    const cols = getColumnasEditables(row.cuenta_id, row.titular_id, row.pais_id);
-    return cols === null || cols.includes(column);
-  };
+  // Funciones estables para ExtractoTable: si se recrean en cada render se
+  // anula su cache de permisos por celda (createCanEditCellCache). `permisos`
+  // se lee (y es dependencia) porque las funciones del store consultan
+  // `get().permisos`: sin el, la cache seguiria usando permisos viejos.
+  const canEditCell = useCallback(
+    (row: Extracto, column: string) => {
+      if (modo !== 'edicion' || !permisos) return false;
+      if (!row.cuenta_id) return false;
+      if (!canEditCuenta(row.cuenta_id, row.titular_id, row.pais_id)) return false;
+      const cols = getColumnasEditables(row.cuenta_id, row.titular_id, row.pais_id);
+      return cols === null || cols.includes(column);
+    },
+    [canEditCuenta, getColumnasEditables, modo, permisos]
+  );
+
+  const canAddRow = useCallback(
+    (row: Extracto) => {
+      if (modo !== 'edicion' || !permisos) return false;
+      return canAddInCuenta(row.cuenta_id, row.titular_id, row.pais_id);
+    },
+    [canAddInCuenta, modo, permisos]
+  );
 
   const clearExternalFilters = () => {
     setTitularFiltro('');
@@ -719,6 +738,7 @@ export default function ExtractosPage() {
             <button
               type="button"
               className={modo === 'revision' ? 'active' : ''}
+              aria-pressed={modo === 'revision'}
               onClick={() => setModo('revision')}
             >
               Revisión
@@ -726,6 +746,7 @@ export default function ExtractosPage() {
             <button
               type="button"
               className={modo === 'edicion' ? 'active' : ''}
+              aria-pressed={modo === 'edicion'}
               onClick={() => setModo('edicion')}
             >
               Edición avanzada
@@ -837,7 +858,7 @@ export default function ExtractosPage() {
         onInsertRow={onInsertRow}
         onOpenAudit={onOpenAudit}
         onOpenDesglose={(row) => void onOpenDesglose(row)}
-        canAddRow={(row) => modo === 'edicion' && canAddInCuenta(row.cuenta_id, row.titular_id, row.pais_id)}
+        canAddRow={canAddRow}
         canEditCell={canEditCell}
         inlineInsertEnabled={modo === 'edicion'}
         hasExternalFilters={activeScopeFilterCount > 0}

@@ -106,7 +106,7 @@ public sealed class DashboardDivisasSinTipoCambioTests
             Fuente = FuenteTipoCambio.MANUAL
         });
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         db.Extractos.AddRange(
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaEurId, Fecha = today, Monto = 100m, Saldo = 100m, FilaNumero = 1 },
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaUsdId, Fecha = today, Monto = 50m, Saldo = 50m, FilaNumero = 1 },
@@ -141,7 +141,7 @@ public sealed class DashboardDivisasSinTipoCambioTests
             new Cuenta { Id = cuentaEurId, TitularId = titularId, Nombre = "Cuenta EUR", Divisa = "EUR", Activa = true },
             new Cuenta { Id = cuentaUsdId, TitularId = titularId, Nombre = "Cuenta USD", Divisa = "USD", Activa = true });
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         db.Extractos.AddRange(
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaEurId, Fecha = today, Monto = 100m, Saldo = 100m, FilaNumero = 1 },
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaUsdId, Fecha = today, Monto = 50m, Saldo = 50m, FilaNumero = 1 });
@@ -172,7 +172,7 @@ public sealed class DashboardDivisasSinTipoCambioTests
             new Cuenta { Id = cuentaEurId, TitularId = titularId, Nombre = "Cuenta EUR", Divisa = "EUR", Activa = true },
             new Cuenta { Id = cuentaUsdId, TitularId = titularId, Nombre = "Cuenta USD", Divisa = "USD", Activa = true });
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         db.Extractos.AddRange(
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaEurId, Fecha = today, Monto = 100m, Saldo = 100m, FilaNumero = 1 },
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaUsdId, Fecha = today, Monto = 50m, Saldo = 50m, FilaNumero = 1 });
@@ -213,7 +213,7 @@ public sealed class DashboardDivisasSinTipoCambioTests
             Fuente = FuenteTipoCambio.MANUAL
         });
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         db.Extractos.AddRange(
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaEurId, Fecha = today, Monto = 100m, Saldo = 100m, FilaNumero = 1 },
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaGbpId, Fecha = today, Monto = 20m, Saldo = 20m, FilaNumero = 1 });
@@ -225,6 +225,68 @@ public sealed class DashboardDivisasSinTipoCambioTests
 
         result.DivisasSinTipoCambio.Should().BeEmpty();
         result.TotalConvertido.Should().Be(110m);
+    }
+
+    [Fact]
+    public async Task GetEvolucionAsync_Should_List_Divisas_Sin_Tipo_Cambio()
+    {
+        await using var db = BuildDbContext();
+        var adminId = Guid.NewGuid();
+        var titularId = Guid.NewGuid();
+        var cuentaEurId = Guid.NewGuid();
+        var cuentaUsdId = Guid.NewGuid();
+        var cuentaGbpId = Guid.NewGuid();
+
+        SeedAdmin(db, adminId, "admin.divisas.evolucion@test.local");
+        SeedConfig(db, adminId);
+
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular Evolucion", Tipo = TipoTitular.EMPRESA });
+        db.Cuentas.AddRange(
+            new Cuenta { Id = cuentaEurId, TitularId = titularId, Nombre = "Cuenta EUR", Divisa = "EUR", Activa = true },
+            new Cuenta { Id = cuentaUsdId, TitularId = titularId, Nombre = "Cuenta USD", Divisa = "USD", Activa = true },
+            new Cuenta { Id = cuentaGbpId, TitularId = titularId, Nombre = "Cuenta GBP", Divisa = "GBP", Activa = true });
+
+        // Solo GBP tiene tipo de cambio hacia EUR. USD suma 0 en silencio.
+        db.TiposCambio.Add(new TipoCambio
+        {
+            Id = Guid.NewGuid(),
+            DivisaOrigen = "GBP",
+            DivisaDestino = "EUR",
+            Tasa = 0.5m,
+            FechaActualizacion = DateTime.UtcNow,
+            Fuente = FuenteTipoCambio.MANUAL
+        });
+
+        var today = FechasOperativas.HoyLocal();
+        db.Extractos.AddRange(
+            new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaEurId, Fecha = today, Monto = 100m, Saldo = 100m, FilaNumero = 1 },
+            new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaUsdId, Fecha = today, Monto = 50m, Saldo = 50m, FilaNumero = 1 },
+            new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaGbpId, Fecha = today, Monto = 20m, Saldo = 20m, FilaNumero = 1 });
+        await db.SaveChangesAsync();
+
+        var sut = BuildService(db);
+
+        var result = await sut.GetEvolucionAsync(adminId, "1m", "EUR", null, null, CancellationToken.None);
+
+        result.DivisasSinTipoCambio.Should().BeEquivalentTo(["USD"]);
+    }
+
+    [Fact]
+    public async Task GetEvolucionAsync_Sin_Cuentas_Should_Return_Lista_Vacia()
+    {
+        await using var db = BuildDbContext();
+        var adminId = Guid.NewGuid();
+
+        SeedAdmin(db, adminId, "admin.divisas.evolucion.vacia@test.local");
+        SeedConfig(db, adminId);
+        await db.SaveChangesAsync();
+
+        var sut = BuildService(db);
+
+        var result = await sut.GetEvolucionAsync(adminId, "1m", "EUR", null, null, CancellationToken.None);
+
+        result.Puntos.Should().BeEmpty();
+        result.DivisasSinTipoCambio.Should().BeEmpty();
     }
 
     [Fact]
@@ -252,7 +314,7 @@ public sealed class DashboardDivisasSinTipoCambioTests
             new IntegrationPermission { Id = Guid.NewGuid(), TokenId = token.Id, CuentaId = cuentaEur.Id, AccesoTipo = "lectura" },
             new IntegrationPermission { Id = Guid.NewGuid(), TokenId = token.Id, CuentaId = cuentaUsd.Id, AccesoTipo = "lectura" });
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         db.Extractos.AddRange(
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaEur.Id, Fecha = today, Monto = 100m, Saldo = 100m, FilaNumero = 1 },
             new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaUsd.Id, Fecha = today, Monto = 50m, Saldo = 50m, FilaNumero = 1 });

@@ -157,6 +157,7 @@ public sealed class IntegracionesController : ControllerBase
             Tipo = "openclaw",
             PermisoLectura = request.PermisoLectura,
             PermisoEscritura = request.PermisoEscritura,
+            AnonimizarNombres = request.AnonimizarNombres,
             Estado = EstadoTokenIntegracion.Activo,
             TokenHash = _integrationTokenService.ComputeSha256(tokenPlano),
             FechaCreacion = DateTime.UtcNow,
@@ -181,6 +182,7 @@ public sealed class IntegracionesController : ControllerBase
                 token.Estado,
                 token.PermisoLectura,
                 token.PermisoEscritura,
+                token.AnonimizarNombres,
                 token.FechaExpiracion,
                 scopes,
                 sin_expiracion = expiration is null,
@@ -278,6 +280,8 @@ public sealed class IntegracionesController : ControllerBase
             Tipo = oldToken.Tipo,
             PermisoLectura = oldToken.PermisoLectura,
             PermisoEscritura = oldToken.PermisoEscritura,
+            // Se hereda: si no, rotar un token cambiaria lo que ve el agente.
+            AnonimizarNombres = oldToken.AnonimizarNombres,
             Estado = EstadoTokenIntegracion.Activo,
             TokenHash = _integrationTokenService.ComputeSha256(tokenPlano),
             FechaCreacion = now,
@@ -379,6 +383,58 @@ public sealed class IntegracionesController : ControllerBase
             cancellationToken);
 
         return Ok(new { message = "Token eliminado" });
+    }
+
+    [HttpPut("{id:guid}/anonimizacion")]
+    public async Task<IActionResult> ActualizarAnonimizacion(
+        Guid id,
+        [FromBody] ActualizarAnonimizacionRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (request?.AnonimizarNombres is null)
+        {
+            return BadRequest(new { error = "El campo anonimizar_nombres es obligatorio." });
+        }
+
+        var token = await _dbContext.IntegrationTokens.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (token is null)
+        {
+            return NotFound(new { error = "Token no encontrado" });
+        }
+
+        // Un token revocado ya no autoriza: cambiar su flag no tendria efecto.
+        if (token.Estado != EstadoTokenIntegracion.Activo)
+        {
+            return BadRequest(new { error = "El token esta revocado: no se puede modificar." });
+        }
+
+        var nuevoValor = request.AnonimizarNombres.Value;
+        var valorAnterior = token.AnonimizarNombres;
+        if (nuevoValor == valorAnterior)
+        {
+            return Ok(MapToken(token));
+        }
+
+        token.AnonimizarNombres = nuevoValor;
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        // El token se sirve desde cache: sin invalidarla el agente seguiria
+        // viendo el modo anterior hasta que expirara la entrada.
+        _integrationTokenService.InvalidateActiveTokensCache();
+
+        await _auditService.LogAsync(
+            User.GetUserIdOrNull(),
+            AuditActions.UpdateIntegrationToken,
+            "INTEGRATION_TOKENS",
+            token.Id,
+            HttpContext,
+            JsonSerializer.Serialize(new
+            {
+                anonimizar_nombres_anterior = valorAnterior,
+                anonimizar_nombres_nuevo = nuevoValor
+            }),
+            cancellationToken);
+
+        return Ok(MapToken(token));
     }
 
     [HttpGet("{id:guid}/metricas")]
@@ -701,6 +757,7 @@ public sealed class IntegracionesController : ControllerBase
             Estado = token.Estado.ToString().ToLowerInvariant(),
             PermisoLectura = token.PermisoLectura,
             PermisoEscritura = token.PermisoEscritura,
+            AnonimizarNombres = token.AnonimizarNombres,
             FechaCreacion = token.FechaCreacion,
             FechaExpiracion = token.FechaExpiracion,
             FechaUltimaUso = token.FechaUltimaUso,

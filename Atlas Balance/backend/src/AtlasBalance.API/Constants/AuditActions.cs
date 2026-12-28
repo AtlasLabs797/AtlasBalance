@@ -53,6 +53,13 @@ public static class AuditActions
     public const string IaConsultaBloqueada = "IA_CONSULTA_BLOQUEADA";
     public const string IaConsultaError = "IA_CONSULTA_ERROR";
     public const string IaPresupuestoAviso = "IA_PRESUPUESTO_AVISO";
+    // V-03.04: gestion de conexiones de IA. Los detalles solo llevan metadatos.
+    public const string IaConexionCreada = "IA_CONEXION_CREADA";
+    public const string IaConexionActualizada = "IA_CONEXION_ACTUALIZADA";
+    public const string IaConexionActivada = "IA_CONEXION_ACTIVADA";
+    public const string IaConexionDesactivada = "IA_CONEXION_DESACTIVADA";
+    public const string IaConexionReautenticada = "IA_CONEXION_REAUTENTICADA";
+    public const string IaConexionEliminada = "IA_CONEXION_ELIMINADA";
     public const string CreateIntegrationToken = "CREATE_INTEGRATION_TOKEN";
     public const string UpdateIntegrationToken = "UPDATE_INTEGRATION_TOKEN";
     public const string RevokeIntegrationToken = "REVOKE_INTEGRATION_TOKEN";

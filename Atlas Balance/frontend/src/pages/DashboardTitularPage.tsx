@@ -294,7 +294,7 @@ export default function DashboardTitularPage() {
           ) : titular && titular.saldos_por_cuenta.length === 0 ? (
             <EmptyState
               variant="setup"
-              title="Este titular no tiene cuentas visibles."
+              title="Este titular no tiene cuentas activas visibles."
               subtitle="Asigna una cuenta o revisa tus permisos para ver el desglose."
             />
           ) : titular ? (

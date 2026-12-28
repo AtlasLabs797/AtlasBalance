@@ -350,6 +350,40 @@ public class AlertaServiceTests
     }
 
     [Fact]
+    public async Task GetAlertasActivasAsync_Should_Include_PlazosFijos_Vencidos_Dentro_Del_Alcance()
+    {
+        await using var db = BuildDbContext();
+        var hoy = FechasOperativas.HoyLocal();
+        var titularId = Guid.NewGuid();
+        var usuarioId = Guid.NewGuid();
+        db.Titulares.Add(new Titular { Id = titularId, Nombre = "Titular", Tipo = TipoTitular.EMPRESA });
+        Guid Plazo(string nombre, DateOnly vencimiento, EstadoPlazoFijo estado = EstadoPlazoFijo.ACTIVO, bool activa = true)
+        {
+            var id = Guid.NewGuid();
+            db.Cuentas.Add(new Cuenta { Id = id, TitularId = titularId, Nombre = nombre, Divisa = "EUR", TipoCuenta = TipoCuenta.PLAZO_FIJO, Activa = activa });
+            db.PlazosFijos.Add(new PlazoFijo { Id = Guid.NewGuid(), CuentaId = id, FechaInicio = hoy.AddMonths(-6), FechaVencimiento = vencimiento, Estado = estado });
+            return id;
+        }
+        var visible = Plazo("A vencido", hoy);
+        Plazo("B vencido", hoy.AddDays(-3));
+        Plazo("C vigente", hoy.AddDays(1));
+        Plazo("D cancelado", hoy.AddDays(-3), EstadoPlazoFijo.CANCELADO);
+        Plazo("E inactiva", hoy.AddDays(-3), activa: false);
+        db.PermisosUsuario.Add(new PermisoUsuario { Id = Guid.NewGuid(), UsuarioId = usuarioId, CuentaId = visible, PuedeVerCuentas = true });
+        await db.SaveChangesAsync();
+        var sut = new AlertaService(db, new RecordingEmailService(), new RecordingAuditService(), NullLogger<AlertaService>.Instance);
+
+        var admin = await sut.GetAlertasActivasAsync(
+            new UserAccessScope { UserId = Guid.NewGuid(), IsAdmin = true, HasPermissions = true, HasGlobalAccess = true }, null, CancellationToken.None);
+        var limitado = await sut.GetAlertasActivasAsync(
+            new UserAccessScope { UserId = usuarioId, HasPermissions = true }, null, CancellationToken.None);
+
+        admin.Select(x => x.CuentaNombre).Should().Equal("A vencido", "B vencido");
+        admin.Should().OnlyContain(x => x.Tipo == AlertaActivaItemResponse.TipoPlazoFijoVencido);
+        limitado.Should().ContainSingle().Which.FechaVencimiento.Should().Be(hoy);
+    }
+
+    [Fact]
     public async Task GetAlertasActivasAsync_Should_Filter_By_PaisId()
     {
         await using var db = BuildDbContext();

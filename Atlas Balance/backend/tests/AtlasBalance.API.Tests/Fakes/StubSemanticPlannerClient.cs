@@ -17,6 +17,7 @@ internal sealed class StubSemanticPlannerClient : ISemanticPlannerClient
         string pregunta,
         IReadOnlyList<string> allowedOperations,
         CancellationToken cancellationToken,
+        string? modelo = null,
         AiPseudonymMap? pseudonyms = null)
     {
         return Task.FromResult(new SemanticPlanResponse(_json, true));

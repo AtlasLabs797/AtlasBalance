@@ -15,7 +15,7 @@ namespace AtlasBalance.API.Jobs;
 //  - Retencion: la misma clave que contenido_original
 //    (importacion_contenido_retention_days, default 180 d, clamp 1..3650).
 //  - Alcance: lotes con fecha_creacion anterior al corte y en estado CERRADO
-//    (confirmado, revertido, error). Los lotes abiertos (validado,
+//    (confirmado, revertido, descartado, error). Los lotes abiertos (validado,
 //    validado_con_errores) no se tocan: ConfirmarLoteAsync reconstruye la
 //    importacion desde datos_json, asi que vaciarlo dejaria confirmar filas en
 //    blanco.

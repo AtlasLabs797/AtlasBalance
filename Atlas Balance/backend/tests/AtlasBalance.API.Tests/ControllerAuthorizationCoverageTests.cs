@@ -1,6 +1,7 @@
 using System.Reflection;
 using FluentAssertions;
 using AtlasBalance.API.Controllers;
+using AtlasBalance.Watchdog.Controllers;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
@@ -126,6 +127,7 @@ public sealed class ControllerAuthorizationCoverageTests
             }
 
             var claseAnonima = controller.GetCustomAttribute<AllowAnonymousAttribute>() is not null;
+            var rutaClase = controller.GetCustomAttribute<RouteAttribute>()?.Template;
 
             foreach (var action in GetActionMethods(controller))
             {
@@ -136,12 +138,24 @@ public sealed class ControllerAuthorizationCoverageTests
                     continue;
                 }
 
-                var plantillas = action.GetCustomAttributes<HttpMethodAttribute>()
+                // La ruta real es la de la clase + la de la accion: el id puede
+                // estar en cualquiera de las dos.
+                var plantillasAccion = action.GetCustomAttributes<RouteAttribute>()
                     .Select(a => a.Template)
+                    .Concat(action.GetCustomAttributes<HttpMethodAttribute>().Select(a => a.Template))
                     .Where(t => !string.IsNullOrWhiteSpace(t))
                     .ToList();
 
-                if (plantillas.Any(t => t!.Contains('{')))
+                if (plantillasAccion.Count == 0)
+                {
+                    plantillasAccion.Add(string.Empty);
+                }
+
+                var rutas = plantillasAccion
+                    .Select(plantilla => $"{rutaClase}/{plantilla}")
+                    .ToList();
+
+                if (rutas.Any(ruta => ruta.Contains('{')))
                 {
                     anonimosConId.Add($"{controller.Name}.{action.Name}");
                 }
@@ -151,6 +165,30 @@ public sealed class ControllerAuthorizationCoverageTests
         anonimosConId.Should().BeEmpty(
             "un endpoint anonimo con un id en la ruta es IDOR directo: cualquiera puede " +
             "enumerar el recurso sin credenciales");
+    }
+
+    // El Watchdog no usa el pipeline de autorizacion de la API: lo protege el
+    // middleware del secreto compartido. Un controller nuevo alli no pasa por el
+    // guardarrail de arriba, asi que la lista es cerrada y justificada.
+    [Fact]
+    public void Watchdog_Solo_Debe_Exponer_El_Controller_Protegido_Por_El_Secreto()
+    {
+        var controllers = typeof(WatchdogController).Assembly
+            .GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(ControllerBase).IsAssignableFrom(t))
+            .Select(t => t.Name)
+            .OrderBy(nombre => nombre, StringComparer.Ordinal)
+            .ToList();
+
+        controllers.Should().BeEquivalentTo(
+            [nameof(WatchdogController)],
+            "el Watchdog no declara [Authorize]: cada controller nuevo hay que justificarlo aqui");
+
+        var programPath = TestSourceLocator.Find("AtlasBalance.Watchdog", "Program.cs");
+        var program = File.ReadAllText(programPath);
+
+        program.Should().Contain("ListenLocalhost", "el Watchdog no debe escuchar fuera de localhost");
+        program.Should().Contain("X-Watchdog-Secret", "el Watchdog debe seguir validando el secreto compartido");
     }
 
     private static IEnumerable<Type> GetControllerTypes()
@@ -163,8 +201,18 @@ public sealed class ControllerAuthorizationCoverageTests
 
     private static IEnumerable<MethodInfo> GetActionMethods(Type controller)
     {
-        return controller
-            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        // DeclaredOnly dejaba fuera las acciones heredadas de un controller base
+        // propio: se recorre la jerarquia hasta ControllerBase/Controller/object.
+        var tiposPropios = new List<Type>();
+        for (var tipo = controller;
+             tipo is not null && tipo != typeof(ControllerBase) && tipo != typeof(Controller) && tipo != typeof(object);
+             tipo = tipo.BaseType)
+        {
+            tiposPropios.Add(tipo);
+        }
+
+        return tiposPropios
+            .SelectMany(tipo => tipo.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
             .Where(m => !m.IsSpecialName && m.GetCustomAttributes<HttpMethodAttribute>().Any());
     }
 

@@ -318,3 +318,173 @@
     border-color: var(--border-strong);
   }
 }
+
+/* V-03.04: conexiones de IA. Tarjetas a una columna en movil y sin scroll
+   horizontal: todo el contenido se puede encoger. */
+.ia-conexiones-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-4);
+}
+
+.ia-conexion-card {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+  background: var(--surface-card);
+}
+
+.ia-conexion-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ia-conexion-card__head h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-17);
+  font-weight: var(--weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.ia-conexion-estado {
+  margin: 0;
+  border-radius: var(--radius-full);
+  padding: 0.25rem 0.6rem;
+  font-size: var(--text-13);
+  font-weight: var(--weight-semibold);
+}
+
+.ia-conexion-estado--conectada {
+  background: var(--status-success-bg);
+  color: var(--status-success-text);
+}
+
+.ia-conexion-estado--requiere_reautenticacion {
+  background: var(--status-warning-bg);
+  color: var(--status-warning-text);
+}
+
+.ia-conexion-estado--error {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-text);
+}
+
+.ia-conexion-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.ia-conexion-tags:empty {
+  display: none;
+}
+
+.ia-conexion-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ia-conexion-tag {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-full);
+  padding: 0.15rem 0.6rem;
+  font-size: var(--text-13);
+  color: var(--text-secondary);
+}
+
+.ia-conexion-tag--uso {
+  border-color: color-mix(in srgb, var(--accent-solid) 40%, transparent);
+  color: var(--accent-text);
+  font-weight: var(--weight-semibold);
+}
+
+.ia-conexion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* V-03.04: catalogo de modelos detectados de la conexion. Alto maximo con
+   scroll: OpenRouter puede publicar varios cientos. */
+.ia-conexion-modelos {
+  min-width: 0;
+}
+
+.ia-conexion-modelos > summary {
+  width: fit-content;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.ia-conexion-modelos-body {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  min-width: 0;
+}
+
+.ia-conexion-modelos-lista {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 16rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.ia-conexion-modelos-lista li {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ia-conexion-modelo-nombre {
+  color: var(--text-primary);
+  font-size: var(--text-13);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.ia-conexion-modelo-id {
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+}
+
+.ia-conexion-modelo-niveles {
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+
+.ia-conexion-pasos {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-6);
+}
+
+.ia-conexion-pasos input {
+  width: 100%;
+}
+
+@media (max-width: 1023.98px) {
+  .ia-conexiones-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ia-conexion-actions button {
+    width: 100%;
+  }
+}

@@ -9,6 +9,8 @@ import {
 } from '@/utils/sessionScope';
 
 export interface AlertaActiva {
+  tipo: 'SALDO_BAJO' | 'PLAZO_FIJO_VENCIDO';
+  fecha_vencimiento: string | null;
   alerta_id: string;
   cuenta_id: string;
   titular_id: string;

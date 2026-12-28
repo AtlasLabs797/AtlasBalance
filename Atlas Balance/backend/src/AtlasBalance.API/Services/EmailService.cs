@@ -136,7 +136,6 @@ public sealed class EmailService : IEmailService
         var appBaseUrl = (await GetConfigValueAsync("app_base_url", cancellationToken))?.TrimEnd('/')
             ?? "https://localhost:5000";
 
-        var cuentaUrl = EscapeHtml($"{appBaseUrl}/cuentas/{cuentaId}");
         var estadoTexto = estado == EstadoPlazoFijo.VENCIDO ? "vencido" : "próximo a vencer";
 
         var message = new MimeMessage();
@@ -149,15 +148,42 @@ public sealed class EmailService : IEmailService
         message.Subject = $"[Atlas Balance] Plazo fijo {estadoTexto}: {cuentaNombre}";
         message.Body = new BodyBuilder
         {
-            HtmlBody =
-                $"<h2>Plazo fijo {EscapeHtml(estadoTexto)}</h2>" +
-                $"<p><strong>Titular:</strong> {EscapeHtml(titularNombre)}</p>" +
-                $"<p><strong>Cuenta:</strong> {EscapeHtml(cuentaNombre)}</p>" +
-                $"<p><strong>Vencimiento:</strong> {fechaVencimiento:dd/MM/yyyy}</p>" +
-                $"<p><a href=\"{cuentaUrl}\">Abrir cuenta</a></p>"
+            HtmlBody = BuildPlazoFijoVencimientoHtml(titularNombre, cuentaNombre, cuentaId, fechaVencimiento, estado, appBaseUrl)
         }.ToMessageBody();
 
         await SendMessageAsync(message, smtp.Host, smtp.Port, smtp.User, smtp.Password, smtp.TlsMode, cancellationToken);
+    }
+
+    /// <summary>
+    /// Cuerpo del aviso de plazo fijo. El digest de PlazoFijoService agrupa
+    /// varios plazos en un solo correo y no tiene una cuenta ni una fecha
+    /// unicas: llega con <see cref="Guid.Empty"/> y
+    /// <see cref="DateOnly.MinValue"/>. En ese caso se omite la linea de
+    /// vencimiento y el enlace lleva al listado de cuentas, en vez de a una
+    /// ficha inexistente.
+    /// </summary>
+    internal static string BuildPlazoFijoVencimientoHtml(
+        string titularNombre,
+        string cuentaNombre,
+        Guid cuentaId,
+        DateOnly fechaVencimiento,
+        EstadoPlazoFijo estado,
+        string appBaseUrl)
+    {
+        var estadoTexto = estado == EstadoPlazoFijo.VENCIDO ? "vencido" : "próximo a vencer";
+        var esDigest = cuentaId == Guid.Empty;
+        var enlaceUrl = EscapeHtml(esDigest ? $"{appBaseUrl}/cuentas" : $"{appBaseUrl}/cuentas/{cuentaId}");
+        var enlaceTexto = esDigest ? "Ver cuentas" : "Abrir cuenta";
+        var vencimiento = fechaVencimiento == DateOnly.MinValue
+            ? string.Empty
+            : $"<p><strong>Vencimiento:</strong> {fechaVencimiento:dd/MM/yyyy}</p>";
+
+        return
+            $"<h2>Plazo fijo {EscapeHtml(estadoTexto)}</h2>" +
+            $"<p><strong>Titular:</strong> {EscapeHtml(titularNombre)}</p>" +
+            $"<p><strong>Cuenta:</strong> {EscapeHtml(cuentaNombre)}</p>" +
+            vencimiento +
+            $"<p><a href=\"{enlaceUrl}\">{enlaceTexto}</a></p>";
     }
 
     public async Task SendTestEmailAsync(string recipient, CancellationToken cancellationToken)

@@ -56,6 +56,11 @@ interface UserFormState {
   permisos: PermisoFormRow[];
 }
 
+// Campo que la validacion local ha marcado como invalido (y al que mueve el foco).
+type CampoInvalido = 'nombre_completo' | 'email' | 'password';
+
+const ERROR_USUARIO_ID = 'usuarios-modal-error';
+
 interface UsuarioDetalleResponse {
   usuario: {
     email: string;
@@ -174,7 +179,7 @@ function redundanciasToHumanMessage(redundancias: RedundanciaDto[]): string {
   const detalle = redundancias
     .map((r) => `[${scopeToTexto(r.scope)}] cubierta por [${scopeToTexto(r.cubierta_por)}]`)
     .join('; ');
-  return `Hay permisos redundantes (${redundancias.length}): ${detalle}. Quita los mas restrictivos o ampla los mas generales.`;
+  return `Hay permisos redundantes (${redundancias.length}): ${detalle}. Quita los más restrictivos o amplía los más generales.`;
 }
 
 function scopeToTexto(scope: PermisoScopeDto): string {
@@ -204,6 +209,10 @@ export default function UsuarioModal({
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [campoInvalido, setCampoInvalido] = useState<CampoInvalido | null>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const nombreRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   // Snapshot del formulario base para detectar cambios sin guardar.
   const baselineRef = useRef<string | null>(null);
   const { confirm, dialogProps: discardDialogProps } = useConfirmDialog();
@@ -211,7 +220,7 @@ export default function UsuarioModal({
   useUnsavedChanges(isDirty);
 
   const title = useMemo(
-    () => (editingId ? 'Editar Usuario' : 'Nuevo Usuario'),
+    () => (editingId ? 'Editar usuario' : 'Nuevo usuario'),
     [editingId]
   );
 
@@ -220,6 +229,7 @@ export default function UsuarioModal({
       setError(null);
       setLoading(false);
       setSubmitting(false);
+      setCampoInvalido(null);
       return;
     }
 
@@ -228,6 +238,7 @@ export default function UsuarioModal({
       setForm(fresh);
       baselineRef.current = JSON.stringify(fresh);
       setError(null);
+      setCampoInvalido(null);
       return;
     }
 
@@ -356,21 +367,36 @@ export default function UsuarioModal({
   };
 
   const save = async () => {
-    if (!form.nombre_completo.trim() || !form.email.trim()) {
+    // Validacion local: se marca el campo culpable y se lleva el foco a el.
+    if (!form.nombre_completo.trim()) {
+      setCampoInvalido('nombre_completo');
       setError('Escribe el nombre y el email del usuario.');
+      nombreRef.current?.focus();
+      return;
+    }
+
+    if (!form.email.trim()) {
+      setCampoInvalido('email');
+      setError('Escribe el nombre y el email del usuario.');
+      emailRef.current?.focus();
       return;
     }
 
     if (!editingId && form.password.length < 12) {
+      setCampoInvalido('password');
       setError('La contraseña debe tener al menos 12 caracteres para crear el usuario.');
+      passwordRef.current?.focus();
       return;
     }
 
     if (editingId && form.password.length > 0 && form.password.length < 12) {
+      setCampoInvalido('password');
       setError('La contraseña debe tener al menos 12 caracteres para cambiarla.');
+      passwordRef.current?.focus();
       return;
     }
 
+    setCampoInvalido(null);
     setSubmitting(true);
     setError(null);
 
@@ -436,7 +462,7 @@ export default function UsuarioModal({
               void save();
             }}
           >
-            {error && <p className="auth-error" role="alert">{error}</p>}
+            {error && <p id={ERROR_USUARIO_ID} className="auth-error" role="alert">{error}</p>}
 
             <section className="users-modal-section">
               <h3>Identidad</h3>
@@ -444,29 +470,43 @@ export default function UsuarioModal({
                 <label>
                   <span>Email</span>
                   <input
+                    ref={emailRef}
                     type="email"
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
                     placeholder="usuario@atlasbalance.local"
                     value={form.email}
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, email: event.target.value }))
-                    }
+                    aria-invalid={campoInvalido === 'email' ? true : undefined}
+                    aria-describedby={campoInvalido === 'email' ? ERROR_USUARIO_ID : undefined}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setForm((prev) => ({ ...prev, email: next }));
+                      if (next.trim()) {
+                        setCampoInvalido((current) => (current === 'email' ? null : current));
+                      }
+                    }}
                   />
                 </label>
 
                 <label>
-                  <span>Nombre Completo</span>
+                  <span>Nombre completo</span>
                   <input
+                    ref={nombreRef}
                     placeholder="Nombre y apellidos"
                     value={form.nombre_completo}
-                    onChange={(event) =>
+                    aria-invalid={campoInvalido === 'nombre_completo' ? true : undefined}
+                    aria-describedby={campoInvalido === 'nombre_completo' ? ERROR_USUARIO_ID : undefined}
+                    onChange={(event) => {
+                      const next = event.target.value;
                       setForm((prev) => ({
                         ...prev,
-                        nombre_completo: event.target.value,
-                      }))
-                    }
+                        nombre_completo: next,
+                      }));
+                      if (next.trim()) {
+                        setCampoInvalido((current) => (current === 'nombre_completo' ? null : current));
+                      }
+                    }}
                   />
                 </label>
 
@@ -489,12 +529,19 @@ export default function UsuarioModal({
                 <label>
                   <span>{editingId ? 'Nueva contraseña (opcional)' : 'Contraseña inicial'}</span>
                   <input
+                    ref={passwordRef}
                     type="password"
                     placeholder={editingId ? 'Solo si la quieres cambiar' : 'Mínimo 12 caracteres'}
                     value={form.password}
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, password: event.target.value }))
-                    }
+                    aria-invalid={campoInvalido === 'password' ? true : undefined}
+                    aria-describedby={campoInvalido === 'password' ? ERROR_USUARIO_ID : undefined}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setForm((prev) => ({ ...prev, password: next }));
+                      if (next.length >= 12 || (editingId && next.length === 0)) {
+                        setCampoInvalido((current) => (current === 'password' ? null : current));
+                      }
+                    }}
                   />
                 </label>
               </div>
@@ -696,7 +743,7 @@ export default function UsuarioModal({
                       {coherence === 'partial' && (
                         <div className="permiso-coherence-warning" data-testid={`permiso-coherence-warning-${index}`}>
                           <p>
-                            La cuenta seleccionada no coincide con el titular o el pais elegidos.
+                            La cuenta seleccionada no coincide con el titular o el país elegidos.
                           </p>
                           <div className="permiso-coherence-actions">
                             <button
@@ -721,7 +768,7 @@ export default function UsuarioModal({
                                 })
                               }
                             >
-                              Mantener pais y titular
+                              Mantener país y titular
                             </button>
                             {correccion && (
                               <button
@@ -853,7 +900,7 @@ export default function UsuarioModal({
                               })
                             }
                           />
-                          Aprobar importaciones
+                          Confirmar importaciones
                         </label>
                         <label>
                           <input
@@ -882,6 +929,18 @@ export default function UsuarioModal({
                           Cerrar conciliación
                         </label>
                       </fieldset>
+                      {permiso.puede_importar !== permiso.puede_aprobar_importaciones && (
+                        <p className="import-muted" role="status">
+                          {permiso.puede_importar
+                            ? 'Podrá preparar importaciones, pero otra persona tendrá que confirmarlas. Para que haga las dos cosas, marca también «Confirmar importaciones».'
+                            : 'Podrá confirmar las importaciones que preparen otros, pero no crear las suyas.'}
+                        </p>
+                      )}
+                      {(permiso.puede_importar || permiso.puede_aprobar_importaciones) && !permiso.puede_ver_cuentas && (
+                        <p className="import-muted" role="status">
+                          Para importar o confirmar necesita también «Ver cuentas» sobre esas cuentas, en esta fila o en otra.
+                        </p>
+                      )}
                     </div>
                   );
                 })}

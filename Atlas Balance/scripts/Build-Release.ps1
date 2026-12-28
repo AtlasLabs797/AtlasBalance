@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "V-03.03",
+    [string]$Version = "V-03.04",
     [string]$Runtime = "win-x64",
     [string]$Configuration = "Release",
     [switch]$CleanNpmInstall,

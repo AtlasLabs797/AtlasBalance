@@ -6,34 +6,26 @@ import { AppSelect } from '@/components/common/AppSelect';
 import ConfirmDialog from '@/components/common/ConfirmDialog';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import api from '@/services/api';
+import { useAiChatStore } from '@/stores/aiChatStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useUiStore } from '@/stores/uiStore';
 import { useUpdateStore } from '@/stores/updateStore';
 import { ChartColorField, COLOR_HEX_PATTERN } from '@/components/configuracion/ChartColorField';
 import { DecimalField } from '@/components/configuracion/DecimalField';
 import { NumberField } from '@/components/configuracion/NumberField';
+import { IaConexionesPanel } from '@/components/ia/IaConexionesPanel';
 import { CreateTokenModal } from '@/components/integraciones/CreateTokenModal';
 import { TokenCreatedModal } from '@/components/integraciones/TokenCreatedModal';
 import { TokenList } from '@/components/integraciones/TokenList';
-import {
-  OPENROUTER_DEFAULT_RUNTIME_MODEL,
-  aiProviderOptions,
-  getAiModelOptions,
-  getDefaultAiModel,
-  isOpenRouterFreeModel,
-  normalizeAiModel,
-  normalizeAiProvider,
-} from '@/utils/aiModels';
 import { extractErrorMessage } from '@/utils/errorMessage';
+import { notifyIaConfigChanged } from '@/utils/iaConfigSource';
 import { formatDateTime as formatDateTimeValue, parseStrictDecimal } from '@/utils/formatters';
 import { createPollLifecycle, type PollLifecycle } from '@/utils/pollLifecycle';
 import type {
   ConfiguracionSistema,
   DivisaActiva,
-  IaModel,
   IntegrationTokenListItem,
   PaginatedResponse,
   TipoCambio,
@@ -187,14 +179,6 @@ export default function ConfiguracionPage() {
     },
     revision: { comisiones_importe_minimo: 1, saldo_bajo_cooldown_horas: 24 },
     ia: {
-      provider: 'OPENROUTER',
-      openrouter_api_key: '',
-      openrouter_api_key_configurada: false,
-      openai_api_key: '',
-      openai_api_key_configurada: false,
-      minimax_api_key: '',
-      minimax_api_key_configurada: false,
-      model: OPENROUTER_DEFAULT_RUNTIME_MODEL,
       habilitada: false,
       usuario_puede_usar: false,
       configurada: false,
@@ -246,13 +230,13 @@ export default function ConfiguracionPage() {
 
   const [tokens, setTokens] = useState<IntegrationTokenListItem[]>([]);
   const [catalogos, setCatalogos] = useState<CatalogoPermisos>({ paises: [], titulares: [], cuentas: [] });
-  const [openRouterModels, setOpenRouterModels] = useState<IaModel[]>([]);
   const [showCreateTokenModal, setShowCreateTokenModal] = useState(false);
   const [tokenPlano, setTokenPlano] = useState<string | null>(null);
+  // V-03.04: el estado de la IA (configurada + mensaje) lo decide el servidor a
+  // partir de las conexiones. Vive fuera del formulario para poder refrescarlo
+  // al cambiar una conexion sin pisar lo escrito sin guardar.
+  const [iaEstado, setIaEstado] = useState({ configurada: false, mensaje_estado: 'La IA está desactivada globalmente.' });
 
-  // R-6: la busqueda del campo "Modelo" pasa por el hook de debounce ya
-  // existente: antes se pedia /ia/modelos en cada pulsacion de tecla.
-  const debouncedModelSearch = useDebouncedValue(config.ia.model, 300);
   // F-4: sondeo de la actualizacion; se detiene al desmontar la pagina.
   const updatePollRef = useRef<PollLifecycle | null>(null);
 
@@ -291,14 +275,6 @@ export default function ConfiguracionPage() {
   const loadConfiguracion = async () => {
     const cfg = await api.get<ConfiguracionConTls>('/configuracion');
     const fallbackIa: ConfiguracionSistema['ia'] = {
-      provider: 'OPENROUTER',
-      openrouter_api_key: '',
-      openrouter_api_key_configurada: false,
-      openai_api_key: '',
-      openai_api_key_configurada: false,
-      minimax_api_key: '',
-      minimax_api_key_configurada: false,
-      model: OPENROUTER_DEFAULT_RUNTIME_MODEL,
       habilitada: false,
       usuario_puede_usar: false,
       configurada: false,
@@ -325,7 +301,6 @@ export default function ConfiguracionPage() {
       max_context_rows: 80,
     };
     const loadedIa = cfg.data.ia ?? fallbackIa;
-    const loadedIaProvider = normalizeAiProvider(loadedIa.provider);
     const nextConfig: ConfiguracionConTls = {
       ...cfg.data,
       general: {
@@ -336,8 +311,8 @@ export default function ConfiguracionPage() {
       },
       // V-02.07: el backend ya no envia api_key ni smtp.password en el GET
       // (los DTO de respuesta no declaran esos campos). Los inicializamos
-      // aqui a '' igual que las claves de IA, porque son estado del
-      // formulario: sin esto el input pasaria a no controlado.
+      // aqui a '', porque son estado del formulario: sin esto el input
+      // pasaria a no controlado.
       // S-17: tls_mode se conserva si el backend lo devuelve; si no, "auto".
       smtp: { ...cfg.data.smtp, password: '', tls_mode: normalizarTlsMode(cfg.data.smtp?.tls_mode) },
       exchange: {
@@ -345,18 +320,32 @@ export default function ConfiguracionPage() {
         api_key_configurada: cfg.data.exchange?.api_key_configurada ?? false,
       },
       revision: cfg.data.revision ?? { comisiones_importe_minimo: 1, saldo_bajo_cooldown_horas: 24 },
-      ia: {
-        ...loadedIa,
-        provider: loadedIaProvider,
-        model: normalizeAiModel(loadedIaProvider, loadedIa.model),
-        openrouter_api_key: '',
-        openai_api_key: '',
-        minimax_api_key: '',
-      },
+      ia: loadedIa,
     };
     setConfig(nextConfig);
     configBaselineRef.current = JSON.stringify(nextConfig);
+    setIaEstado({
+      configurada: loadedIa.configurada,
+      mensaje_estado: loadedIa.mensaje_estado,
+    });
     setSmtpTo(cfg.data.smtp.from);
+  };
+
+  // V-03.04: tras cambiar una conexion de IA se relee solo el estado derivado
+  // (no el formulario, para no perder lo escrito sin guardar) y se avisa al chat
+  // para que recargue su configuracion.
+  const refrescarEstadoIa = async () => {
+    try {
+      const { data } = await api.get<ConfiguracionConTls>('/configuracion');
+      setIaEstado({
+        configurada: data.ia?.configurada ?? false,
+        mensaje_estado: data.ia?.mensaje_estado ?? 'La IA está desactivada globalmente.',
+      });
+    } catch {
+      // El panel de conexiones ya muestra su propio error si la peticion falla.
+    }
+    notifyIaConfigChanged();
+    void useAiChatStore.getState().refrescarConfig();
   };
 
   // A-8: recarga solo los tipos de cambio.
@@ -423,33 +412,6 @@ export default function ConfiguracionPage() {
     updatePollRef.current?.stop();
   }, []);
 
-  useEffect(() => {
-    if (normalizeAiProvider(config.ia.provider) !== 'OPENROUTER') {
-      return;
-    }
-
-    let mounted = true;
-    const loadModels = async () => {
-      try {
-        const { data } = await api.get<IaModel[]>('/ia/modelos', {
-          params: { provider: 'OPENROUTER', search: debouncedModelSearch || undefined },
-        });
-        if (mounted) {
-          setOpenRouterModels(data ?? []);
-        }
-      } catch {
-        if (mounted) {
-          setOpenRouterModels([]);
-        }
-      }
-    };
-
-    void loadModels();
-    return () => {
-      mounted = false;
-    };
-  }, [config.ia.provider, debouncedModelSearch]);
-
   const saveConfig = async (message: string) => {
     if (invalidDecimalsRef.current.size > 0) {
       throw new Error('Hay importes con formato inválido (presupuestos, costes o importe mínimo). Corrígelos antes de guardar.');
@@ -463,7 +425,6 @@ export default function ConfiguracionPage() {
     if (colorInvalido) {
       throw new Error(`${CHART_COLOR_FIELDS[colorInvalido].campo} no es válido. Escribe un hexadecimal como #1A2B3C (o #fff) o deja el campo vacío para usar el color del tema.`);
     }
-    const aiProvider = normalizeAiProvider(config.ia.provider);
     const payload: ConfiguracionConTls = {
       ...config,
       // S-17: el modo TLS viaja siempre en el objeto smtp del guardado.
@@ -475,11 +436,6 @@ export default function ConfiguracionPage() {
         color_ingresos: config.dashboard.color_ingresos.trim(),
         color_egresos: config.dashboard.color_egresos.trim(),
         color_saldo: config.dashboard.color_saldo.trim(),
-      },
-      ia: {
-        ...config.ia,
-        provider: aiProvider,
-        model: normalizeAiModel(aiProvider, config.ia.model),
       },
     };
     await api.put('/configuracion', payload);
@@ -497,14 +453,7 @@ export default function ConfiguracionPage() {
         api_key_configurada:
           refreshed.data.exchange?.api_key_configurada ?? config.exchange.api_key_configurada,
       },
-      ia: {
-        ...(refreshed.data.ia ?? config.ia),
-        provider: normalizeAiProvider(refreshed.data.ia?.provider ?? config.ia.provider),
-        model: normalizeAiModel(refreshed.data.ia?.provider ?? config.ia.provider, refreshed.data.ia?.model ?? config.ia.model),
-        openrouter_api_key: '',
-        openai_api_key: '',
-        minimax_api_key: '',
-      },
+      ia: refreshed.data.ia ?? config.ia,
       smtp: {
         ...(refreshed.data.smtp ?? config.smtp),
         password: '',
@@ -516,6 +465,10 @@ export default function ConfiguracionPage() {
     setConfig(merged);
     // Tras guardar, la configuracion vuelve a estar limpia: reseteamos la linea base.
     configBaselineRef.current = JSON.stringify(merged);
+    setIaEstado({
+      configurada: merged.ia.configurada,
+      mensaje_estado: merged.ia.mensaje_estado,
+    });
     setFeedback(message);
   };
 
@@ -903,27 +856,6 @@ export default function ConfiguracionPage() {
 
   if (loading) return <PageSkeleton rows={5} />;
 
-  const selectedAiProvider = normalizeAiProvider(config.ia.provider);
-  const selectedAiModel = normalizeAiModel(selectedAiProvider, config.ia.model);
-  const aiModelOptions = getAiModelOptions(selectedAiProvider);
-  const openRouterModelOptions = openRouterModels.length > 0
-    ? openRouterModels.map((model) => ({ value: model.id, label: model.nombre || model.id }))
-    : aiModelOptions;
-  const aiUsesOpenAi = selectedAiProvider === 'OPENAI';
-  const aiUsesMiniMax = selectedAiProvider === 'MINIMAX';
-  const aiUsesOpenRouter = selectedAiProvider === 'OPENROUTER';
-  const aiProviderLabel = aiUsesOpenAi ? 'OpenAI' : aiUsesMiniMax ? 'MiniMax' : 'OpenRouter';
-  const aiApiKeyValue = aiUsesOpenAi
-    ? config.ia.openai_api_key
-    : aiUsesMiniMax
-      ? config.ia.minimax_api_key
-      : config.ia.openrouter_api_key;
-  const aiApiKeyConfigured = aiUsesOpenAi
-    ? config.ia.openai_api_key_configurada
-    : aiUsesMiniMax
-      ? config.ia.minimax_api_key_configurada
-      : config.ia.openrouter_api_key_configurada;
-
   return (
     <section className="config-page page">
       <header className="config-header page-header">
@@ -1144,6 +1076,10 @@ export default function ConfiguracionPage() {
       )}
 
       {tab === 'revision-ia' && (
+        <>
+        {/* V-03.04: el panel de conexiones va FUERA del formulario (la pestana
+            es un <form> y no admite forms ni botones submit anidados). */}
+        <IaConexionesPanel onConexionesCambiadas={() => void refrescarEstadoIa()} />
         <form
           id="config-panel-revision-ia"
           className="config-card config-card--general"
@@ -1153,7 +1089,7 @@ export default function ConfiguracionPage() {
         >
           <header className="config-card-headline">
             <h2>Revisión e IA</h2>
-            <p className="config-subtitle">Umbrales operativos, antiduplicados de alertas y proveedor de IA financiera.</p>
+            <p className="config-subtitle">Umbrales operativos, antiduplicados de alertas y ajustes de la IA financiera.</p>
           </header>
 
           <div className="config-general-layout">
@@ -1205,99 +1141,27 @@ export default function ConfiguracionPage() {
                 />
                 IA activada globalmente
               </label>
-              <div className="config-field-grid">
-                <AppSelect
-                  className="config-inline-select"
-                  label="Proveedor"
-                  value={config.ia.provider}
-                  options={aiProviderOptions}
-                  onChange={(value) => setConfig((p) => ({ ...p, ia: { ...p.ia, provider: value, model: getDefaultAiModel(value), max_input_tokens: value === 'MINIMAX' ? 1000000 - p.ia.max_output_tokens : p.ia.max_input_tokens } }))}
+              <label className="config-check">
+                <input
+                  type="checkbox"
+                  checked={config.ia.permite_retencion_datos}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, ia: { ...p.ia, permite_retencion_datos: e.target.checked } }))
+                  }
                 />
-                {aiUsesOpenRouter ? (
-                  <>
-                    <p className="import-muted">
-                      El modelo predeterminado es <code>openrouter/auto</code>, que exige retención
-                      cero de datos (ZDR) al proveedor. Atlas Balance seudonimiza el contexto antes
-                      de enviarlo.
-                    </p>
-                    <label className="config-check">
-                      <input
-                        type="checkbox"
-                        checked={config.ia.permite_retencion_datos}
-                        onChange={(e) =>
-                          setConfig((p) => ({ ...p, ia: { ...p.ia, permite_retencion_datos: e.target.checked } }))
-                        }
-                      />
-                      Permitir modelos gratuitos de OpenRouter
-                    </label>
-                    <p className="auth-error" role="status">
-                      Los modelos gratuitos de OpenRouter pueden guardar y usar para entrenamiento
-                      los datos enviados (importes, saldos y conceptos). Actívalo solo si tu empresa
-                      lo acepta.
-                    </p>
-                  </>
-                ) : (
-                  <p className="auth-error" role="status">
-                    Aviso: con {aiProviderLabel} la aplicación no puede exigir retención cero por
-                    consulta (solo OpenRouter lo soporta). El contexto financiero se envía a {aiProviderLabel}
-                    y su conservación depende de la configuración/contrato de tu cuenta con ese proveedor.
-                    Para datos financieros reales on-premise, usa OpenRouter o confirma la retención cero
-                    a nivel de cuenta antes de activarlo.
-                  </p>
-                )}
-                <label className="config-field">
-                  <span>Clave API de {aiProviderLabel}</span>
-                  <input
-                    type="password"
-                    placeholder={aiApiKeyConfigured ? 'Dejar en blanco para conservar' : `Pega la clave API de ${aiProviderLabel}`}
-                    value={aiApiKeyValue}
-                    onChange={(e) =>
-                      setConfig((p) => ({
-                        ...p,
-                        ia: aiUsesOpenAi
-                          ? { ...p.ia, openai_api_key: e.target.value }
-                          : aiUsesMiniMax
-                            ? { ...p.ia, minimax_api_key: e.target.value }
-                            : { ...p.ia, openrouter_api_key: e.target.value },
-                      }))
-                    }
-                  />
-                </label>
-                {aiUsesOpenRouter ? (
-                  <label className="config-field">
-                    <span>Modelo</span>
-                    <input
-                      list="openrouter-modelos"
-                      value={config.ia.model}
-                      placeholder="openrouter/auto o proveedor/modelo"
-                      onChange={(e) => setConfig((p) => ({ ...p, ia: { ...p.ia, model: e.target.value } }))}
-                    />
-                    <datalist id="openrouter-modelos">
-                      {openRouterModelOptions.map((model) => (
-                        <option key={model.value} value={model.value}>
-                          {isOpenRouterFreeModel(model.value) && !config.ia.permite_retencion_datos
-                            ? `${model.label} (requiere permitir modelos gratuitos)`
-                            : model.label}
-                        </option>
-                      ))}
-                    </datalist>
-                  </label>
-                ) : (
-                  <AppSelect
-                    className="config-inline-select"
-                    label="Modelo"
-                    value={selectedAiModel}
-                    options={aiModelOptions}
-                    onChange={(value) => setConfig((p) => ({ ...p, ia: { ...p.ia, model: value, max_input_tokens: aiUsesMiniMax && value === 'MiniMax-M3.1-Flash' ? 1000000 - p.ia.max_output_tokens : p.ia.max_input_tokens } }))}
-                  />
-                )}
-              </div>
-              <p className={config.ia.configurada ? 'config-note' : 'config-note config-note--warning'}>
-                {config.ia.mensaje_estado || 'Configura IA antes de permitir consultas.'}
+                Permitir modelos gratuitos de OpenRouter
+              </label>
+              <p className="auth-error" role="status">
+                Los modelos gratuitos de OpenRouter pueden guardar y usar para entrenamiento
+                los datos enviados (importes, saldos y conceptos). Actívalo solo si tu empresa
+                lo acepta.
               </p>
-              {!aiApiKeyConfigured && !aiApiKeyValue ? (
-                <p className="config-note config-note--warning">Sin clave API: el chat mostrará un aviso y no llamará al proveedor.</p>
-              ) : null}
+              <p className={iaEstado.configurada ? 'config-note' : 'config-note config-note--warning'} role="status">
+                {iaEstado.mensaje_estado || 'Configura IA antes de permitir consultas.'}
+              </p>
+              <p className="config-note">
+                La conexión en uso del panel «Conexiones de IA» es la que usa toda la aplicación. El modelo y el esfuerzo se eligen en la caja del chat.
+              </p>
             </article>
 
             <article className="config-section-panel">
@@ -1422,6 +1286,7 @@ export default function ConfiguracionPage() {
             </button>
           </div>
         </form>
+        </>
       )}
 
       {tab === 'divisas' && (
@@ -1678,7 +1543,7 @@ export default function ConfiguracionPage() {
           aria-labelledby="config-tab-integraciones"
         >
           <section className="config-card">
-            <h2>Tokens OpenClaw</h2>
+            <h2>Tokens Agent Harness</h2>
             <div className="import-actions">
               <button type="button" className="button-primary" onClick={() => setShowCreateTokenModal(true)} disabled={busy}>Crear token</button>
             </div>
@@ -1686,7 +1551,7 @@ export default function ConfiguracionPage() {
 
           <section className="config-card">
             <h2>Tokens existentes</h2>
-            <TokenList tokens={tokens} busy={busy} onRevocar={revokeToken} onRotar={rotateToken} onEliminar={deleteToken} />
+            <TokenList tokens={tokens} busy={busy} onRevocar={revokeToken} onRotar={rotateToken} onEliminar={deleteToken} onRecargar={loadTokens} />
           </section>
         </div>
       )}

@@ -149,9 +149,9 @@ public static class SeedData
             // el operador esta ejecutando. Mantener una version atras provoca que el
             // default de versiones y el campo "app_version" que reportan
             // servicios como ActualizacionService.Invoke o SettingsTray queden
-            // una version atras del runtime real. Se actualiza a V-03.03, que
+            // una version atras del runtime real. Se actualiza a V-03.04, que
             // es el InformationalVersion declarado en Directory.Build.props.
-            ["app_version"] = ("V-03.03", "string", "Version instalada"),
+            ["app_version"] = ("V-03.04", "string", "Version instalada"),
             ["app_update_check_url"] = (ConfigurationDefaults.UpdateCheckUrl, "string", "Repositorio oficial de GitHub para actualizaciones"),
             ["app_update_auto_enabled"] = ("false", "bool", "Aplicar automaticamente releases firmados de GitHub"),
             ["app_update_auto_hour_utc"] = ("3", "int", "Hora UTC minima para la comprobacion automatica diaria"),
@@ -174,11 +174,8 @@ public static class SeedData
             ["revision_comisiones_importe_minimo"] = ("1", "decimal", "Importe minimo para mostrar comisiones en revision"),
             ["alerta_saldo_cooldown_horas"] = ("24", "int", "Horas minimas entre emails duplicados de saldo bajo"),
             ["ai_enabled"] = ("false", "bool", "Interruptor global de IA financiera"),
-            ["ai_provider"] = ("OPENROUTER", "string", "Proveedor de IA financiera"),
-            ["ai_model"] = ("", "string", "Modelo de IA seleccionado"),
-            ["openrouter_api_key"] = ("", "string", "Clave API de OpenRouter protegida"),
-            ["openai_api_key"] = ("", "string", "Clave API de OpenAI protegida"),
-            ["minimax_api_key"] = ("", "string", "Clave API de MiniMax protegida"),
+            // V-03.04: proveedor, modelo y claves viven en IA_CONEXIONES; si se
+            // sembraran aqui volverian a aparecer tras la migracion.
             ["ai_requests_per_minute"] = ("6", "int", "Consultas maximas de IA por usuario y minuto"),
             ["ai_requests_per_hour"] = ("30", "int", "Consultas maximas de IA por usuario y hora"),
             ["ai_requests_per_day"] = ("60", "int", "Consultas maximas de IA por usuario y dia"),

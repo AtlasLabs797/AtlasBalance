@@ -123,8 +123,6 @@ export const queryKeys = {
 
   ia: {
     config: (params: { usuarioId: string }) => ['ia', 'config', params] as const,
-    modelos: (params: { usuarioId: string; provider: string; search?: string | null }) =>
-      ['ia', 'modelos', params] as const,
   },
 
   sistema: {

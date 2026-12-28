@@ -12,6 +12,8 @@ const openDialogStack: symbol[] = [];
 interface DialogFocusOptions {
   onEscape?: () => void;
   initialFocus?: () => HTMLElement | null;
+  /** Devuelve false para no devolver el foco al disparador (p. ej. si se navega). */
+  shouldRestoreFocus?: () => boolean;
 }
 
 export function useDialogFocus<T extends HTMLElement>(
@@ -20,15 +22,17 @@ export function useDialogFocus<T extends HTMLElement>(
 ) {
   const dialogRef = useRef<T | null>(null);
   const triggerRef = useRef<Element | null>(null);
-  const { initialFocus, onEscape } = options;
+  const { initialFocus, onEscape, shouldRestoreFocus } = options;
   const initialFocusRef = useRef(initialFocus);
   const onEscapeRef = useRef(onEscape);
+  const shouldRestoreFocusRef = useRef(shouldRestoreFocus);
   useBlockingOverlay(open);
 
   useEffect(() => {
     initialFocusRef.current = initialFocus;
     onEscapeRef.current = onEscape;
-  }, [initialFocus, onEscape]);
+    shouldRestoreFocusRef.current = shouldRestoreFocus;
+  }, [initialFocus, onEscape, shouldRestoreFocus]);
 
   useEffect(() => {
     if (!open) {
@@ -63,7 +67,10 @@ export function useDialogFocus<T extends HTMLElement>(
         return;
       }
 
-      const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []);
+      // Un boton con tabindex="-1" (opciones de una lista) casa con el selector
+      // pero no es parada de Tab: como "ultimo" elemento dejaria escapar el foco.
+      const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? [])
+        .filter((element) => element.tabIndex >= 0);
       if (focusable.length === 0) {
         event.preventDefault();
         dialogRef.current?.focus();
@@ -91,7 +98,7 @@ export function useDialogFocus<T extends HTMLElement>(
       if (stackIndex !== -1) {
         openDialogStack.splice(stackIndex, 1);
       }
-      if (triggerRef.current instanceof HTMLElement) {
+      if (triggerRef.current instanceof HTMLElement && (shouldRestoreFocusRef.current?.() ?? true)) {
         triggerRef.current.focus();
       }
     };

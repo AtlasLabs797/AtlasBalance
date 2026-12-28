@@ -2,7 +2,8 @@ namespace AtlasBalance.API.Services;
 
 /// <summary>
 /// V-02.07: seudonimos estables y opacos para los nombres de titular y cuenta
-/// que se exponen a la integracion externa OpenClaw. El GUID completo de la
+/// que se exponen a la integracion externa Agent Harness (solo si el token pide
+/// anonimizar). El GUID completo de la
 /// entidad ya viaja en el campo "id" de cada respuesta, asi que el seudonimo
 /// no anade informacion nueva: es solo una etiqueta opaca y estable derivada
 /// de ese mismo GUID, para que un consumidor que retenga los datos no sepa de

@@ -138,9 +138,6 @@ public sealed class IaControllerConfigPermisosTests
 
         public int ConfigCalls { get; private set; }
 
-        public Task<IReadOnlyList<IaModelResponse>> GetModelsAsync(string? provider, string? search, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<IaModelResponse>>([]);
-
         public Task<IaChatResponse> AskAsync(
             UserAccessScope scope,
             string question,

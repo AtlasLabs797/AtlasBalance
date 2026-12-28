@@ -196,7 +196,7 @@ export default function LoginPage() {
         className="auth-theme-toggle"
         onClick={toggleTheme}
         aria-pressed={theme === 'dark'}
-        aria-label={`Cambiar a modo ${theme === 'light' ? 'oscuro' : 'claro'}`}
+        aria-label="Modo oscuro"
         title={`Cambiar a modo ${theme === 'light' ? 'oscuro' : 'claro'}`}
       >
         {theme === 'light' ? <IconMoon /> : <IconSun />}
@@ -278,7 +278,7 @@ export default function LoginPage() {
                   className="auth-password-toggle"
                   onClick={() => setShowPassword((current) => !current)}
                   aria-pressed={showPassword}
-                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  aria-label="Mostrar contraseña"
                   title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                 >
                   {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}

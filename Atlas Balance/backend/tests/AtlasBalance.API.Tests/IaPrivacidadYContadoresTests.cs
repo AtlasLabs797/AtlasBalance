@@ -85,7 +85,8 @@ public class IaPrivacidadYContadoresTests
         await planificador.PlanToJsonAsync(
             "cual es mi saldo",
             IntentPlanner.OperacionesPermitidas,
-            CancellationToken.None);
+            CancellationToken.None,
+            AiConfiguration.OpenRouterAutoModel);
 
         using var documentoServicio = JsonDocument.Parse(httpServicio.LastPayload);
         using var documentoPlanificador = JsonDocument.Parse(httpPlanificador.LastPayload);
@@ -112,11 +113,9 @@ public class IaPrivacidadYContadoresTests
         });
         db.Configuraciones.AddRange(
             new Configuracion { Clave = "ai_enabled", Valor = "true", Tipo = "bool", Descripcion = "IA habilitada" },
-            new Configuracion { Clave = "ai_provider", Valor = "OPENAI", Tipo = "string", Descripcion = "Proveedor IA" },
-            new Configuracion { Clave = "ai_model", Valor = "gpt-4o-mini", Tipo = "string", Descripcion = "Modelo IA" },
-            new Configuracion { Clave = "openai_api_key", Valor = "test-key", Tipo = "secret", Descripcion = "API key" },
             new Configuracion { Clave = "ai_max_output_tokens", Valor = "100", Tipo = "int", Descripcion = "Salida" },
             new Configuracion { Clave = "ai_max_context_rows", Valor = "10", Tipo = "int", Descripcion = "Contexto" });
+        IaConexionTestSeed.Agregar(db, "OPENAI", "gpt-4o-mini");
         await db.SaveChangesAsync();
         var http = new CapturingHttpClientFactory();
         var sut = BuildSut(db, http);
@@ -160,12 +159,10 @@ public class IaPrivacidadYContadoresTests
         });
         db.Configuraciones.AddRange(
             new Configuracion { Clave = "ai_enabled", Valor = "true", Tipo = "bool", Descripcion = "IA habilitada" },
-            new Configuracion { Clave = "ai_provider", Valor = "OPENROUTER", Tipo = "string", Descripcion = "Proveedor IA" },
-            new Configuracion { Clave = "ai_model", Valor = model, Tipo = "string", Descripcion = "Modelo IA" },
-            new Configuracion { Clave = "openrouter_api_key", Valor = "test-key", Tipo = "secret", Descripcion = "API key" },
             new Configuracion { Clave = "ai_max_output_tokens", Valor = "100", Tipo = "int", Descripcion = "Salida" },
             new Configuracion { Clave = "ai_max_context_rows", Valor = "10", Tipo = "int", Descripcion = "Contexto" },
             new Configuracion { Clave = "ai_allow_data_retention", Valor = permitirRetencionDatos ? "true" : "false", Tipo = "bool", Descripcion = "Permitir modelos gratuitos" });
+        IaConexionTestSeed.Agregar(db, "OPENROUTER", model);
         await db.SaveChangesAsync();
         return userId;
     }
@@ -263,9 +260,6 @@ public sealed class IaContadoresConcurrenciaTests
             });
             await UpsertConfigAsync(setup,
                 ("ai_enabled", "true", "bool"),
-                ("ai_provider", "OPENROUTER", "string"),
-                ("ai_model", AiConfiguration.OpenRouterAutoModel, "string"),
-                ("openrouter_api_key", "test-key", "secret"),
                 ("ai_max_output_tokens", "100", "int"),
                 ("ai_max_context_rows", "10", "int"),
                 ("ai_requests_per_minute", "1000", "int"),
@@ -281,6 +275,7 @@ public sealed class IaContadoresConcurrenciaTests
                 ("ai_usage_total_requests", "0", "int"),
                 ("ai_usage_last_user_id", "", "string"),
                 ("ai_usage_last_at_utc", "", "datetime"));
+            IaConexionTestSeed.Agregar(setup, "OPENROUTER", AiConfiguration.OpenRouterAutoModel);
             await setup.SaveChangesAsync();
         }
 

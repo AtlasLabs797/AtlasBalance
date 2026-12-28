@@ -3,14 +3,13 @@ import api from '@/services/api';
 import { usePaisScopeStore } from '@/stores/paisScopeStore';
 import type { IaChatResponse, IaConfig } from '@/types';
 import {
-  getAiModelLabel,
-  normalizeAiModel,
   normalizeThinkingMode,
-  resolveSelectedModelAfterConfigRefresh,
+  nivelesAdmitidos,
+  resolveActiveModel,
   type ThinkingMode,
 } from '@/utils/aiModels';
 import { friendlyIaError } from '@/utils/iaErrors';
-import { getSessionGeneration, isSessionGenerationCurrent } from '@/utils/sessionScope';
+import { getBrowserStorage, getSessionGeneration, isSessionGenerationCurrent, USER_SCOPED_STORAGE_KEYS } from '@/utils/sessionScope';
 
 // V-02.09 (Fase 1.6): tipos del chat. Antes vivian dentro de AiChatPanel.tsx;
 // se mueven al store (y se reexportan desde @/types) para que el store pueda
@@ -54,11 +53,13 @@ interface AiChatState {
   // V-02.09 (Fase UI): modo de pensamiento seleccionado por el usuario. Se
   // persiste entre mensajes pero no se borra con `reset()` (es preferencia).
   thinkingMode: ThinkingMode;
-  // V-03.01: el selector visual del composer permite cambiar el modelo dentro
-  // del catalogo admitido por el provider configurado.
+  // V-03.04: modelo elegido por el usuario en la caja del chat entre los
+  // modelos detectados de la conexion activa.
   selectedModel: string | null;
 
   ensureConfig: () => Promise<void>;
+  /** Fuerza una recarga de /ia/config (por ejemplo, tras cambiar una conexion). */
+  refrescarConfig: () => Promise<void>;
   setThinkingMode: (mode: ThinkingMode) => void;
   setSelectedModel: (model: string) => void;
   ask: (prompt: string) => Promise<void>;
@@ -69,6 +70,47 @@ interface AiChatState {
 const CONFIG_TTL_MS = 30 * 1000;
 const MAX_PROMPT_LENGTH = 500;
 
+// V-03.04: la eleccion de modelo y esfuerzo se recuerda en este navegador
+// entre recargas. Si el almacenamiento esta bloqueado, la preferencia solo
+// dura la sesion.
+function readStored(key: string): string | null {
+  try {
+    return getBrowserStorage('localStorage')?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string | null): void {
+  try {
+    const storage = getBrowserStorage('localStorage');
+    if (!storage) {
+      return;
+    }
+    if (value) {
+      storage.setItem(key, value);
+    } else {
+      storage.removeItem(key);
+    }
+  } catch {
+    // Sin almacenamiento: la preferencia solo dura la sesion.
+  }
+}
+
+function initialThinkingMode(): ThinkingMode {
+  // Sin config todavia no se puede validar contra los niveles del modelo: se
+  // valida en cuanto llega /ia/config.
+  return ((readStored(USER_SCOPED_STORAGE_KEYS.aiThinkingMode) ?? '').trim() || 'auto') as ThinkingMode;
+}
+
+function initialSelectedModel(): string | null {
+  return (readStored(USER_SCOPED_STORAGE_KEYS.aiModel) ?? '').trim() || null;
+}
+
+function nivelesDelModelo(config: IaConfig | null | undefined, modelId: string): string[] {
+  return nivelesAdmitidos(config?.modelos?.find((modelo) => modelo.id === modelId));
+}
+
 export const useAiChatStore = create<AiChatState>((set, get) => ({
   messages: [],
   loading: false,
@@ -77,8 +119,8 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
   config: null,
   configCheckedAt: null,
   configLoading: false,
-  thinkingMode: 'auto',
-  selectedModel: null,
+  thinkingMode: initialThinkingMode(),
+  selectedModel: initialSelectedModel(),
 
   ensureConfig: async () => {
     const generation = getSessionGeneration();
@@ -96,21 +138,17 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
       const { data } = await api.get<IaConfig>('/ia/config');
       if (!isSessionGenerationCurrent(generation)) return;
       const currentThinkingMode = get().thinkingMode;
-      // P5 V-03.01: si el admin cambio el provider/modelo, el modelo seleccionado
-      // en el chat puede haber dejado de ser valido. Sin este reseteo, la
-      // siguiente pregunta seguia mandando el modelo viejo y el backend
-      // respondia 400 hasta que el usuario cerraba sesion.
-      const nextSelectedModel = resolveSelectedModelAfterConfigRefresh(get().selectedModel, data.modelos_permitidos);
+      // V-03.04: el modelo elegido puede haber dejado de existir (el admin
+      // cambio de conexion o la conexion ya no lo detecta). resolveActiveModel
+      // cae al modelo inicial de la configuracion sin perder la preferencia.
+      const activeModel = resolveActiveModel(get().selectedModel, data.model, data.modelos);
       set({
         config: data,
         configCheckedAt: now,
         configLoading: false,
-        // Si el provider no admite el thinking_mode actual, degradamos a auto
-        // para no enviar un valor que el backend rechazaria.
-        thinkingMode: currentThinkingMode === 'auto'
-          ? 'auto'
-          : normalizeThinkingMode(data.provider, currentThinkingMode, data.model),
-        selectedModel: nextSelectedModel,
+        // Si el nivel de pensamiento actual no lo admite el modelo activo,
+        // vuelve a "auto" para no enviar un valor que el backend rechazaria.
+        thinkingMode: normalizeThinkingMode(currentThinkingMode, nivelesDelModelo(data, activeModel)),
         messages: data.configurada
           ? get().messages
           : [
@@ -131,9 +169,23 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
     }
   },
 
-  setThinkingMode: (mode) => set({ thinkingMode: mode }),
+  refrescarConfig: async () => {
+    set({ configCheckedAt: null });
+    await get().ensureConfig();
+  },
 
-  setSelectedModel: (model) => set({ selectedModel: model }),
+  setThinkingMode: (mode) => {
+    writeStored(USER_SCOPED_STORAGE_KEYS.aiThinkingMode, mode);
+    set({ thinkingMode: mode });
+  },
+
+  setSelectedModel: (model) => {
+    writeStored(USER_SCOPED_STORAGE_KEYS.aiModel, model);
+    // Al cambiar de modelo, si el nivel actual no lo admite, pasa a "auto".
+    const nextThinkingMode = normalizeThinkingMode(get().thinkingMode, nivelesDelModelo(get().config, model));
+    writeStored(USER_SCOPED_STORAGE_KEYS.aiThinkingMode, nextThinkingMode);
+    set({ selectedModel: model, thinkingMode: nextThinkingMode });
+  },
 
   ask: async (rawPrompt) => {
     const generation = getSessionGeneration();
@@ -159,9 +211,14 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
       return;
     }
 
-    const { thinkingMode, selectedModel, config: cfg } = get();
-    const provider = cfg?.provider;
-    const activeModel = normalizeAiModel(provider, selectedModel || cfg?.model);
+    const { selectedModel, config: cfg } = get();
+    const activeModel = resolveActiveModel(selectedModel, cfg?.model, cfg?.modelos);
+    if (!activeModel) {
+      set({ error: 'Elige un modelo para empezar.' });
+      return;
+    }
+
+    const thinkingMode = normalizeThinkingMode(get().thinkingMode, nivelesDelModelo(cfg, activeModel));
     const selectedPaisId = usePaisScopeStore.getState().selectedPaisId;
     const askedAt = Date.now();
 
@@ -179,12 +236,12 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
         pais_id: selectedPaisId || undefined,
         thinking_mode: thinkingMode,
       }, {
-        // V-02.09 (Fase 1.3): el HttpClient del backend (openrouter/openai/minimax)
-        // tiene timeout 45s; el default de axios es 15s, asi que cualquier consulta
-        // medianamente larga se cancela antes de poder recibir respuesta. La
-        // /ia/chat es la unica ruta con esta ventana amplia; el resto mantiene
-        // el timeout defensivo de 15s.
-        timeout: 45_000,
+        // V-03.04: el servidor espera hasta 120 s en /ia/chat (el proveedor
+        // externo puede tardar con modelos grandes). El default de axios es
+        // 15s y cancelaba la consulta antes de recibir respuesta: la /ia/chat
+        // es la unica ruta con esta ventana amplia; el resto mantiene el
+        // timeout defensivo de 15s.
+        timeout: 130_000,
       });
       if (!isSessionGenerationCurrent(generation)) return;
       set({
@@ -196,7 +253,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
             timestamp: Date.now(),
             meta: {
               movimientosAnalizados: data.movimientos_analizados,
-              model: getAiModelLabel(data.provider, data.model),
+              model: data.model,
               tokens: `${data.tokens_entrada_estimados}/${data.tokens_salida_estimados}`,
               coste: `${data.coste_estimado_eur.toFixed(6)} EUR`,
               aviso: data.aviso,
@@ -222,6 +279,9 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
         lastFailedPrompt: prompt,
         loading: false,
       });
+      // El admin pudo cambiar la conexion con el chat abierto: se recargan los
+      // modelos para que el selector no siga ofreciendo los anteriores.
+      void get().refrescarConfig();
     }
   },
 
@@ -231,8 +291,8 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
     // siguiente pregunta arranque limpia en el servidor (memoria de intencion).
     // Si el endpoint falla, limpiamos la UI igualmente: el siguiente mensaje
     // creara un nuevo contexto implicitamente al no encontrar nada en cache.
-    // NO tocamos thinkingMode: es preferencia del usuario y debe sobrevivir
-    // a un "Nueva conversacion".
+    // NO tocamos thinkingMode ni selectedModel: son preferencias del usuario y
+    // deben sobrevivir a un "Nueva conversacion".
     try {
       await api.post('/ia/conversacion/nueva');
     } catch {
@@ -247,6 +307,10 @@ export const useAiChatStore = create<AiChatState>((set, get) => ({
   },
 
   clear: () => {
+    // Cierre de sesion: lo recordado tambien se borra para que el siguiente
+    // usuario del mismo navegador no herede la eleccion.
+    writeStored(USER_SCOPED_STORAGE_KEYS.aiModel, null);
+    writeStored(USER_SCOPED_STORAGE_KEYS.aiThinkingMode, null);
     set({
       messages: [],
       loading: false,

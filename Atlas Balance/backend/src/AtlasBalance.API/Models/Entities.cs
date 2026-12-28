@@ -424,9 +424,49 @@ public class IntegrationToken : ISoftDelete
     public Guid? RotatedFromTokenId { get; set; }
     public string EndpointScopesJson { get; set; } = "[]";
     public string? LastUsedIpAddress { get; set; }
+    // V-03.04: si es false, la integracion recibe los nombres reales de titulares y cuentas.
+    public bool AnonimizarNombres { get; set; } = true;
     public Guid UsuarioCreadorId { get; set; }
     public DateTime? DeletedAt { get; set; }
     public Guid? DeletedById { get; set; }
+}
+
+// V-03.04: credencial de un proveedor de IA. Sin soft delete a proposito: borrar
+// una conexion tiene que destruir sus secretos, no esconderlos.
+public class IaConexion
+{
+    public Guid Id { get; set; }
+    public string Nombre { get; set; } = string.Empty;
+    public string Proveedor { get; set; } = string.Empty;
+    // Solo para el proveedor PERSONALIZADO; el resto usa la URL del catalogo.
+    public string? BaseUrl { get; set; }
+    // Clave API o access token OAuth, siempre protegido con ISecretProtector.
+    public string CredencialProtegida { get; set; } = string.Empty;
+    public string? RefreshTokenProtegido { get; set; }
+    public string? IdTokenProtegido { get; set; }
+    public DateTime? TokenExpiraEn { get; set; }
+    public string? OauthClientId { get; set; }
+    public string? OauthSub { get; set; }
+    public string? CuentaEmail { get; set; }
+    public EstadoIaConexion Estado { get; set; } = EstadoIaConexion.Conectada;
+    public string? UltimoError { get; set; }
+    // Como mucho hay una activa, y la usa toda la aplicacion.
+    public bool Activa { get; set; }
+    // Modelo que traia la configuracion anterior a V-03.04. El chat lo propone
+    // hasta que el usuario elige otro; las conexiones nuevas no tienen.
+    public string? Modelo { get; set; }
+    public string ModelosJson { get; set; } = "[]";
+    public DateTime? ModelosActualizadosEn { get; set; }
+    public DateTime FechaCreacion { get; set; } = DateTime.UtcNow;
+    public DateTime? FechaModificacion { get; set; }
+    public Guid? CreadoPorId { get; set; }
+}
+
+public enum EstadoIaConexion
+{
+    Conectada,
+    RequiereReautenticacion,
+    Error
 }
 
 public class IntegrationPermission

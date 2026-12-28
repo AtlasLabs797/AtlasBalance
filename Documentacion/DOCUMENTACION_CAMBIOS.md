@@ -1,3 +1,97 @@
+# 2026-12-28 - V-03.04 - Auditoria NuGet del PR 44
+
+- Trabajo: corregir GHSA-jhxf-6qff-p2jg en la dependencia transitiva y el runtime de Windows.
+- Archivos: `global.json`, `AtlasBalance.API.csproj`, `packages.lock.json` de la API y las dos suites de pruebas, registro de version, documentacion tecnica, incidencias y bitacora.
+- Verificacion: restauracion con `--locked-mode` y runtime 10.0.16, auditoria NuGet sin hallazgos en los cuatro proyectos.
+- Pendientes: repetir CI y publicar el paquete firmado.
+
+# 2026-12-28 - V-03.04 - Preparacion de la release
+
+- Trabajo: documentar la actualizacion desde V-03.03 y la correspondencia entre rama, etiqueta y paquete.
+- Archivos: `Atlas Balance/README_RELEASE.md`, `Versiones/v-03.04.md`, `DOCUMENTACION_TECNICA.md` y esta bitacora.
+- Verificacion: alineacion V-03.04 (3.4.0) correcta y nombres contrastados con `release.yml`.
+- Pendientes: CI del PR y publicacion del paquete firmado.
+
+# 2026-12-27 - V-03.04 - Conexiones de IA, modelo en el chat y Agent Harness
+
+- Trabajo: peticion del usuario. MiniMax escribio la mayor parte del codigo por encargos; Claude definio el contrato y el esquema, reviso los diffs, corrigio y probo.
+  1. IA: entrar con ChatGPT (OAuth oficial de OpenAI) o anadir la clave API de nueve proveedores o de cualquier servicio compatible con OpenAI. Se detectan los modelos y sus niveles de pensamiento.
+  2. Lista de conexiones para usar, actualizar modelos, volver a autenticar y eliminar.
+  3. Por decision del usuario, la conexion es unica para toda la aplicacion y cada consulta elige modelo y esfuerzo en la caja del chat. Sustituye a la regla P4 (solo el modelo configurado).
+  4. "OpenClaw" pasa a "Agent Harness" en lo visible. La anonimizacion de nombres se activa o quita en cada token.
+- Archivos: backend `Services/IaConexiones/` (nuevo), `Controllers/IaConexionesController` (nuevo), `Migrations/20261227173612_AddIaConexionesYAnonimizacionToken` (nuevo), `AtlasAiService`, `IaPlanner/`, `ConfiguracionController`, `IaController`, `IntegracionesController`, `IntegrationOpenClawController`, `IntegrationAuthMiddleware`, `LogScrubber`, `SeedData` y pruebas; frontend `components/ia/`, `components/integraciones/`, `stores/aiChatStore.ts`, `utils/` (`aiModels`, `iaConexiones`, `sessionScope`), `pages/ConfiguracionPage.tsx`, estilos, `e2e/visual/`; `scripts/purge-delivery-data.sql`; `SPEC.md`, `DOCUMENTACION_USUARIO.md`, inventario de datos personales y `README.md`.
+- Verificacion:
+  - `AtlasBalance.API.Tests` 1646 correctas, 0 fallos y 1 omitida (el benchmark, optativo), con PostgreSQL en Docker. Despues se corrigio el nombre JSON `usa_plan_chatgpt` y se anadieron pruebas: se repitieron las 262 de IA, integracion y validacion, 0 fallos. `AtlasBalance.Caching.Tests` 13/13.
+  - Frontend: lint, `test:unit` 376/376 y build OK. `e2e/visual` 71 correctas y 1 omitida que ya lo estaba, con API simulada.
+  - Nombres JSON de servidor y pantalla contrastados a mano; `El_Json_De_Ia_Usa_Los_Nombres_Que_Lee_El_Frontend` fija los principales.
+- Decisiones visuales: el desplegable de modelos se abre hacia arriba, con buscador a partir de 9 modelos, y no se corta en el chat flotante ni en 390 px. En Configuracion quedan solo las conexiones, con sus modelos plegados.
+- Pendientes: sin prueba con una cuenta de ChatGPT ni con claves reales. El coste estimado usa un precio por token unico para todos los modelos (`REGISTRO_BUGS.md`).
+
+# 2026-12-27 - V-03.04 - Rendimiento de consultas, dashboard e importacion
+
+- Trabajo: peticion del usuario (ir unas 10 veces mas rapido). Se midio antes de tocar nada. MiniMax escribio el benchmark, los cambios de dashboard, alertas, integracion, importacion y frontend; Claude hizo la RLS, el insertado en bloque y el listado, reviso cada diff, reescribio las consultas de ultimo saldo y repuso el guardado por bloques de la importacion, que una prueba detecto.
+  1. RLS: el permiso se resuelve una vez por consulta, no una vez por fila.
+  2. Importacion: las altas van en bloque.
+  3. Dashboard, alertas e integracion: el ultimo saldo de cada cuenta se lee por indice y las sumas se hacen en SQL.
+  4. JIT de PostgreSQL desactivado en las conexiones de la aplicacion.
+  5. Frontend: menos peticiones repetidas y la tabla mantiene las filas anteriores mientras llega la pagina nueva.
+- Archivos: backend `Migrations/20261226130000_EvaluateRlsScopeOncePerQuery.cs` y `Migrations/20261226140000_AddIndiceNombreColumnaExtra.cs` (nuevos), `Data/InsercionEnBloqueInterceptor.cs` (nuevo), `Data/AppDbContext`, `Program.cs`, `Controllers/` (`ExtractosController`, `IntegrationOpenClawController`), `Services/` (`DashboardService`, `AlertaService`, `ImportacionService`); pruebas `RendimientoBenchmarkTests`, `RowLevelSecurityMatrizPermisosTests` e `InsercionEnBloqueInterceptorPostgresTests` (nuevas); frontend `pages/` (`ExtractosPage`, `CuentaDetailPage`, `AlertasPage`); `SPEC.md`.
+- Resultado: tabla en `DOCUMENTACION_TECNICA.md`. Gerente, entre 14 y 53 veces mas rapido en casi todo (revision de seguros, 3); administrador, entre 4 y 15 en listados, 2-3 en busquedas y entre 1,2 y 9 en dashboard. No mejoran para el administrador los resumenes ni las revisiones de comisiones y seguros.
+- Verificacion:
+  - `AtlasBalance.API.Tests` 1497 correctas, 0 fallos y 1 omitida (el benchmark, optativo), con PostgreSQL en Docker. `AtlasBalance.Caching.Tests` 13/13. Frontend: lint, `test:unit` 368/368 y build OK; `e2e/visual` (API simulada) 50 correctas y 1 omitida que ya lo estaba.
+  - Permisos: version anterior y nueva comparadas con datos aleatorios, 0 diferencias (dos semillas de 3.877 comprobaciones con el SQL previo a su ultima ampliacion y una de 2.968 con el definitivo).
+  - Respuestas identicas a las del codigo anterior en los escenarios medidos, salvo el orden de las cuentas en el resumen por titular (antes arbitrario, ahora por nombre).
+  - Importacion de 25 filas con el codigo anterior y el nuevo: movimientos, columnas extra, lote y auditoria identicos salvo ids y horas.
+  - Migracion RLS probada en Up y Down: vuelve al esquema anterior salvo espacios en blanco.
+- Decisiones visuales: ninguna de estilo. Al cambiar de pagina la tabla ya no se vacia; esas filas no se pueden editar hasta que llega la nueva.
+- Pendientes: sin prueba en la aplicacion real. Lo que queda lento esta en `REGISTRO_BUGS.md`.
+
+# 2026-12-26 - V-03.04 - Descartar importaciones pendientes
+
+- Trabajo: peticion del usuario. Boton "Descartar" en "Pendientes" y en el lote abierto. Lo puede usar quien confirma en esa cuenta o quien preparo el lote, si sigue pudiendo importar en ella. No borra nada: el lote queda en el historial como `descartado` y no se puede confirmar.
+- Archivos: backend `Migrations/20261226120000_AddEstadoDescartadoImportacionLotes.cs` (nuevo), `Services/ImportacionService`, `Controllers/ImportacionController`, comentario en `Jobs/LimpiezaImportacionLotesJob`, pruebas `ImportacionServiceTests` y `RowLevelSecurityImportacionPermisosTests`; frontend `components/importacion/LotesPendientes.tsx`, `pages/ImportacionPage.tsx`, `styles/layout/routes/importacion.css` y `e2e/visual/accesibilidad.spec.ts`; `SPEC.md`.
+- Verificacion: `AtlasBalance.API.Tests` 1494/1494 (con PostgreSQL en Docker), `npm run test:unit` 368/368, lint y build OK. `e2e/visual` (API simulada): 49 correctas, 1 omitida que ya lo estaba y 1 fallo (botones cortados en movil); corregido el ancho de la tabla, se repitieron solo las 4 pruebas de importacion: 4/4.
+- Decisiones visuales: en movil los dos botones van apilados; confirmacion en ambar, como "Revertir".
+- Pendientes: sin prueba en la aplicacion real.
+
+# 2026-12-26 - V-03.04 - Importar y confirmar importaciones, permisos separados
+
+- Trabajo: decision del usuario. "Importar extractos" solo prepara el lote; "Confirmar importaciones" (antes "Aprobar importaciones") solo lo confirma; con las dos casillas, ambas cosas. Pestana "Pendientes" en Importacion para quien confirma.
+- Archivos: backend `Migrations/20261226110000_AllowImportApproverRlsWrites.cs` (nuevo), `Services/UserAccessService`, `Services/ImportacionService`, `Controllers/ImportacionController`, `DTOs/ImportacionDtos`, pruebas `RowLevelSecurityImportacionPermisosTests` (nuevo), `ImportacionServiceTests`, `PermisosLote6Tests`, `RowLevelSecurityAdminNotificationTests`; frontend `components/importacion/LotesPendientes.tsx` (nuevo), `pages/ImportacionPage.tsx`, `pages/ConciliacionPage.tsx`, `components/usuarios/UsuarioModal.tsx`, `types/index.ts` y `e2e/visual/`.
+- Verificacion: `AtlasBalance.API.Tests` 1488/1488 (con PostgreSQL en Docker), `npm run test:unit` 368/368, lint y build OK. `e2e/visual` (API simulada): 50 correctas y 1 omitida que ya lo estaba; las pruebas de importacion usan un empleado, no un administrador.
+- Decisiones visuales: en "Pendientes" la accion va en la segunda columna para que se vea en movil sin desplazar la tabla. Quien solo importa ve las casillas de las filas desactivadas y un aviso de lote guardado.
+- Pendientes: revisar los usuarios que solo tengan "Importar extractos" al actualizar. Sin prueba en la aplicacion real.
+
+# 2026-12-26 - V-03.04 - Cuentas inactivas fuera de los totales y plazos vencidos en Alertas
+
+- Trabajo: decisiones del usuario tras la revision integral. Las cuentas inactivas no suman en el dashboard; el correo de plazo vencido sale una sola vez; los plazos vencidos aparecen en Alertas, campana y aviso flotante. De paso, guardar una cuenta refresca dashboard y alertas, y el menu de la campana ya no se corta en movil.
+- Archivos: backend `Services/DashboardService`, `Services/PlazoFijoService`, `Services/AlertaService`, `DTOs/AlertasDtos` y pruebas; frontend `utils/alertasActivas.ts` (nuevo), `stores/alertasStore.ts`, `components/layout/AlertBanner.tsx`, `components/layout/AlertBell.tsx`, `pages/AlertasPage.tsx`, `pages/CuentasPage.tsx`, `pages/DashboardTitularPage.tsx`, `queries/invalidation.ts`, `styles/layout/shell.css`, `package.json`, `tests/alertasActivas.test.ts` (nuevo) y `e2e/visual/`.
+- Verificacion: `AtlasBalance.API.Tests` 1481/1481 (con PostgreSQL en Docker), `npm run test:unit` 368/368, lint y build OK, `e2e/visual` 46 correctas y 1 omitida que ya lo estaba (API simulada).
+- Decisiones visuales: la pagina pasa a llamarse "Alertas"; un plazo vencido va en ambar y el rojo se reserva a cuentas en negativo.
+- Pendientes: el permiso "Aprobar importaciones", resuelto en la entrada de arriba. Sin prueba en la aplicacion real.
+
+# 2026-12-26 - V-03.04 - Revision integral de backend y frontend
+
+- Trabajo: auditoria completa con correccion de los fallos confirmados. MiniMax M4 hizo la auditoria inicial y cuatro lotes de correcciones; Claude reprodujo los fallos de RLS, escribio la migracion, reviso cada diff, corrigio lo que las pruebas destaparon y verifico el conjunto. Detalle por fallo en `LOG_ERRORES_INCIDENCIAS.md`.
+  1. RLS: quitar lineas de desglose fallaba para todos los roles (latente en columnas extra); auditoria de 401/403 anonimos e integracion.
+  2. Backend: invalidacion de cache, dia operativo local, confirmacion de lotes, copias en Google Drive, correo de plazos fijos, sugerencias de conciliacion, guardarrail de autorizacion.
+  3. Frontend: desplazamiento en movil, posicion del aviso de saldo, borradores y mensajes que se perdian, respuestas fuera de orden, accesibilidad y textos.
+  4. Dependencias: `npm audit` pasa de 3 vulnerabilidades (1 alta) a 0.
+- Archivos: backend `Migrations/20261226100000_FixSoftDeleteHijosExtractoRls.cs` (nuevo), `Data/` (`AuditSaveChangesInterceptor`, `DashboardCacheInvalidationInterceptor`), `Middleware/SecurityAuditMiddleware`, `Controllers/` (`CuentasController`, `IntegrationOpenClawController`), `DTOs/DashboardDtos`, `Jobs/PlazoFijoVencimientoJob`, `Services/` (`BackupService`, `ConciliacionService`, `DashboardService`, `EmailService`, `GoogleDriveBackupService`, `ImportacionService`, `PlazoFijoService`) y sus pruebas; frontend `styles/layout/shell.css`, `hooks/` (`useDialogFocus`, `usePrefersReducedMotion` nuevo), `components/` (layout, extractos, usuarios, dashboard, ia), 13 paginas, `queries/invalidation.ts`, `utils/`, `types/`, `package.json`, `package-lock.json`, seis archivos de prueba nuevos y `e2e/visual/accesibilidad.spec.ts`; documentacion de esta carpeta.
+- Verificacion:
+  - Backend: `AtlasBalance.API.Tests` 1478/1478 (con Docker/Testcontainers) y `AtlasBalance.Caching.Tests` 13/13.
+  - Frontend: `npm run lint` OK, `npm run test:unit` 365/365, `npm run build` OK, `npm audit` 0.
+  - Navegador (Playwright, API simulada): `e2e/visual` 44 correctas y 1 omitida que ya lo estaba; capturas revisadas en claro, oscuro y 390 px.
+  - Sin prueba en la aplicacion real con backend y datos.
+- Decisiones visuales: aviso de saldo flotante abajo a la izquierda (cambia la posicion elegida en V-03.02); iconos de flecha en lugar de "asc"/"desc" en las cabeceras ordenables. Sin cambios de color ni tipografia.
+- Pendientes: decisiones de producto y menores anotados en `REGISTRO_BUGS.md`; el soft delete de `REVISION_EXTRACTO_ESTADOS` sigue latente. Pendientes de diseno: probar en un movil fisico.
+
+# 2026-12-26 - V-03.04 - Inicio de version
+
+- Trabajo: inicio de V-03.04 desde `main` (commit `4ea5433`) y alineacion de las fuentes de version y de la configuracion de release.
+- Archivos: `Atlas Balance/VERSION`, `Atlas Balance/Directory.Build.props`, `Atlas Balance/frontend/package.json` y `package-lock.json`, `Atlas Balance/backend/src/AtlasBalance.API/Data/SeedData.cs`, `.github/workflows/release.yml`, `Atlas Balance/scripts/Build-Release.ps1`, `Atlas Balance/scripts/Instalar-AtlasBalance.ps1`, `Atlas Balance/README_RELEASE.md`, `README.md`, `Documentacion/Versiones/version_actual.md`, `Documentacion/Versiones/v-03.04.md`, `Documentacion/DOCUMENTACION_TECNICA.md` y esta bitacora.
+- Verificacion: `Check-VersionAlignment.ps1` correcto en V-03.04 (3.4.0), exit 0. Pendientes: suite completa de backend, gates de frontend y build de release no ejecutados en este cambio (es solo un bump de version).
+
 # 2026-12-08 - V-03.03 - Revision final antes del PR
 
 - Trabajo: revision final de la rama `V-03.03` frente a `main` antes de abrir el PR. Revision de bugs y seguridad delegada en MiniMax (M4 para el backend; M3.1 Flash para frontend, scripts y workflows); cada hallazgo se verifico contra el codigo.

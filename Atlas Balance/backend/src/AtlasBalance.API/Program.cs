@@ -7,6 +7,7 @@ using AtlasBalance.API.Middleware;
 using AtlasBalance.API.RateLimiting;
 using AtlasBalance.API.Security;
 using AtlasBalance.API.Services;
+using AtlasBalance.API.Services.IaConexiones;
 using AtlasBalance.API.Services.IaPlanner;
 using Hangfire;
 using Hangfire.PostgreSql;
@@ -99,14 +100,17 @@ builder.Services.AddScoped<RlsDbCommandInterceptor>(serviceProvider =>
         serviceProvider.GetRequiredService<RlsContextSecret>()));
 builder.Services.AddScoped<AuditSaveChangesInterceptor>();
 builder.Services.AddScoped<DashboardCacheInvalidationInterceptor>();
+builder.Services.AddSingleton<InsercionEnBloqueInterceptor>();
+var appConnectionString = SinJit(builder.Configuration.GetConnectionString("DefaultConnection"));
 builder.Services.AddDbContext<AppDbContext>((serviceProvider, options) =>
     options
-        .UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"))
+        .UseNpgsql(appConnectionString)
         .UseSnakeCaseNamingConvention()
         .AddInterceptors(
             serviceProvider.GetRequiredService<RlsDbCommandInterceptor>(),
             serviceProvider.GetRequiredService<AuditSaveChangesInterceptor>(),
-            serviceProvider.GetRequiredService<DashboardCacheInvalidationInterceptor>()));
+            serviceProvider.GetRequiredService<DashboardCacheInvalidationInterceptor>(),
+            serviceProvider.GetRequiredService<InsercionEnBloqueInterceptor>()));
 
 var jwtSecret = ResolveJwtSecret(builder.Configuration, builder.Environment);
 var rlsContextSecret = ResolveRlsContextSecret(builder.Configuration, builder.Environment, jwtSecret);
@@ -298,39 +302,50 @@ var primaryAiUsesProxy = useAiSystemProxy || hasExplicitAiProxy;
 builder.Services.AddHttpClient("openrouter", client =>
 {
     client.BaseAddress = new Uri("https://openrouter.ai/api/v1/");
-    client.Timeout = TimeSpan.FromSeconds(45);
+    client.Timeout = TimeSpan.FromSeconds(120);
 })
     .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(primaryAiUsesProxy, aiProxyUrl));
 builder.Services.AddHttpClient("openrouter-fallback", client =>
 {
     client.BaseAddress = new Uri("https://openrouter.ai/api/v1/");
-    client.Timeout = TimeSpan.FromSeconds(45);
+    client.Timeout = TimeSpan.FromSeconds(120);
 })
     .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(useProxy: false, proxyUrl: null));
 builder.Services.AddHttpClient("openai", client =>
 {
     client.BaseAddress = new Uri("https://api.openai.com/v1/");
-    client.Timeout = TimeSpan.FromSeconds(45);
+    client.Timeout = TimeSpan.FromSeconds(120);
 })
     .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(primaryAiUsesProxy, aiProxyUrl));
 builder.Services.AddHttpClient("openai-fallback", client =>
 {
     client.BaseAddress = new Uri("https://api.openai.com/v1/");
-    client.Timeout = TimeSpan.FromSeconds(45);
+    client.Timeout = TimeSpan.FromSeconds(120);
 })
     .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(useProxy: false, proxyUrl: null));
 builder.Services.AddHttpClient("minimax", client =>
 {
     client.BaseAddress = new Uri("https://api.minimax.io/v1/");
-    client.Timeout = TimeSpan.FromSeconds(45);
+    client.Timeout = TimeSpan.FromSeconds(120);
 })
     .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(primaryAiUsesProxy, aiProxyUrl));
 builder.Services.AddHttpClient("minimax-fallback", client =>
 {
     client.BaseAddress = new Uri("https://api.minimax.io/v1/");
-    client.Timeout = TimeSpan.FromSeconds(45);
+    client.Timeout = TimeSpan.FromSeconds(120);
 })
     .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(useProxy: false, proxyUrl: null));
+// Sin BaseAddress: la URL la aporta el proveedor (tabla) o el admin.
+builder.Services.AddHttpClient("ia-generico", client => client.Timeout = TimeSpan.FromSeconds(120))
+    .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(primaryAiUsesProxy, aiProxyUrl));
+builder.Services.AddHttpClient("ia-generico-fallback", client => client.Timeout = TimeSpan.FromSeconds(120))
+    .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(useProxy: false, proxyUrl: null));
+builder.Services.AddHttpClient("openai-auth", client =>
+{
+    client.BaseAddress = new Uri("https://auth.openai.com/");
+    client.Timeout = TimeSpan.FromSeconds(30);
+})
+    .ConfigurePrimaryHttpMessageHandler(() => CreateAiHttpHandler(primaryAiUsesProxy, aiProxyUrl));
 
 builder.Services.AddHangfire(config => config
     .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
@@ -428,6 +443,9 @@ builder.Services.AddScoped<IAlertaService, AlertaService>();
 builder.Services.AddScoped<IPlazoFijoService, PlazoFijoService>();
 builder.Services.AddScoped<IRevisionService, RevisionService>();
 builder.Services.AddScoped<IAtlasAiService, AtlasAiService>();
+builder.Services.AddScoped<IIaCatalogoModelos, IaCatalogoModelos>();
+builder.Services.AddScoped<IChatGptOAuthService, ChatGptOAuthService>();
+builder.Services.AddScoped<IIaConexionService, IaConexionService>();
 builder.Services.AddScoped<IFinancialToolsService, FinancialToolsService>();
 builder.Services.AddScoped<IIntentPlanner, IntentPlanner>();
 builder.Services.AddScoped<ISemanticPlannerClient, SemanticPlannerClient>();
@@ -999,7 +1017,9 @@ static SocketsHttpHandler CreateAiHttpHandler(bool useProxy, string? proxyUrl)
         UseProxy = useProxy,
         ConnectTimeout = TimeSpan.FromSeconds(15),
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2)
+        PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+        // Un redirect reenviaria la clave de IA al host de destino.
+        AllowAutoRedirect = false
     };
 
     if (!useProxy)
@@ -1173,6 +1193,25 @@ static string? ReadDevelopmentEnvValue(string contentRootPath, string key)
     return null;
 }
 
+// El JIT de PostgreSQL compila cada consulta que estima cara. Las policies RLS
+// inflan esa estimacion y la compilacion costaba mas que la propia consulta
+// (hasta 1,3 s). Si la cadena ya trae Options, manda lo que diga el operador.
+static string? SinJit(string? connectionString)
+{
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        return connectionString;
+    }
+
+    var connectionBuilder = new NpgsqlConnectionStringBuilder(connectionString);
+    if (string.IsNullOrWhiteSpace(connectionBuilder.Options))
+    {
+        connectionBuilder.Options = "-c jit=off";
+    }
+
+    return connectionBuilder.ConnectionString;
+}
+
 static void EnsureRlsContextSecret(string connectionString, string secret)
 {
     using var connection = new NpgsqlConnection(connectionString);
@@ -1329,6 +1368,19 @@ static void ProtectExistingConfigurationSecrets(AppDbContext dbContext, ISecretP
 
         item.Valor = secretProtector.ProtectForStorage(item.Valor);
         item.FechaModificacion = DateTime.UtcNow;
+        changed = true;
+    }
+
+    // V-03.04: la migracion traslada las claves de IA tal cual. Si venian en claro
+    // de una version muy antigua, se cifran aqui, igual que las de arriba.
+    foreach (var conexion in dbContext.IaConexiones)
+    {
+        if (string.IsNullOrWhiteSpace(conexion.CredencialProtegida) || secretProtector.IsProtected(conexion.CredencialProtegida))
+        {
+            continue;
+        }
+
+        conexion.CredencialProtegida = secretProtector.ProtectForStorage(conexion.CredencialProtegida);
         changed = true;
     }
 

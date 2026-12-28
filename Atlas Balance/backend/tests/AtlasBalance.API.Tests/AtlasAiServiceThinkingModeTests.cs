@@ -73,11 +73,6 @@ public class AtlasAiServiceThinkingModeTests
         });
         db.Configuraciones.AddRange(
             new Configuracion { Clave = "ai_enabled", Valor = "true", Tipo = "bool", Descripcion = "IA habilitada" },
-            new Configuracion { Clave = "ai_provider", Valor = provider, Tipo = "string", Descripcion = "Proveedor IA" },
-            new Configuracion { Clave = "openrouter_api_key", Valor = "test-key", Tipo = "secret", Descripcion = "API key OR" },
-            new Configuracion { Clave = "openai_api_key", Valor = "test-openai-key", Tipo = "secret", Descripcion = "API key OpenAI" },
-            new Configuracion { Clave = "minimax_api_key", Valor = "test-minimax-key", Tipo = "secret", Descripcion = "API key MiniMax" },
-            new Configuracion { Clave = "ai_model", Valor = model, Tipo = "string", Descripcion = "Modelo IA" },
             new Configuracion { Clave = "ai_max_output_tokens", Valor = "100", Tipo = "int", Descripcion = "Salida" },
             new Configuracion { Clave = "ai_max_context_rows", Valor = "5", Tipo = "int", Descripcion = "Contexto" },
             // P2 V-03.01: estos tests cubren el formato del payload de thinking_mode,
@@ -85,6 +80,9 @@ public class AtlasAiServiceThinkingModeTests
             // casos con modelo gratuito de OpenRouter no se bloqueen antes de llegar
             // al proveedor.
             new Configuracion { Clave = "ai_allow_data_retention", Valor = "true", Tipo = "bool", Descripcion = "Permite modelos gratuitos" });
+
+        // V-03.04: la conexion sustituye a ai_provider/ai_model y a las claves.
+        IaConexionTestSeed.Agregar(db, provider, model);
 
         await db.SaveChangesAsync();
         return userId;
@@ -276,34 +274,6 @@ public class AtlasAiServiceThinkingModeTests
 
         response.ThinkingModeAplicado.Should().Be("auto");
         httpFactory.LastPayload.Should().Contain("\"exclude\":true");
-    }
-
-    [Fact]
-    public void GetConfig_Should_Publish_ThinkingModes_For_MiniMax()
-    {
-        AiConfiguration.GetThinkingModesForProvider("MINIMAX")
-            .Should().BeEquivalentTo(new[] { "auto", "on", "off" });
-        AiConfiguration.IsAllowedThinkingMode("MINIMAX", "on").Should().BeTrue();
-        AiConfiguration.IsAllowedThinkingMode("MINIMAX", "low").Should().BeFalse();
-        AiConfiguration.NormalizeThinkingMode("MINIMAX", "low").Should().BeNull();
-        AiConfiguration.NormalizeThinkingMode("MINIMAX", "OFF").Should().Be("off");
-        AiConfiguration.NormalizeThinkingMode("MINIMAX", null).Should().Be("auto");
-    }
-
-    [Fact]
-    public void GetConfig_Should_Publish_ThinkingModes_For_OpenAi()
-    {
-        AiConfiguration.GetThinkingModesForProvider("OPENAI")
-            .Should().BeEquivalentTo(new[] { "auto", "low", "medium", "high" });
-        AiConfiguration.IsAllowedThinkingMode("OPENAI", "high").Should().BeTrue();
-        AiConfiguration.IsAllowedThinkingMode("OPENAI", "on").Should().BeFalse();
-    }
-
-    [Fact]
-    public void GetConfig_Should_Publish_ThinkingModes_For_OpenRouter()
-    {
-        AiConfiguration.GetThinkingModesForProvider("OPENROUTER")
-            .Should().BeEquivalentTo(new[] { "auto" });
     }
 
     // Reutiliza los handlers definidos en AtlasAiServiceStabilizationTests.

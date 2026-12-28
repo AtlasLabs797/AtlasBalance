@@ -1953,7 +1953,7 @@ deleted_by_id   UUID FK → USUARIOS
 
 ```
 
-**Índices:** `UNIQUE (extracto_id, nombre_columna) WHERE deleted_at IS NULL`, `extracto_id`, `deleted_at`, `deleted_by_id`
+**Índices:** `UNIQUE (extracto_id, nombre_columna) WHERE deleted_at IS NULL`, `extracto_id`, `deleted_at`, `deleted_by_id`, `nombre_columna WHERE deleted_at IS NULL`
 
 
 
@@ -2191,6 +2191,8 @@ endpoint_scopes_json JSONB NOT NULL
 fecha_expiracion    TIMESTAMPTZ
 
 last_used_ip_address TEXT
+
+anonimizar_nombres  BOOLEAN NOT NULL DEFAULT true  -- V-03.04: false = nombres reales; nunca IBAN
 
 rotated_from_token_id UUID FK → INTEGRATION_TOKENS
 
@@ -2579,7 +2581,7 @@ lote_hash                     VARCHAR(64) NOT NULL          -- hash del lote (co
 idempotency_key               VARCHAR(128)                  -- nullable; clave de la validación
 confirmacion_idempotency_key  VARCHAR(128)                  -- nullable; clave de la confirmación
 confirmacion_response_json    JSONB                         -- nullable; respuesta cacheada de la confirmación
-estado                        VARCHAR(24) NOT NULL          -- 'validado' | 'validado_con_errores' | 'confirmado' | 'revertido'
+estado                        VARCHAR(24) NOT NULL          -- 'validado' | 'validado_con_errores' | 'confirmado' | 'revertido' | 'descartado' | 'error'
 filas_total                   INTEGER NOT NULL
 filas_validas                 INTEGER NOT NULL
 filas_error                   INTEGER NOT NULL
@@ -2688,6 +2690,39 @@ deleted_by_id          UUID FK → USUARIOS           -- nullable
 
 **Índices:** `UNIQUE (usuario_id, month_key)`, `fecha_modificacion`, `deleted_at`
 **Soft delete:** sí (`ISoftDelete`, V-02.06 MED-22). FK a USUARIOS con ON DELETE RESTRICT.
+
+---
+
+### IA_CONEXIONES
+
+Proveedores de IA conectados (V-03.04, migracion `20261227173612`). Sustituye a las claves `openrouter_api_key`, `openai_api_key`, `minimax_api_key`, `ai_provider` y `ai_model` de `CONFIGURACION`.
+
+```sql
+id                       UUID PK
+nombre                   VARCHAR(120) NOT NULL
+proveedor                VARCHAR(32) NOT NULL     -- CHATGPT, OPENAI, OPENROUTER, MINIMAX, ANTHROPIC, GOOGLE, MISTRAL, DEEPSEEK, GROQ, XAI, PERSONALIZADO
+base_url                 VARCHAR(512)             -- solo PERSONALIZADO
+credencial_protegida     TEXT NOT NULL            -- clave API o access token, cifrado con ISecretProtector
+refresh_token_protegido  TEXT                     -- cifrado
+id_token_protegido       TEXT                     -- cifrado
+token_expira_en          TIMESTAMPTZ
+oauth_client_id          VARCHAR(256)
+oauth_sub                VARCHAR(256)
+cuenta_email             VARCHAR(320)
+estado                   INTEGER NOT NULL         -- enum EstadoIaConexion: Conectada=0, RequiereReautenticacion=1, Error=2
+ultimo_error             VARCHAR(300)
+activa                   BOOLEAN NOT NULL
+modelo                   VARCHAR(256)             -- modelo inicial heredado de CONFIGURACION; null en las nuevas (se elige por consulta)
+modelos_json             JSONB NOT NULL           -- catalogo detectado
+modelos_actualizados_en  TIMESTAMPTZ
+fecha_creacion           TIMESTAMPTZ NOT NULL
+fecha_modificacion       TIMESTAMPTZ
+creado_por_id            UUID FK → USUARIOS
+```
+
+**Índices:** `UNIQUE (activa) WHERE activa` (una sola conexion en uso para toda la aplicacion), `creado_por_id`
+**Soft delete:** no; eliminar borra la credencial. FKs a USUARIOS con ON DELETE RESTRICT.
+**RLS:** forzada. Leer y actualizar: admin, sistema o un usuario con sesion (el chat necesita la credencial y el refresco del token); la API de gestion es solo de administradores. Insertar y borrar: admin o sistema. Las integraciones no acceden.
 
 ---
 
@@ -3155,6 +3190,8 @@ GET    /api/integraciones/tokens
 POST   /api/integraciones/tokens
 
 POST   /api/integraciones/tokens/{id}/revocar
+
+PUT    /api/integraciones/tokens/{id}/anonimizacion
 
 DELETE /api/integraciones/tokens/{id}
 

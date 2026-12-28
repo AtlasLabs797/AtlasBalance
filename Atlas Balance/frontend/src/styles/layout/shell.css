@@ -405,12 +405,15 @@
   grid-row: 1;
 }
 
+/* Abajo a la izquierda: arriba a la derecha tapaba el boton principal de la
+   pagina y ahi no se podia pulsar. Abajo el contenido se desplaza, y la IA y
+   los toasts ocupan la derecha. */
 .app-main > .alert-banner {
   grid-row: 2;
   grid-column: 1;
   z-index: var(--z-sticky);
-  justify-self: end;
-  align-self: start;
+  justify-self: start;
+  align-self: end;
   min-width: 0;
   max-width: min(42rem, calc(100% - 2 * var(--space-5)));
 }
@@ -704,6 +707,11 @@
   }
 }
 
+/* Mismo criterio con el aviso de saldo: el final del contenido queda libre. */
+.app-main:has(> .alert-banner) > .app-content {
+  padding-bottom: calc(var(--space-5) + 3.5rem + var(--space-4));
+}
+
 .app-content--embedded {
   min-height: 100dvh;
 }
@@ -718,14 +726,13 @@
   --alert-banner-solid: var(--status-warning-solid);
 
   /* Superpuesto al contenido sin reservar una fila de la pagina. */
-  margin: var(--space-2) var(--space-5) 0;
+  margin: 0 var(--space-5) var(--space-4);
   border: 1px solid var(--alert-banner-border);
   border-radius: var(--radius-card);
   background: var(--alert-banner-bg);
   box-shadow: var(--shadow-lg);
   padding: var(--space-2) var(--space-3);
   display: flex;
-  align-self: start;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -1230,12 +1237,26 @@ body:has(.ai-floating-widget) .toast-viewport {
   }
 
   .app-main {
+    /* .app-shell pasa a display:block y recorta: sin altura propia, .app-main
+       crece con el contenido, .app-content no desplaza y lo que queda por
+       debajo de la ventana es inalcanzable. */
+    height: 100%;
     grid-template-rows: minmax(var(--topbar-height), auto) minmax(0, 1fr);
     padding-bottom: calc(var(--mobile-bottom-nav-height) + env(safe-area-inset-bottom));
   }
 
   .app-content {
     padding: var(--space-3);
+  }
+
+  /* La campana no esta en el borde derecho: anclado a ella, el menu se salia
+     por la izquierda. En movil se ancla a la barra superior. */
+  .alert-bell {
+    position: static;
+  }
+
+  .alert-bell-menu {
+    right: var(--space-3);
   }
 
   /* Una sola fila compacta: texto que envuelve a la izquierda y descarte como
@@ -1245,7 +1266,7 @@ body:has(.ai-floating-widget) .toast-viewport {
   }
 
   .alert-banner {
-    margin: var(--space-2) var(--space-3) 0;
+    margin: 0 var(--space-3) var(--space-2);
     padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
     gap: var(--space-2);
   }

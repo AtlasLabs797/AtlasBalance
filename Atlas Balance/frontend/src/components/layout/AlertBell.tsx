@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { SignedAmount } from '@/components/common/SignedAmount';
 import { IconAlertaDanger, IconAlertaWarning, IconBell } from '@/components/Icons';
-import { formatCurrency } from '@/utils/formatters';
+import { esPlazoVencido, esSaldoNegativo } from '@/utils/alertasActivas';
+import { formatCurrency, formatDate } from '@/utils/formatters';
 import { useAlertasStore } from '@/stores/alertasStore';
 
 export function AlertBell() {
@@ -13,7 +14,7 @@ export function AlertBell() {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const total = alertasActivas.length;
-  const hayNegativo = alertasActivas.some((alerta) => alerta.saldo_actual < 0);
+  const hayNegativo = alertasActivas.some(esSaldoNegativo);
 
   useEffect(() => {
     if (!open) return;
@@ -62,11 +63,11 @@ export function AlertBell() {
             ) : null}
           </div>
           {total === 0 ? (
-            <p className="alert-bell-empty">No hay cuentas por debajo del mínimo.</p>
+            <p className="alert-bell-empty">No hay alertas activas.</p>
           ) : (
             <ul className="alert-bell-list">
               {alertasActivas.map((alerta) => {
-                const severity = alerta.saldo_actual < 0 ? 'danger' : 'warning';
+                const severity = esSaldoNegativo(alerta) ? 'danger' : 'warning';
                 const divisa = alerta.divisa ?? 'EUR';
                 return (
                   <li key={`${alerta.alerta_id}:${alerta.cuenta_id}`} className="alert-bell-item">
@@ -82,12 +83,18 @@ export function AlertBell() {
                         {alerta.cuenta_nombre}
                       </Link>
                       <span className="alert-bell-item-meta">{alerta.titular_nombre}</span>
-                      <span className="alert-bell-item-amounts">
-                        <SignedAmount value={alerta.saldo_actual}>
-                          {formatCurrency(alerta.saldo_actual, divisa)}
-                        </SignedAmount>
-                        <span className="alert-bell-item-min">mín. {formatCurrency(alerta.saldo_minimo, divisa)}</span>
-                      </span>
+                      {esPlazoVencido(alerta) ? (
+                        <span className="alert-bell-item-meta">
+                          Plazo fijo vencido{alerta.fecha_vencimiento ? ` el ${formatDate(alerta.fecha_vencimiento)}` : ''}
+                        </span>
+                      ) : (
+                        <span className="alert-bell-item-amounts">
+                          <SignedAmount value={alerta.saldo_actual}>
+                            {formatCurrency(alerta.saldo_actual, divisa)}
+                          </SignedAmount>
+                          <span className="alert-bell-item-min">mín. {formatCurrency(alerta.saldo_minimo, divisa)}</span>
+                        </span>
+                      )}
                     </div>
                   </li>
                 );

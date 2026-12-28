@@ -234,11 +234,11 @@ export default function AuditoriaPage() {
         ) : null}
       </header>
 
-      <div className="config-tabs">
-        <button type="button" className={tab === 'sistema' ? 'config-tab config-tab--active' : 'config-tab'} onClick={() => setTab('sistema')}>
+      <div className="config-tabs" role="group" aria-label="Vistas de auditoría">
+        <button type="button" className={tab === 'sistema' ? 'config-tab config-tab--active' : 'config-tab'} aria-pressed={tab === 'sistema'} onClick={() => setTab('sistema')}>
           Auditoría del sistema
         </button>
-        <button type="button" className={tab === 'integraciones' ? 'config-tab config-tab--active' : 'config-tab'} onClick={() => setTab('integraciones')}>
+        <button type="button" className={tab === 'integraciones' ? 'config-tab config-tab--active' : 'config-tab'} aria-pressed={tab === 'integraciones'} onClick={() => setTab('integraciones')}>
           Auditoría de integraciones
         </button>
       </div>

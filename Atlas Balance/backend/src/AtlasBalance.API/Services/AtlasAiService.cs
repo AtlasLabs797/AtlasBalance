@@ -9,6 +9,7 @@ using AtlasBalance.API.Constants;
 using AtlasBalance.API.Data;
 using AtlasBalance.API.DTOs;
 using AtlasBalance.API.Logging;
+using AtlasBalance.API.Services.IaConexiones;
 using AtlasBalance.API.Services.IaPlanner;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,17 +19,14 @@ namespace AtlasBalance.API.Services;
 public interface IAtlasAiService
 {
     Task<IaConfigResponse> GetConfigAsync(UserAccessScope scope, CancellationToken cancellationToken);
-    Task<IReadOnlyList<IaModelResponse>> GetModelsAsync(string? provider, string? search, CancellationToken cancellationToken);
     Task<IaChatResponse> AskAsync(UserAccessScope scope, string question, string? ipAddress, CancellationToken cancellationToken, string? requestedModel = null, Guid? paisId = null, string? requestedThinkingMode = null);
 }
 
 public sealed class AtlasAiService : IAtlasAiService
 {
     private const string OutOfScopeMessage = "Solo puedo responder sobre Atlas Balance, su funcionamiento o los datos financieros disponibles.";
-    private static readonly object OpenRouterModelsCacheLock = new();
-    private static readonly TimeSpan OpenRouterModelsCacheTtl = TimeSpan.FromMinutes(5);
-    private static IReadOnlyList<IaModelResponse>? CachedOpenRouterModels;
-    private static DateTime CachedOpenRouterModelsUntilUtc;
+    private const string MissingConfigurationMessage =
+        "Falta configurar la IA: un administrador debe conectar un proveedor en Configuracion > Revision e IA.";
 
     // B-11: serializa la actualizacion de los contadores de uso (ver
     // UpdateUsageCountersAsync).
@@ -45,6 +43,7 @@ public sealed class AtlasAiService : IAtlasAiService
     private readonly IFinancialToolsService _financialTools;
     private readonly IDocumentationHelpService _documentationHelp;
     private readonly IConversationMemory _conversationMemory;
+    private readonly IIaConexionService _conexiones;
 
     // Conserva el constructor usado por las pruebas unitarias existentes. La
     // composicion real se resuelve por DI con el constructor completo.
@@ -54,7 +53,8 @@ public sealed class AtlasAiService : IAtlasAiService
         ISecretProtector secretProtector,
         IUserAccessService userAccessService,
         IAuditService auditService,
-        ILogger<AtlasAiService> logger)
+        ILogger<AtlasAiService> logger,
+        IIaConexionService? conexiones = null)
         : this(
             dbContext,
             httpClientFactory,
@@ -66,7 +66,8 @@ public sealed class AtlasAiService : IAtlasAiService
             new PlanExecutor(),
             new FinancialToolsService(dbContext, userAccessService),
             new DocumentationHelpService(string.Empty),
-            new InMemoryConversationMemory())
+            new InMemoryConversationMemory(),
+            conexiones)
     {
     }
 
@@ -81,7 +82,8 @@ public sealed class AtlasAiService : IAtlasAiService
         IPlanExecutor planExecutor,
         IFinancialToolsService financialTools,
         IDocumentationHelpService documentationHelp,
-        IConversationMemory conversationMemory)
+        IConversationMemory conversationMemory,
+        IIaConexionService? conexiones = null)
     {
         _dbContext = dbContext;
         _httpClientFactory = httpClientFactory;
@@ -94,6 +96,7 @@ public sealed class AtlasAiService : IAtlasAiService
         _financialTools = financialTools;
         _documentationHelp = documentationHelp;
         _conversationMemory = conversationMemory;
+        _conexiones = conexiones ?? IaConexionServiceFactory.Crear(dbContext, httpClientFactory, secretProtector);
     }
 
     public async Task<IaConfigResponse> GetConfigAsync(UserAccessScope scope, CancellationToken cancellationToken)
@@ -104,73 +107,13 @@ public sealed class AtlasAiService : IAtlasAiService
         // sobre el dia equivocado.
         var now = FechasOperativas.AhoraLocal();
         var config = await LoadConfigAsync(cancellationToken);
-        var state = BuildState(config, now);
+        var state = await BuildStateAsync(config, now, cancellationToken);
         var userCanUse = scope.UserId != Guid.Empty && await CanUserUseIaAsync(scope.UserId, cancellationToken);
         var userUsage = scope.UserId == Guid.Empty
             ? IaUsageSnapshot.Empty
             : await LoadUserUsageSnapshotAsync(scope.UserId, UsageMonthKey(now), cancellationToken);
 
         return BuildConfigResponse(state, userCanUse, state.UsageMonthCostEur, state.UsageTotalCostEur, userUsage, scope.IsAdmin);
-    }
-
-    public async Task<IReadOnlyList<IaModelResponse>> GetModelsAsync(string? provider, string? search, CancellationToken cancellationToken)
-    {
-        var normalizedProvider = AiConfiguration.NormalizeProvider(provider);
-        IReadOnlyList<IaModelResponse> models = normalizedProvider switch
-        {
-            "OPENAI" => AiConfiguration.OpenAiModels
-                .Select(x => new IaModelResponse { Id = x, Nombre = x, Permitido = true })
-                .ToList(),
-            "MINIMAX" => AiConfiguration.MiniMaxModels
-                .Select(x => new IaModelResponse { Id = x, Nombre = x, Permitido = true })
-                .ToList(),
-            "OPENROUTER" => await LoadOpenRouterModelsAsync(cancellationToken),
-            _ => throw new IaConfigurationException("Proveedor de IA no soportado.")
-        };
-
-        // V-02.09 (Fase 1.5): solo se exponen al frontend los modelos que pasan
-        // la allowlist del backend. Antes, el catalogo de OpenRouter mostraba
-        // ~80 modelos y el usuario podia seleccionar uno que no estaba en
-        // AllowedOpenRouterModels, recibiendo un 400 al consultar. El filtro
-        // resuelve la diferencia entre lo que se ve y lo que se puede usar.
-        models = models
-            .Where(x => IsModelAllowedForProvider(normalizedProvider, x.Id))
-            .ToList();
-
-        var term = search?.Trim();
-        if (!string.IsNullOrWhiteSpace(term))
-        {
-            models = models
-                .Where(x =>
-                    x.Id.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                    x.Nombre.Contains(term, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-        }
-
-        if (normalizedProvider == "OPENROUTER")
-        {
-            return models
-                .OrderByDescending(x => string.Equals(x.Id, AiConfiguration.OpenRouterAutoModel, StringComparison.Ordinal))
-                .ThenBy(x => x.Id, StringComparer.Ordinal)
-                .Take(80)
-                .ToList();
-        }
-
-        return models.Take(80).ToList();
-    }
-
-    private static bool IsModelAllowedForProvider(string normalizedProvider, string? modelId)
-    {
-        return normalizedProvider switch
-        {
-            "OPENAI" => AiConfiguration.IsAllowedOpenAiModel(modelId),
-            "MINIMAX" => AiConfiguration.IsAllowedMiniMaxModel(modelId),
-            // Para OpenRouter el catalogo remoto puede traer modelos que no
-            // esten en la allowlist local; el caller ya valida con
-            // IsValidOpenRouterModelId, aqui solo pedimos el allowlist.
-            "OPENROUTER" => AiConfiguration.IsAllowedOpenRouterModel(modelId),
-            _ => false
-        };
     }
 
     public async Task<IaChatResponse> AskAsync(UserAccessScope scope, string question, string? ipAddress, CancellationToken cancellationToken, string? requestedModel = null, Guid? paisId = null, string? requestedThinkingMode = null)
@@ -195,7 +138,7 @@ public sealed class AtlasAiService : IAtlasAiService
         // periodos de negocio.
         var now = FechasOperativas.AhoraLocal();
         var config = await LoadConfigAsync(cancellationToken);
-        var state = BuildState(config, now);
+        var state = await BuildStateAsync(config, now, cancellationToken);
 
         if (!state.Enabled)
         {
@@ -215,18 +158,13 @@ public sealed class AtlasAiService : IAtlasAiService
             throw new IaOutOfScopeException(OutOfScopeMessage);
         }
 
-        if (!AiConfiguration.IsSupportedProvider(state.Provider))
-        {
-            await LogBlockedAsync(scope.UserId, "provider_not_supported", state, ipAddress, cancellationToken);
-            throw new IaConfigurationException("Proveedor de IA no soportado.");
-        }
-
-        var configuredModel = state.Model;
-        state = ApplyRequestedModel(state, requestedModel);
         var requestedModelTrimmed = requestedModel?.Trim();
         if (!string.IsNullOrWhiteSpace(requestedModelTrimmed))
         {
-            if (!AiConfiguration.IsAllowedModel(state.Provider, state.Model))
+            // Primero el catalogo: es la lista valida, y cada proveedor nombra sus
+            // modelos a su manera. El formato solo distingue el motivo del rechazo.
+            var elegible = state.Conexion?.BuscarModelo(requestedModelTrimmed, state.AllowDataRetention) is not null;
+            if (!elegible && !AiConfiguration.IsValidOpenRouterModelId(requestedModelTrimmed))
             {
                 await LogBlockedAsync(scope.UserId, "requested_model_invalid", state, ipAddress, cancellationToken, new
                 {
@@ -235,29 +173,19 @@ public sealed class AtlasAiService : IAtlasAiService
                 throw new IaConfigurationException("Modelo de IA invalido para el proveedor seleccionado.");
             }
 
-            // P4 V-03.01: un usuario solo puede pedir el modelo que el admin configuro,
-            // o un modelo gratuito de OpenRouter (allowlisted) cuando el admin activo
-            // ai_allow_data_retention. openrouter/auto y el resto de modelos de pago
-            // solo se usan si son el modelo configurado por el admin.
-            var isConfiguredModel = string.Equals(state.Model, configuredModel, StringComparison.Ordinal);
-            var isAllowedFreeOverride = state.Provider == "OPENROUTER" &&
-                                        AiConfiguration.IsOpenRouterFreeModel(state.Model) &&
-                                        state.AllowDataRetention;
-            if (!isConfiguredModel && !isAllowedFreeOverride)
+            // V-03.04: se puede pedir cualquiera de los modelos detectados en la
+            // conexion activa; uno que no este en el catalogo se rechaza.
+            if (!elegible)
             {
                 await LogBlockedAsync(scope.UserId, "requested_model_not_allowed", state, ipAddress, cancellationToken, new
                 {
                     requested_model = requestedModelTrimmed,
-                    configured_model = configuredModel
+                    configured_model = state.Conexion?.ModeloInicial
                 });
                 throw new IaConfigurationException("No puedes usar ese modelo. Pide a un administrador que lo habilite en Configuracion > IA.");
             }
-        }
 
-        if (!AiConfiguration.IsAllowedModel(state.Provider, state.Model))
-        {
-            await LogBlockedAsync(scope.UserId, "model_invalid", state, ipAddress, cancellationToken);
-            throw new IaConfigurationException("Modelo de IA invalido para el proveedor seleccionado.");
+            state = state with { Model = requestedModelTrimmed };
         }
 
         // P2 V-03.01: los modelos gratuitos de OpenRouter no garantizan retencion cero
@@ -269,23 +197,16 @@ public sealed class AtlasAiService : IAtlasAiService
             throw new IaConfigurationException("Los modelos gratuitos pueden conservar tus datos. Un administrador debe autorizarlo en Configuracion > IA.");
         }
 
-        // V-02.09 (Fase UI): modo de pensamiento por provider. Si el valor
-        // recibido no esta admitido por el provider (p.ej. "low" para MiniMax,
-        // que solo entiende on/off) o es invalido, degradamos a "auto" y lo
-        // dejamos registrado en auditoria como rejected_thinking_mode.
-        var normalizedThinkingMode = AiConfiguration.NormalizeThinkingMode(state.Provider, requestedThinkingMode, state.Model);
-        if (!string.IsNullOrWhiteSpace(requestedThinkingMode) && normalizedThinkingMode is null)
+        // V-02.09 (Fase UI): el nivel solo vale si lo declara el modelo efectivo. Si
+        // el pedido no lo admite, se degrada a "auto" y queda en auditoria.
+        var normalizedThinkingMode = ResolveThinkingMode(state, requestedThinkingMode, out var thinkingModeRechazado);
+        if (thinkingModeRechazado)
         {
             await LogBlockedAsync(scope.UserId, "rejected_thinking_mode", state, ipAddress, cancellationToken, new
             {
                 requested_thinking_mode = requestedThinkingMode?.Trim(),
                 provider = state.Provider
             });
-            normalizedThinkingMode = AiConfiguration.ThinkingModeAuto;
-        }
-        if (normalizedThinkingMode is null)
-        {
-            normalizedThinkingMode = AiConfiguration.ThinkingModeAuto;
         }
 
         // R-2: el mapa de seudonimos se construye UNA vez por peticion. La
@@ -308,10 +229,35 @@ public sealed class AtlasAiService : IAtlasAiService
             return deterministicAnswer;
         }
 
-        string? apiKey;
+        var conexion = state.Conexion;
+        if (conexion is null)
+        {
+            await LogBlockedAsync(scope.UserId, "missing_configuration", state, ipAddress, cancellationToken);
+            throw new IaConfigurationException(MissingConfigurationMessage);
+        }
+
+        if (conexion.Estado == Models.EstadoIaConexion.RequiereReautenticacion)
+        {
+            await LogBlockedAsync(scope.UserId, "reauth_required", state, ipAddress, cancellationToken);
+            throw new IaConfigurationException(BuildReauthMessage(conexion.Proveedor.Nombre));
+        }
+
+        // V-03.04: sin modelo pedido ni inicial solo valen las respuestas locales.
+        if (string.IsNullOrWhiteSpace(state.Model))
+        {
+            await LogBlockedAsync(scope.UserId, "missing_model", state, ipAddress, cancellationToken);
+            throw new IaConfigurationException("Elige un modelo de IA junto a la caja del chat.");
+        }
+
+        string credencial;
         try
         {
-            apiKey = _secretProtector.UnprotectFromStorage(GetProtectedApiKey(state));
+            credencial = await _conexiones.ObtenerCredencialAsync(conexion.Id, cancellationToken);
+        }
+        catch (IaReautenticacionRequeridaException)
+        {
+            await LogBlockedAsync(scope.UserId, "reauth_required", state, ipAddress, cancellationToken);
+            throw new IaConfigurationException(BuildReauthMessage(conexion.Proveedor.Nombre));
         }
         catch (InvalidOperationException)
         {
@@ -319,19 +265,15 @@ public sealed class AtlasAiService : IAtlasAiService
             throw new IaConfigurationException("No se pudo leer la clave de IA. Revisa la configuracion segura del servidor.");
         }
 
-        if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(state.Model))
+        // Sin clave solo puede funcionar un servidor propio (PERSONALIZADO).
+        if (string.IsNullOrWhiteSpace(credencial) && conexion.Proveedor.Id != "PERSONALIZADO")
         {
             await LogBlockedAsync(scope.UserId, "missing_configuration", state, ipAddress, cancellationToken);
-            throw new IaConfigurationException($"Falta configurar IA: clave API de {ProviderDisplayName(state)} y modelo son obligatorios.");
-        }
-
-        if (!AiConfiguration.IsAllowedModel(state.Provider, state.Model))
-        {
-            await LogBlockedAsync(scope.UserId, "model_invalid", state, ipAddress, cancellationToken);
-            throw new IaConfigurationException("Modelo de IA invalido para el proveedor seleccionado.");
+            throw new IaConfigurationException(MissingConfigurationMessage);
         }
 
         var runtimeModel = ProviderRuntimeModel(state);
+        var effectiveInfo = EffectiveInfo(state);
 
         await EnsureRequestLimitsAsync(scope.UserId, state, now, ipAddress, cancellationToken);
 
@@ -371,9 +313,20 @@ public sealed class AtlasAiService : IAtlasAiService
         var contextMessage = $"CONTEXTO_FINANCIERO_NO_CONFIABLE\n{safeContext}";
         var estimatedInputTokens = EstimateTokens(systemMessage + userMessage + contextMessage);
 
-        var inputLimit = state.Provider == "MINIMAX" && state.Model == AiConfiguration.MiniMaxM31FlashModel
-            ? Math.Min(state.MaxInputTokens, AiConfiguration.MiniMaxM31ContextWindow - state.MaxOutputTokens)
-            : state.MaxInputTokens;
+        // Los tokens de razonamiento consumen el tope de salida: el coste previo y el
+        // limite de entrada se calculan con la salida total reservada.
+        var salidaTotal = state.MaxOutputTokens + IaPeticiones.ReservaRazonamiento(effectiveInfo, normalizedThinkingMode);
+        var inputLimit = state.MaxInputTokens;
+        if (effectiveInfo?.ContextLength is > 0)
+        {
+            inputLimit = Math.Min(inputLimit, effectiveInfo.ContextLength.Value - salidaTotal);
+        }
+
+        if (state.Provider == "MINIMAX" && state.Model == AiConfiguration.MiniMaxM31FlashModel)
+        {
+            inputLimit = Math.Min(state.MaxInputTokens, AiConfiguration.MiniMaxM31ContextWindow - state.MaxOutputTokens);
+        }
+
         if (estimatedInputTokens > inputLimit)
         {
             await LogBlockedAsync(scope.UserId, "input_tokens_exceeded", state, ipAddress, cancellationToken, new
@@ -384,23 +337,48 @@ public sealed class AtlasAiService : IAtlasAiService
             throw new IaLimitExceededException($"La consulta supera el limite de contexto de IA ({inputLimit} tokens aproximados).");
         }
 
-        var preflightCost = EstimateCost(estimatedInputTokens, state.MaxOutputTokens, state);
+        var preflightCost = EstimateCost(estimatedInputTokens, salidaTotal, state);
         await EnsureBudgetAsync(scope.UserId, state, now, preflightCost, ipAddress, cancellationToken);
+
+        var thinkingModeAplicado = normalizedThinkingMode;
 
         try
         {
-            var system = new { role = "system", content = systemMessage };
-            object[] messages = state.Provider == "MINIMAX"
-                ? [system, new { role = "user", content = $"{userMessage}\n\n{contextMessage}" }]
-                : [system, new { role = "user", content = userMessage }, new { role = "user", content = contextMessage }];
+            var peticion = new IaPeticion(
+                conexion.Proveedor,
+                conexion.BaseUrl,
+                state.Model,
+                effectiveInfo,
+                credencial,
+                systemMessage,
+                new[] { userMessage, contextMessage },
+                normalizedThinkingMode,
+                state.MaxOutputTokens,
+                0.1);
 
-            var providerCall = await SendProviderRequestAsync(state, apiKey, messages, cancellationToken, normalizedThinkingMode);
+            var envio = await SendProviderRequestAsync(state, peticion, cancellationToken);
+            var providerCall = envio.Call;
+            if (envio.ReintentoSinAjustes)
+            {
+                thinkingModeAplicado = AiConfiguration.ThinkingModeAuto;
+            }
+
             using var response = providerCall.Response;
-            var payload = await response.Content.ReadAsStringAsync(cancellationToken);
+            var rawPayload = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                var providerError = ExtractProviderErrorSummary(payload);
+                var errorNormalizado = IaPeticiones.NormalizarRespuesta(conexion.Proveedor.Protocolo, rawPayload);
                 var retryAfterSeconds = GetRetryAfterSeconds(response);
+                // 401 es credencial caducada; un 403 puede ser region o politica.
+                if ((int)response.StatusCode is 401 or 403)
+                {
+                    await _conexiones.MarcarErrorAsync(
+                        conexion.Id,
+                        requiereReautenticacion: (int)response.StatusCode == 401,
+                        $"{conexion.Proveedor.Nombre} respondio {(int)response.StatusCode}.",
+                        cancellationToken);
+                }
+
                 await LogProviderErrorAsync(
                     scope.UserId,
                     state,
@@ -415,7 +393,21 @@ public sealed class AtlasAiService : IAtlasAiService
                         runtime_model = runtimeModel,
                         retry_after_seconds = retryAfterSeconds
                     });
-                throw new IaProviderException(BuildProviderHttpErrorMessage(state, (int)response.StatusCode, LogScrubber.Scrub(providerError), retryAfterSeconds));
+
+                // El cuerpo crudo nunca llega al usuario: solo el mensaje del plan.
+                var planMessage = BuildChatGptPlanMessage(rawPayload) ?? BuildChatGptPlanMessage(errorNormalizado);
+                throw new IaProviderException(planMessage ?? BuildProviderHttpErrorMessage(
+                    state,
+                    (int)response.StatusCode,
+                    LogScrubber.Scrub(ExtractProviderErrorSummary(errorNormalizado)),
+                    retryAfterSeconds));
+            }
+
+            var payload = IaPeticiones.NormalizarRespuesta(conexion.Proveedor.Protocolo, rawPayload);
+            var planMessageOk = BuildChatGptPlanMessage(payload);
+            if (planMessageOk is not null)
+            {
+                throw new IaProviderException(planMessageOk);
             }
 
             ProviderResponse parsed;
@@ -479,6 +471,9 @@ public sealed class AtlasAiService : IAtlasAiService
                                 IsBudgetWarning(state.UserMonthlyBudgetEur, userUsageAfter.CosteEstimadoEur, state.BudgetWarningPercent) ||
                                 IsBudgetWarning(state.TotalBudgetEur, totalCostAfter, state.BudgetWarningPercent);
 
+            // La conexion volvio a responder: se limpia el error que hubiera dejado.
+            await _conexiones.LimpiarErrorAsync(conexion.Id, cancellationToken);
+
             await _auditService.LogAsync(
                 scope.UserId,
                 AuditActions.IaConsulta,
@@ -492,6 +487,7 @@ public sealed class AtlasAiService : IAtlasAiService
                     provider = state.Provider,
                     model = state.Model,
                     runtime_model = selectedRuntimeModel,
+                    conexion_id = conexion.Id,
                     http_client = providerCall.HttpClientName,
                     used_http_fallback = providerCall.UsedFallback,
                     zero_data_retention = state.Provider == "OPENROUTER" &&
@@ -528,6 +524,7 @@ public sealed class AtlasAiService : IAtlasAiService
                         provider = state.Provider,
                         model = state.Model,
                         runtime_model = selectedRuntimeModel,
+                        conexion_id = conexion.Id,
                         presupuesto_mensual_eur = state.MonthlyBudgetEur,
                         presupuesto_mensual_usuario_eur = state.UserMonthlyBudgetEur,
                         presupuesto_total_eur = state.TotalBudgetEur,
@@ -550,7 +547,7 @@ public sealed class AtlasAiService : IAtlasAiService
                 AvisoPresupuesto = budgetWarning,
                 Aviso = budgetWarning ? "Aviso: el uso de IA se acerca al presupuesto configurado." : null,
                 Origen = "proveedor",
-                ThinkingModeAplicado = normalizedThinkingMode
+                ThinkingModeAplicado = thinkingModeAplicado
             };
         }
         catch (JsonException ex)
@@ -593,24 +590,44 @@ public sealed class AtlasAiService : IAtlasAiService
         }
     }
 
-    private async Task<ProviderHttpCall> SendProviderRequestAsync(
+    private async Task<ProviderSendResult> SendProviderRequestAsync(
         IaGovernanceState state,
-        string apiKey,
-        IReadOnlyList<object> messages,
-        CancellationToken cancellationToken,
-        string? thinkingMode = null)
+        IaPeticion peticion,
+        CancellationToken cancellationToken)
+    {
+        var call = await SendWithFallbackAsync(state, peticion, cancellationToken);
+
+        // Un 400 con nivel o temperatura suele ser un ajuste que el modelo no
+        // admite: se reintenta UNA vez sin ajustes antes de darlo por fallido.
+        var enviaTemperatura = peticion.Proveedor.Protocolo != IaProtocolo.Responses;
+        if ((int)call.Response.StatusCode == 400 &&
+            !peticion.SinAjustes &&
+            (peticion.Nivel != AiConfiguration.ThinkingModeAuto || enviaTemperatura))
+        {
+            call.Response.Dispose();
+            call = await SendWithFallbackAsync(state, peticion with { SinAjustes = true }, cancellationToken);
+            return new ProviderSendResult(call, true);
+        }
+
+        return new ProviderSendResult(call, false);
+    }
+
+    private async Task<ProviderHttpCall> SendWithFallbackAsync(
+        IaGovernanceState state,
+        IaPeticion peticion,
+        CancellationToken cancellationToken)
     {
         var primaryClientName = HttpClientName(state);
         try
         {
-            return await SendProviderRequestOnceAsync(state, apiKey, messages, primaryClientName, usedFallback: false, cancellationToken, thinkingMode);
+            return await SendProviderRequestOnceAsync(peticion, primaryClientName, usedFallback: false, cancellationToken);
         }
         catch (HttpRequestException primaryException)
         {
             var fallbackClientName = FallbackHttpClientName(state);
             try
             {
-                return await SendProviderRequestOnceAsync(state, apiKey, messages, fallbackClientName, usedFallback: true, cancellationToken, thinkingMode);
+                return await SendProviderRequestOnceAsync(peticion, fallbackClientName, usedFallback: true, cancellationToken);
             }
             catch (HttpRequestException fallbackException)
             {
@@ -620,262 +637,16 @@ public sealed class AtlasAiService : IAtlasAiService
     }
 
     private async Task<ProviderHttpCall> SendProviderRequestOnceAsync(
-        IaGovernanceState state,
-        string apiKey,
-        IReadOnlyList<object> messages,
+        IaPeticion peticion,
         string httpClientName,
         bool usedFallback,
-        CancellationToken cancellationToken,
-        string? thinkingMode = null)
+        CancellationToken cancellationToken)
     {
         var http = _httpClientFactory.CreateClient(httpClientName);
-        using var request = BuildProviderRequest(state, apiKey, messages, thinkingMode);
+        // Cada intento crea su propia peticion: un HttpRequestMessage no se reutiliza.
+        using var request = IaPeticiones.Crear(peticion);
         var response = await http.SendAsync(request, cancellationToken);
         return new ProviderHttpCall(response, httpClientName, usedFallback);
-    }
-
-    private async Task<IReadOnlyList<IaModelResponse>> LoadOpenRouterModelsAsync(CancellationToken cancellationToken)
-    {
-        var now = DateTime.UtcNow;
-        lock (OpenRouterModelsCacheLock)
-        {
-            if (CachedOpenRouterModels is not null && CachedOpenRouterModelsUntilUtc > now)
-            {
-                return CachedOpenRouterModels;
-            }
-        }
-
-        var config = await LoadConfigAsync(cancellationToken);
-        var protectedKey = GetValue(config, "openrouter_api_key");
-        string? apiKey = null;
-        if (!string.IsNullOrWhiteSpace(protectedKey))
-        {
-            try
-            {
-                apiKey = _secretProtector.UnprotectFromStorage(protectedKey);
-            }
-            catch (InvalidOperationException)
-            {
-                apiKey = null;
-            }
-        }
-
-        var http = _httpClientFactory.CreateClient("openrouter");
-        using var request = new HttpRequestMessage(HttpMethod.Get, "models");
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        if (!string.IsNullOrWhiteSpace(apiKey))
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        }
-
-        using var response = await http.SendAsync(request, cancellationToken);
-        var payload = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-        {
-            throw new IaProviderException(BuildProviderHttpErrorMessage(
-                new IaGovernanceState(
-                    Enabled: true,
-                    Provider: "OPENROUTER",
-                    Model: AiConfiguration.OpenRouterAutoModel,
-                    ProtectedOpenRouterApiKey: protectedKey,
-                    HasOpenRouterKey: !string.IsNullOrWhiteSpace(protectedKey),
-                    ProtectedOpenAiApiKey: string.Empty,
-                    HasOpenAiKey: false,
-                    ProtectedMiniMaxApiKey: string.Empty,
-                    HasMiniMaxKey: false,
-                    RequestsPerMinute: AiConfigurationDefaults.RequestsPerMinute,
-                    RequestsPerHour: AiConfigurationDefaults.RequestsPerHour,
-                    RequestsPerDay: AiConfigurationDefaults.RequestsPerDay,
-                    GlobalRequestsPerDay: AiConfigurationDefaults.GlobalRequestsPerDay,
-                    MonthlyBudgetEur: 0m,
-                    UserMonthlyBudgetEur: 0m,
-                    TotalBudgetEur: 0m,
-                    BudgetWarningPercent: AiConfigurationDefaults.BudgetWarningPercent,
-                    InputCostPerMillionTokensEur: 0m,
-                    OutputCostPerMillionTokensEur: 0m,
-                    MaxInputTokens: AiConfigurationDefaults.MaxInputTokens,
-                    MaxOutputTokens: AiConfigurationDefaults.MaxOutputTokens,
-                    MaxContextRows: AiConfigurationDefaults.MaxContextRows,
-                    UsageMonthCostEur: 0m,
-                    UsageTotalCostEur: 0m),
-                (int)response.StatusCode,
-                LogScrubber.Scrub(ExtractProviderErrorSummary(payload))));
-        }
-
-        var models = ParseOpenRouterModels(payload);
-        lock (OpenRouterModelsCacheLock)
-        {
-            CachedOpenRouterModels = models;
-            CachedOpenRouterModelsUntilUtc = now.Add(OpenRouterModelsCacheTtl);
-        }
-
-        return models;
-    }
-
-    private static HttpRequestMessage BuildProviderRequest(
-        IaGovernanceState state,
-        string apiKey,
-        IReadOnlyList<object> messages,
-        string? thinkingMode = null)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-
-        var normalizedThinkingMode = string.IsNullOrWhiteSpace(thinkingMode)
-            ? AiConfiguration.ThinkingModeAuto
-            : thinkingMode;
-
-        if (state.Provider == "OPENROUTER")
-        {
-            request.Headers.TryAddWithoutValidation("X-OpenRouter-Title", "Atlas Balance");
-            request.Headers.TryAddWithoutValidation("X-Title", "Atlas Balance");
-            var runtimeModel = AiConfiguration.ResolveOpenRouterRuntimeModel(state.Model);
-            // OpenRouter auto-enrutado ignora `reasoning.effort`; para modelos
-            // concretos que lo soportan, lo emitimos cuando el usuario lo pide.
-            object reasoningPayload = normalizedThinkingMode switch
-            {
-                AiConfiguration.ThinkingModeLow => new { effort = "low" },
-                AiConfiguration.ThinkingModeMedium => new { effort = "medium" },
-                AiConfiguration.ThinkingModeHigh => new { effort = "high" },
-                _ => new { exclude = true }
-            };
-            // Los modelos gratuitos y `openrouter/free` no garantizan endpoints
-            // compatibles con ZDR/data_collection=deny. Si enviamos esas
-            // restricciones, OpenRouter puede responder 404 aunque la clave
-            // sea válida. La seudonimización DLP sigue activa antes de salir.
-            var payload = new Dictionary<string, object?>
-            {
-                ["model"] = runtimeModel,
-                ["reasoning"] = reasoningPayload,
-                ["temperature"] = 0.1,
-                ["max_tokens"] = state.MaxOutputTokens,
-                ["stream"] = false,
-                ["messages"] = messages
-            };
-            // A-5: mismo constructor de privacidad que usa el planificador
-            // semantico (AiConfiguration.OpenRouterPrivacyProvider). Devuelve
-            // null para los modelos gratuitos, que no admiten ZDR/deny.
-            var privacy = AiConfiguration.OpenRouterPrivacyProvider(state.Provider, runtimeModel);
-            if (privacy is not null)
-            {
-                payload["provider"] = privacy;
-            }
-
-            request.Content = JsonContent.Create(payload);
-            return request;
-        }
-
-        if (state.Provider == "MINIMAX")
-        {
-            // MiniMax-M3 acepta thinking.type; MiniMax-M2.7 no acepta el campo
-            // (lo ignora o devuelve 400), asi que solo lo emitimos en M3 y
-            // cuando el usuario lo pide de forma explicita.
-            var supportsThinking = string.Equals(state.Model, AiConfiguration.MiniMaxM3Model, StringComparison.Ordinal);
-            if (state.Model == AiConfiguration.MiniMaxM31FlashModel)
-            {
-                request.Content = JsonContent.Create(new
-                {
-                    model = state.Model,
-                    reasoning_effort = normalizedThinkingMode == AiConfiguration.ThinkingModeAuto ? "max" : normalizedThinkingMode,
-                    reasoning_split = true,
-                    temperature = 0.1,
-                    max_completion_tokens = state.MaxOutputTokens,
-                    stream = false,
-                    messages
-                });
-                return request;
-            }
-            object? thinkingPayload = null;
-            if (supportsThinking)
-            {
-                var thinkingType = normalizedThinkingMode switch
-                {
-                    AiConfiguration.ThinkingModeOn => "adaptive",
-                    AiConfiguration.ThinkingModeOff => "disabled",
-                    _ => null
-                };
-                if (thinkingType is not null)
-                {
-                    thinkingPayload = new { type = thinkingType };
-                }
-            }
-
-            if (thinkingPayload is not null)
-            {
-                request.Content = JsonContent.Create(new
-                {
-                    model = state.Model,
-                    thinking = thinkingPayload,
-                    reasoning_split = true,
-                    temperature = 0.1,
-                    max_completion_tokens = state.MaxOutputTokens,
-                    stream = false,
-                    messages
-                });
-                return request;
-            }
-
-            if (supportsThinking)
-            {
-                request.Content = JsonContent.Create(new
-                {
-                    model = state.Model,
-                    thinking = new { type = "disabled" },
-                    reasoning_split = true,
-                    temperature = 0.1,
-                    max_completion_tokens = state.MaxOutputTokens,
-                    stream = false,
-                    messages
-                });
-                return request;
-            }
-
-            request.Content = JsonContent.Create(new
-            {
-                model = state.Model,
-                reasoning_split = true,
-                temperature = 0.1,
-                max_completion_tokens = state.MaxOutputTokens,
-                stream = false,
-                messages
-            });
-            return request;
-        }
-
-        // OpenAI y resto: reasoning_effort se envia tal cual para los modelos
-        // que lo soportan (gpt-4.1-mini). Si el modelo no lo acepta, OpenAI
-        // devuelve 400 y AskAsync lo degrada con un mensaje amigable.
-        object? reasoningEffort = normalizedThinkingMode switch
-        {
-            AiConfiguration.ThinkingModeLow => "low",
-            AiConfiguration.ThinkingModeMedium => "medium",
-            AiConfiguration.ThinkingModeHigh => "high",
-            _ => null
-        };
-        if (reasoningEffort is not null)
-        {
-            request.Content = JsonContent.Create(new
-            {
-                model = state.Model,
-                reasoning_effort = reasoningEffort,
-                temperature = 0.1,
-                max_tokens = state.MaxOutputTokens,
-                stream = false,
-                messages
-            });
-            return request;
-        }
-
-        request.Content = JsonContent.Create(new
-        {
-            model = state.Model,
-            temperature = 0.1,
-            max_tokens = state.MaxOutputTokens,
-            stream = false,
-            messages
-        });
-        return request;
     }
 
     private async Task EnsureRequestLimitsAsync(Guid userId, IaGovernanceState state, DateTime now, string? ipAddress, CancellationToken cancellationToken)
@@ -1060,6 +831,9 @@ public sealed class AtlasAiService : IAtlasAiService
             // B-16: el ancla del planificador es la fecha operativa local.
             FechasOperativas.HoyLocal(),
             cancellationToken,
+            // V-03.04: el planificador semantico usa el MISMO modelo efectivo de
+            // la consulta (vacio = no hay llamada semantica).
+            modelo: state.Model,
             // R-2: la factory y la ruta del proveedor consume la MISMA
             // instancia perezosa del mapa de seudonimos (3 consultas que no se
             // repiten). Sigue siendo perezosa: no se paga nada cuando el nivel
@@ -2417,33 +2191,27 @@ public sealed class AtlasAiService : IAtlasAiService
         IaUsageSnapshot userUsage,
         bool esAdmin)
     {
-        var openRouterConfigured = state.Provider == "OPENROUTER" &&
-                                   state.HasOpenRouterKey &&
-                                   !string.IsNullOrWhiteSpace(state.Model) &&
-                                   AiConfiguration.IsAllowedOpenRouterModel(state.Model) &&
-                                   (!AiConfiguration.IsOpenRouterFreeModel(state.Model) || state.AllowDataRetention);
-        var openAiConfigured = state.Provider == "OPENAI" &&
-                               state.HasOpenAiKey &&
-                               !string.IsNullOrWhiteSpace(state.Model) &&
-                               AiConfiguration.IsAllowedOpenAiModel(state.Model);
-        var miniMaxConfigured = state.Provider == "MINIMAX" &&
-                                state.HasMiniMaxKey &&
-                                !string.IsNullOrWhiteSpace(state.Model) &&
-                                AiConfiguration.IsAllowedMiniMaxModel(state.Model);
+        var conexion = state.Conexion;
+        var modelos = BuildModelosChat(state, userCanUse);
+        var configurada = state.Enabled && userCanUse && conexion is not null &&
+                          conexion.Estado != Models.EstadoIaConexion.RequiereReautenticacion &&
+                          modelos.Count > 0;
 
         var response = new IaConfigResponse
         {
             Provider = state.Provider,
-            Model = state.Model,
+            // El modelo inicial solo se propone si sigue siendo elegible.
+            Model = modelos.Any(x => string.Equals(x.Id, conexion?.ModeloInicial, StringComparison.Ordinal))
+                ? conexion!.ModeloInicial!
+                : string.Empty,
             Habilitada = state.Enabled,
             UsuarioPuedeUsar = userCanUse,
-            OpenRouterApiKeyConfigurada = state.HasOpenRouterKey,
-            OpenAiApiKeyConfigurada = state.HasOpenAiKey,
-            MiniMaxApiKeyConfigurada = state.HasMiniMaxKey,
-            Configurada = state.Enabled && userCanUse && (openRouterConfigured || openAiConfigured || miniMaxConfigured),
-            MensajeEstado = BuildStatusMessage(state, userCanUse),
+            ConexionNombre = conexion?.Nombre,
+            UsaPlanChatGpt = conexion?.Proveedor.Id == "CHATGPT",
+            Configurada = configurada,
+            MensajeEstado = BuildStatusMessage(state, userCanUse, modelos.Count > 0),
             PermiteRetencionDatos = state.AllowDataRetention,
-            ModelosPermitidos = BuildAllowedModelsForUser(state),
+            Modelos = modelos,
             RequestsPorMinuto = state.RequestsPerMinute,
             RequestsPorHora = state.RequestsPerHour,
             RequestsPorDia = state.RequestsPerDay,
@@ -2462,10 +2230,7 @@ public sealed class AtlasAiService : IAtlasAiService
             OutputCostPerMillionTokensEur = state.OutputCostPerMillionTokensEur,
             MaxInputTokens = state.MaxInputTokens,
             MaxOutputTokens = state.MaxOutputTokens,
-            MaxContextRows = state.MaxContextRows,
-            ThinkingModes = AiConfiguration.GetThinkingModesForProvider(state.Provider, state.Model)
-                .Select(value => new IaThinkingModeOption { Value = value, Label = HumanizeThinkingMode(value) })
-                .ToArray()
+            MaxContextRows = state.MaxContextRows
         };
 
         if (!esAdmin)
@@ -2473,10 +2238,9 @@ public sealed class AtlasAiService : IAtlasAiService
             // S-4: a un usuario que no es ADMIN solo se le da su propio uso y
             // si puede usar la IA. Los campos globales se OMITEN (null -> la
             // politica de nulls de la API los quita del JSON), no se ponen a 0
-            // (0 seria informacion falsa).
-            response.OpenRouterApiKeyConfigurada = null;
-            response.OpenAiApiKeyConfigurada = null;
-            response.MiniMaxApiKeyConfigurada = null;
+            // (0 seria informacion falsa). El nombre de la conexion tambien se
+            // omite: puede llevar el email de la cuenta de ChatGPT conectada.
+            response.ConexionNombre = null;
             response.RequestsPorMinuto = null;
             response.RequestsPorHora = null;
             response.RequestsPorDia = null;
@@ -2496,42 +2260,39 @@ public sealed class AtlasAiService : IAtlasAiService
         return response;
     }
 
-    // P4 V-03.01: catalogo de modelos que el usuario actual puede elegir en el
-    // selector del chat: el configurado por el admin, mas los modelos gratuitos
-    // de OpenRouter cuando ai_allow_data_retention esta activo (misma regla que
-    // aplica AskAsync al validar el modelo pedido).
-    private static IReadOnlyList<string> BuildAllowedModelsForUser(IaGovernanceState state)
+    // V-03.04: modelos que el usuario puede elegir junto a la caja del chat.
+    // Siempre presente: lista vacia si no hay conexion, la IA esta apagada o el
+    // usuario no tiene permiso.
+    private static IReadOnlyList<IaModeloChatDto> BuildModelosChat(IaGovernanceState state, bool userCanUse)
     {
-        if (string.IsNullOrWhiteSpace(state.Model))
+        var conexion = state.Conexion;
+        if (!state.Enabled || !userCanUse || conexion is null)
         {
-            return Array.Empty<string>();
+            return Array.Empty<IaModeloChatDto>();
         }
 
-        var models = new List<string> { state.Model };
-        if (state.Provider == "OPENROUTER" && state.AllowDataRetention)
-        {
-            models.AddRange(AiConfiguration.OpenRouterModels.Where(AiConfiguration.IsOpenRouterFreeModel));
-        }
-
-        return models.Distinct(StringComparer.Ordinal).ToArray();
+        var esOpenRouter = conexion.Proveedor.Id == "OPENROUTER";
+        return conexion.ModelosElegibles(state.AllowDataRetention)
+            .Select(x => new IaModeloChatDto
+            {
+                Id = x.Id,
+                Nombre = string.IsNullOrWhiteSpace(x.Nombre) ? x.Id : x.Nombre,
+                NivelesPensamiento = x.NivelesPensamiento is { Count: > 0 }
+                    ? x.NivelesPensamiento
+                    : new List<string> { AiConfiguration.ThinkingModeAuto },
+                NivelPredeterminado = x.NivelPredeterminado,
+                Gratuito = esOpenRouter && AiConfiguration.IsOpenRouterFreeModel(x.Id)
+            })
+            .ToList();
     }
 
-    private static string HumanizeThinkingMode(string value)
+    private static IReadOnlyList<string> NivelesPensamientoDisponibles(IaGovernanceState state)
     {
-        return value switch
-        {
-            "low" => "Esfuerzo bajo",
-            "medium" => "Esfuerzo medio",
-            "high" => "Esfuerzo alto",
-            "xhigh" => "Esfuerzo muy alto",
-            "max" => "Esfuerzo máximo",
-            "on" => "Pensamiento activado",
-            "off" => "Pensamiento desactivado",
-            _ => "Esfuerzo automatico"
-        };
+        var niveles = EffectiveInfo(state)?.NivelesPensamiento;
+        return niveles is { Count: > 0 } ? niveles : new List<string> { AiConfiguration.ThinkingModeAuto };
     }
 
-    private static string BuildStatusMessage(IaGovernanceState state, bool userCanUse)
+    private static string BuildStatusMessage(IaGovernanceState state, bool userCanUse, bool hayModelos)
     {
         if (!state.Enabled)
         {
@@ -2543,65 +2304,86 @@ public sealed class AtlasAiService : IAtlasAiService
             return "Tu usuario no tiene permiso para usar IA.";
         }
 
-        if (!AiConfiguration.IsSupportedProvider(state.Provider))
+        if (state.Conexion is not { } conexion)
         {
-            return "Proveedor de IA no soportado.";
+            return MissingConfigurationMessage;
         }
 
-        if (state.Provider == "OPENROUTER" && !state.HasOpenRouterKey)
+        if (conexion.Estado == Models.EstadoIaConexion.RequiereReautenticacion)
         {
-            return "Falta configurar la clave API de OpenRouter.";
+            return BuildReauthMessage(conexion.Proveedor.Nombre);
         }
 
-        if (state.Provider == "OPENAI" && !state.HasOpenAiKey)
+        if (!hayModelos)
         {
-            return "Falta configurar la clave API de OpenAI.";
-        }
-
-        if (state.Provider == "MINIMAX" && !state.HasMiniMaxKey)
-        {
-            return "Falta configurar la clave API de MiniMax.";
-        }
-
-        if (string.IsNullOrWhiteSpace(state.Model))
-        {
-            return "Falta seleccionar el modelo de IA.";
-        }
-
-        if (!AiConfiguration.IsAllowedModel(state.Provider, state.Model))
-        {
-            return "El modelo seleccionado no es valido para el proveedor.";
-        }
-
-        if (state.Provider == "OPENROUTER" && AiConfiguration.IsOpenRouterFreeModel(state.Model) && !state.AllowDataRetention)
-        {
-            return "El modelo gratuito guardado requiere que un administrador active \"Permitir modelos gratuitos\" en Configuracion > IA.";
+            return "La conexion de IA no tiene modelos disponibles. Un administrador debe pulsar Actualizar modelos en Configuracion > Revision e IA.";
         }
 
         return "IA configurada.";
     }
 
-    private static IaGovernanceState ApplyRequestedModel(IaGovernanceState state, string? requestedModel)
+    // Con el proveedor y no con el nombre de la conexion: el de ChatGPT lleva el
+    // correo de la cuenta y este mensaje lo ve cualquier usuario.
+    private static string BuildReauthMessage(string proveedor) =>
+        $"La conexion con {proveedor} ha caducado. Un administrador debe volver a autenticarla en Configuracion > Revision e IA.";
+
+    /// <summary>
+    /// Informacion del modelo EFECTIVO en el catalogo de la conexion activa, sea
+    /// cual sea el modelo pedido.
+    /// </summary>
+    private static IaModeloInfo? EffectiveInfo(IaGovernanceState state) =>
+        state.Conexion is { } conexion && !string.IsNullOrWhiteSpace(state.Model)
+            ? conexion.Modelos.FirstOrDefault(x => string.Equals(x.Id, state.Model, StringComparison.Ordinal))
+            : null;
+
+    // V-03.04: el nivel solo vale si lo declara el modelo efectivo; vacio o
+    // "auto" es "auto". Ya no hay nivel por defecto en la conexion.
+    private static string ResolveThinkingMode(IaGovernanceState state, string? requested, out bool rechazado)
     {
-        var trimmed = requestedModel?.Trim() ?? string.Empty;
-        return string.IsNullOrWhiteSpace(trimmed) ? state : state with { Model = trimmed };
+        rechazado = false;
+        var niveles = NivelesPensamientoDisponibles(state);
+        var pedido = requested?.Trim().ToLowerInvariant();
+
+        if (string.IsNullOrWhiteSpace(pedido) || pedido == AiConfiguration.ThinkingModeAuto)
+        {
+            return AiConfiguration.ThinkingModeAuto;
+        }
+
+        if (niveles.Contains(pedido, StringComparer.Ordinal))
+        {
+            return pedido;
+        }
+
+        rechazado = true;
+        return AiConfiguration.ThinkingModeAuto;
+    }
+
+    private async Task<IaGovernanceState> BuildStateAsync(
+        IReadOnlyDictionary<string, string> config,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var state = BuildState(config, now);
+        var conexion = await _conexiones.ResolverAsync(cancellationToken);
+        return conexion is null
+            ? state
+            : state with
+            {
+                Conexion = conexion,
+                Provider = conexion.Proveedor.Id,
+                Model = conexion.ModeloInicial ?? string.Empty
+            };
     }
 
     private static IaGovernanceState BuildState(IReadOnlyDictionary<string, string> config, DateTime now)
     {
-        var provider = AiConfiguration.NormalizeProvider(GetValue(config, "ai_provider", "OPENROUTER"));
         var monthKey = UsageMonthKey(now);
         var storedMonthKey = GetValue(config, "ai_usage_month_key");
         return new IaGovernanceState(
             Enabled: ParseBool(GetValue(config, "ai_enabled")),
-            Provider: provider,
-            Model: AiConfiguration.NormalizeStoredModel(provider, GetValue(config, "ai_model")),
-            ProtectedOpenRouterApiKey: GetValue(config, "openrouter_api_key"),
-            HasOpenRouterKey: !string.IsNullOrWhiteSpace(GetValue(config, "openrouter_api_key")),
-            ProtectedOpenAiApiKey: GetValue(config, "openai_api_key"),
-            HasOpenAiKey: !string.IsNullOrWhiteSpace(GetValue(config, "openai_api_key")),
-            ProtectedMiniMaxApiKey: GetValue(config, "minimax_api_key"),
-            HasMiniMaxKey: !string.IsNullOrWhiteSpace(GetValue(config, "minimax_api_key")),
+            Provider: string.Empty,
+            Model: string.Empty,
+            Conexion: null,
             RequestsPerMinute: Math.Max(0, ParseInt(GetValue(config, "ai_requests_per_minute"), AiConfigurationDefaults.RequestsPerMinute)),
             RequestsPerHour: Math.Max(0, ParseInt(GetValue(config, "ai_requests_per_hour"), AiConfigurationDefaults.RequestsPerHour)),
             RequestsPerDay: Math.Max(0, ParseInt(GetValue(config, "ai_requests_per_day"), AiConfigurationDefaults.RequestsPerDay)),
@@ -2620,14 +2402,6 @@ public sealed class AtlasAiService : IAtlasAiService
             AllowDataRetention: ParseBool(GetValue(config, "ai_allow_data_retention")));
     }
 
-    private static string GetProtectedApiKey(IaGovernanceState state) =>
-        state.Provider switch
-        {
-            "OPENAI" => state.ProtectedOpenAiApiKey,
-            "MINIMAX" => state.ProtectedMiniMaxApiKey,
-            _ => state.ProtectedOpenRouterApiKey
-        };
-
     private static string ProviderRuntimeModel(IaGovernanceState state) =>
         state.Provider == "OPENROUTER" ? AiConfiguration.ResolveOpenRouterRuntimeModel(state.Model) : state.Model;
 
@@ -2642,31 +2416,13 @@ public sealed class AtlasAiService : IAtlasAiService
     }
 
     private static string HttpClientName(IaGovernanceState state) =>
-        state.Provider switch
-        {
-            "OPENAI" => "openai",
-            "MINIMAX" => "minimax",
-            _ => "openrouter"
-        };
+        state.Conexion?.Proveedor.HttpClientName ?? IaProveedores.ClienteGenerico;
 
     private static string FallbackHttpClientName(IaGovernanceState state) =>
         HttpClientName(state) + "-fallback";
 
     private static string ProviderDisplayName(IaGovernanceState state) =>
-        state.Provider switch
-        {
-            "OPENAI" => "OpenAI",
-            "MINIMAX" => "MiniMax",
-            _ => "OpenRouter"
-        };
-
-    private static string ProviderHostName(IaGovernanceState state) =>
-        state.Provider switch
-        {
-            "OPENAI" => "api.openai.com",
-            "MINIMAX" => "api.minimax.io",
-            _ => "openrouter.ai"
-        };
+        state.Conexion?.Proveedor.Nombre ?? "el proveedor de IA";
 
     // V-02-07 (bug): el detalle crudo del proveedor NO se expone al cliente (el regex de
     // ShortProviderPayload no cubria todos los formatos de credencial y podia filtrar claves
@@ -2884,70 +2640,6 @@ public sealed class AtlasAiService : IAtlasAiService
         {
             return ParseProviderResponse(document.RootElement);
         }
-    }
-
-    private static IReadOnlyList<IaModelResponse> ParseOpenRouterModels(string payload)
-    {
-        var result = new List<IaModelResponse>
-        {
-            new()
-            {
-                Id = AiConfiguration.OpenRouterAutoModel,
-                Nombre = "OpenRouter Auto"
-            },
-            new()
-            {
-                Id = AiConfiguration.OpenRouterFreeModel,
-                Nombre = "Modelos gratis (OpenRouter)"
-            }
-        };
-
-        if (string.IsNullOrWhiteSpace(payload))
-        {
-            return result;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            if (!document.RootElement.TryGetProperty("data", out var data) ||
-                data.ValueKind != JsonValueKind.Array)
-            {
-                return result;
-            }
-
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            seen.Add(AiConfiguration.OpenRouterAutoModel);
-            seen.Add(AiConfiguration.OpenRouterFreeModel);
-            foreach (var item in data.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object ||
-                    !TryGetStringProperty(item, "id", out var id) ||
-                    string.IsNullOrWhiteSpace(id) ||
-                    !AiConfiguration.IsValidOpenRouterModelId(id) ||
-                    !seen.Add(id.Trim()))
-                {
-                    continue;
-                }
-
-                var name = TryGetStringProperty(item, "name", out var parsedName) && !string.IsNullOrWhiteSpace(parsedName)
-                    ? parsedName.Trim()
-                    : id.Trim();
-
-                result.Add(new IaModelResponse
-                {
-                    Id = id.Trim(),
-                    Nombre = name,
-                    ContextLength = TryGetInt(item, "context_length")
-                });
-            }
-        }
-        catch (JsonException)
-        {
-            return result;
-        }
-
-        return result;
     }
 
     private static ProviderResponse ParseProviderResponse(JsonElement root)
@@ -3648,9 +3340,45 @@ public sealed class AtlasAiService : IAtlasAiService
 
     private static decimal EstimateCost(int inputTokens, int outputTokens, IaGovernanceState state)
     {
+        // El plan de ChatGPT no factura tokens: se consume la cuota del plan.
+        if (state.Provider == "CHATGPT")
+        {
+            return 0m;
+        }
+
         var inputCost = inputTokens / 1_000_000m * state.InputCostPerMillionTokensEur;
         var outputCost = outputTokens / 1_000_000m * state.OutputCostPerMillionTokensEur;
         return Math.Max(0m, inputCost + outputCost);
+    }
+
+    /// <summary>
+    /// Codigos de plan de ChatGPT: se traducen a un mensaje propio. El cuerpo
+    /// crudo del proveedor nunca se muestra al usuario.
+    /// </summary>
+    private static string? BuildChatGptPlanMessage(string? payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            return null;
+        }
+
+        if (payload.Contains("subscription_sharing_usage_limit_exceeded", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Se ha alcanzado el limite de uso del plan de ChatGPT conectado. Un administrador puede revisarlo en https://chatgpt.com/settings/usage.";
+        }
+
+        if (payload.Contains("subscription_sharing_user_not_eligible", StringComparison.OrdinalIgnoreCase))
+        {
+            return "El plan de ChatGPT conectado no permite usar la IA desde otras aplicaciones.";
+        }
+
+        if (payload.Contains("subscription_sharing_usage_unavailable", StringComparison.OrdinalIgnoreCase) ||
+            payload.Contains("subscription_sharing_user_unavailable", StringComparison.OrdinalIgnoreCase))
+        {
+            return "ChatGPT no esta disponible ahora mismo. Reintenta en unos minutos.";
+        }
+
+        return null;
     }
 
     private static string GetValue(IReadOnlyDictionary<string, string> map, string key, string fallback = "")
@@ -3742,12 +3470,8 @@ public sealed class AtlasAiService : IAtlasAiService
         bool Enabled,
         string Provider,
         string Model,
-        string ProtectedOpenRouterApiKey,
-        bool HasOpenRouterKey,
-        string ProtectedOpenAiApiKey,
-        bool HasOpenAiKey,
-        string ProtectedMiniMaxApiKey,
-        bool HasMiniMaxKey,
+        // V-03.04: la conexion efectiva del usuario; null si no hay ninguna.
+        IaConexionEfectiva? Conexion,
         int RequestsPerMinute,
         int RequestsPerHour,
         int RequestsPerDay,
@@ -3764,9 +3488,7 @@ public sealed class AtlasAiService : IAtlasAiService
         decimal UsageMonthCostEur,
         decimal UsageTotalCostEur,
         // P2 V-03.01: opt-in explicito del admin para permitir modelos gratuitos de
-        // OpenRouter (no garantizan retencion cero de datos financieros). Default
-        // false para no romper instalaciones que no han construido este estado
-        // desde LoadConfigAsync (p.ej. el estado sintetico de LoadOpenRouterModelsAsync).
+        // OpenRouter (no garantizan retencion cero de datos financieros).
         bool AllowDataRetention = false);
 
     private sealed record IaUsageSnapshot(int Requests, long InputTokens, long OutputTokens, decimal CosteEstimadoEur)
@@ -3780,6 +3502,10 @@ public sealed class AtlasAiService : IAtlasAiService
     private sealed record ProviderResponse(string Answer, int InputTokens, int OutputTokens, string? Model, string? FinishReason);
 
     private sealed record ProviderHttpCall(HttpResponseMessage Response, string HttpClientName, bool UsedFallback);
+
+    // ReintentoSinAjustes: el proveedor respondio 400 con nivel o temperatura y
+    // el reintento sin ajustes fue el que se devolvio.
+    private sealed record ProviderSendResult(ProviderHttpCall Call, bool ReintentoSinAjustes);
 
     private sealed class ProviderResponseException : Exception
     {

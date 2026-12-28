@@ -236,9 +236,9 @@ test('2a CreateTokenModal: captura, Escape, foco y clic en fondo', async ({ brow
   await openIntegraciones(page);
   const trigger = page.getByRole('button', { name: 'Crear token', exact: true });
   await trigger.click();
-  const dialog = page.getByRole('dialog', { name: 'Crear token OpenClaw' });
+  const dialog = page.getByRole('dialog', { name: 'Crear token Agent Harness' });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toHaveAccessibleName('Crear token OpenClaw');
+  await expect(dialog).toHaveAccessibleName('Crear token Agent Harness');
   await shoot(page, 'modal-crear-token-light-1440');
   await page.keyboard.press('Escape');
   await expect(dialog, 'Escape debe cerrar CreateTokenModal').toBeHidden();
@@ -253,7 +253,7 @@ test('2a CreateTokenModal: captura, Escape, foco y clic en fondo', async ({ brow
   const m = await open(browser, { w: 390, h: 844 });
   await openIntegraciones(m.page);
   await m.page.getByRole('button', { name: 'Crear token', exact: true }).click();
-  await expect(m.page.getByRole('dialog', { name: 'Crear token OpenClaw' })).toBeVisible();
+  await expect(m.page.getByRole('dialog', { name: 'Crear token Agent Harness' })).toBeVisible();
   await shoot(m.page, 'modal-crear-token-light-390');
   await m.context.close();
 });
@@ -293,7 +293,7 @@ test('2c Desglose con cambios: apilado Escape -> ConfirmDialog -> Escape', async
   const addLine = page.getByRole('button', { name: 'Añadir línea' });
   await expect(addLine, 'el usuario admin debe poder editar el desglose').toBeEnabled();
   await addLine.click();
-  await page.getByLabel('Persona de la linea 1').fill('Persona Demo');
+  await page.getByLabel('Persona de la línea 1').fill('Persona Demo');
 
   await page.keyboard.press('Escape');
   await expect(confirmar, 'con cambios, Escape abre el ConfirmDialog "Cerrar desglose"').toBeVisible();

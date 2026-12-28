@@ -112,7 +112,10 @@ public sealed class DashboardService : IDashboardService
         var targetCurrency = await ResolveDivisaPrincipalAsync(divisaPrincipal, cancellationToken);
         var chartColors = await ResolveChartColorsAsync(cancellationToken);
         var cuentas = await GetScopedCuentasAsync(scope, titularId, paisId, cancellationToken);
-        if (paisId.HasValue && cuentas.Count == 0)
+        // Un titular con todas sus cuentas inactivas existe: sale a cero, no como 404.
+        if (paisId.HasValue && cuentas.Count == 0 && !await _dbContext.Cuentas.AsNoTracking().AnyAsync(
+                c => c.TitularId == titularId && c.PaisId == paisId && (scope.GlobalAccess || scope.CuentaIds.Contains(c.Id)),
+                cancellationToken))
         {
             throw new DashboardAccessException("Titular no encontrado para el pais seleccionado", StatusCodes.Status404NotFound);
         }
@@ -244,11 +247,12 @@ public sealed class DashboardService : IDashboardService
                 Periodo = normalizedPeriodo,
                 Granularidad = normalizedPeriodo == "1m" ? "diaria" : "semanal",
                 DivisaPrincipal = targetCurrency,
+                DivisasSinTipoCambio = [],
                 Puntos = []
             };
         }
 
-        var now = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var now = FechasOperativas.HoyLocal();
         var start = PeriodoHelper.GetStart(normalizedPeriodo, now);
         var buckets = BuildBuckets(start, now, normalizedPeriodo == "1m");
 
@@ -271,22 +275,42 @@ public sealed class DashboardService : IDashboardService
             return tasaPorDivisa.TryGetValue(divisa, out var t) && t > 0m ? amount * t : 0m;
         }
 
+        // Lote 5 (B-1): mismo criterio que GetPrincipalAsync. Una divisa sin
+        // tasa utilizable suma 0 en silencio; se lista para que el usuario sepa
+        // que el total no la incluye.
+        var divisasSinTipoCambio = cuentas
+            .Select(x => x.Divisa)
+            .Where(x => !string.Equals(x, targetCurrency, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(divisa => !tasaPorDivisa.TryGetValue(divisa, out var tasa) || tasa <= 0m)
+            .OrderBy(divisa => divisa, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         // Convencion de saldo (V-02-04): saldo "a fecha de corte" (snapshot historico
         // con filtro Fecha < start) ordena por Fecha DESC como criterio primario, para
         // tomar la fila con la fecha mas reciente antes del corte. NO usar FilaNumero
         // primario aqui: una correccion retroactiva (fecha vieja, fila_numero alto)
         // pasaria a considerarse el saldo del corte por error. El saldo "ahora" (sin
         // filtro de fecha) si usa FilaNumero DESC primario (ver BuildMetricsAsync).
-        var baselineRows = await _dbContext.Extractos
+        // Subconsulta escalar por cuenta: PostgreSQL lee una fila por el indice. Con
+        // GroupBy o SelectMany + Take(1), EF numera todas las filas del historico.
+        var baselineRows = (await _dbContext.Cuentas
             .AsNoTracking()
-            .Where(x => cuentaIds.Contains(x.CuentaId) && x.Fecha < start)
-            .GroupBy(x => x.CuentaId)
-            .Select(g => g
-                .OrderByDescending(x => x.Fecha)
-                .ThenByDescending(x => x.FilaNumero)
-                .Select(x => new { x.CuentaId, x.Saldo })
-                .First())
-            .ToListAsync(cancellationToken);
+            .Where(c => cuentaIds.Contains(c.Id))
+            .Select(c => new
+            {
+                CuentaId = c.Id,
+                Saldo = _dbContext.Extractos
+                    .Where(x => x.CuentaId == c.Id && x.Fecha < start)
+                    .OrderByDescending(x => x.Fecha)
+                    .ThenByDescending(x => x.FilaNumero)
+                    .Select(x => (decimal?)x.Saldo)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken))
+            .Where(x => x.Saldo.HasValue)
+            .Select(x => new { x.CuentaId, Saldo = x.Saldo!.Value })
+            .ToList();
 
         var currentSaldo = baselineRows.ToDictionary(x => x.CuentaId, x => x.Saldo);
         foreach (var id in cuentaIds)
@@ -319,10 +343,17 @@ public sealed class DashboardService : IDashboardService
         }
 
         var prevStart = PeriodoHelper.GetStart(normalizedPeriodo, start);
+        // Sumas condicionales por cuenta en SQL: no se traen las filas para sumarlas en C#.
         var prevExtractos = await _dbContext.Extractos
             .AsNoTracking()
             .Where(x => cuentaIds.Contains(x.CuentaId) && x.Fecha >= prevStart && x.Fecha < start)
-            .Select(x => new { x.CuentaId, x.Monto })
+            .GroupBy(x => x.CuentaId)
+            .Select(g => new
+            {
+                CuentaId = g.Key,
+                Ingresos = g.Where(x => x.Monto >= 0m).Sum(x => x.Monto),
+                Egresos = g.Where(x => x.Monto < 0m).Sum(x => x.Monto)
+            })
             .ToListAsync(cancellationToken);
 
         decimal ingresosAnterior = 0m;
@@ -331,11 +362,8 @@ public sealed class DashboardService : IDashboardService
         {
             if (accountCurrency.TryGetValue(row.CuentaId, out var divisa))
             {
-                var converted = ConvertInPlace(row.Monto, divisa);
-                if (converted >= 0m)
-                    ingresosAnterior += converted;
-                else
-                    egresosAnterior += Math.Abs(converted);
+                ingresosAnterior += ConvertInPlace(row.Ingresos, divisa);
+                egresosAnterior += Math.Abs(ConvertInPlace(row.Egresos, divisa));
             }
         }
 
@@ -413,6 +441,7 @@ public sealed class DashboardService : IDashboardService
             InmovilizadoInicioPeriodo = Decimal.Round(inmovilizadoInicioPeriodo, 2),
             IngresosAnterior = Decimal.Round(ingresosAnterior, 2),
             EgresosAnterior = Decimal.Round(egresosAnterior, 2),
+            DivisasSinTipoCambio = divisasSinTipoCambio,
             Puntos = points
         };
     }
@@ -512,16 +541,25 @@ public sealed class DashboardService : IDashboardService
         // DESC primario), porque FilaNumero es el orden de insercion autoritativo del
         // extracto. Fecha rompe empates. Difiere a proposito del snapshot a-fecha-de-corte
         // (que ordena por Fecha primario). Ver GetEvolucionAsync.
-        var latestRows = await _dbContext.Extractos
+        // Subconsulta escalar por cuenta: PostgreSQL lee una fila por el indice. Con
+        // GroupBy o SelectMany + Take(1), EF numera todas las filas del historico.
+        var latestRows = (await _dbContext.Cuentas
             .AsNoTracking()
-            .Where(x => cuentaIds.Contains(x.CuentaId))
-            .GroupBy(x => x.CuentaId)
-            .Select(g => g
-                .OrderByDescending(x => x.FilaNumero)
-                .ThenByDescending(x => x.Fecha)
-                .Select(x => new { x.CuentaId, x.Saldo })
-                .First())
-            .ToListAsync(cancellationToken);
+            .Where(c => cuentaIds.Contains(c.Id))
+            .Select(c => new
+            {
+                CuentaId = c.Id,
+                Saldo = _dbContext.Extractos
+                    .Where(x => x.CuentaId == c.Id)
+                    .OrderByDescending(x => x.FilaNumero)
+                    .ThenByDescending(x => x.Fecha)
+                    .Select(x => (decimal?)x.Saldo)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken))
+            .Where(x => x.Saldo.HasValue)
+            .Select(x => new { x.CuentaId, Saldo = x.Saldo!.Value })
+            .ToList();
 
         var saldoByCuenta = latestRows.ToDictionary(x => x.CuentaId, x => x.Saldo);
         var saldoConvertidoByCuenta = new Dictionary<Guid, decimal>();
@@ -576,13 +614,20 @@ public sealed class DashboardService : IDashboardService
                     : 0m;
         }
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         var periodStart = today.AddMonths(-1);
 
+        // Sumas condicionales por cuenta en SQL: no se traen las filas para sumarlas en C#.
         var monthRows = await _dbContext.Extractos
             .AsNoTracking()
             .Where(x => cuentaIds.Contains(x.CuentaId) && x.Fecha >= periodStart && x.Fecha <= today)
-            .Select(x => new { x.CuentaId, x.Monto })
+            .GroupBy(x => x.CuentaId)
+            .Select(g => new
+            {
+                CuentaId = g.Key,
+                Ingresos = g.Where(x => x.Monto >= 0m).Sum(x => x.Monto),
+                Egresos = g.Where(x => x.Monto < 0m).Sum(x => x.Monto)
+            })
             .ToListAsync(cancellationToken);
 
         decimal ingresosMes = 0m;
@@ -599,14 +644,8 @@ public sealed class DashboardService : IDashboardService
                 continue;
             }
 
-            if (row.Monto >= 0m)
-            {
-                monthIngresosByDivisa[divisa] = monthIngresosByDivisa.GetValueOrDefault(divisa, 0m) + row.Monto;
-            }
-            else
-            {
-                monthEgresosByDivisa[divisa] = monthEgresosByDivisa.GetValueOrDefault(divisa, 0m) + Math.Abs(row.Monto);
-            }
+            monthIngresosByDivisa[divisa] = monthIngresosByDivisa.GetValueOrDefault(divisa, 0m) + row.Ingresos;
+            monthEgresosByDivisa[divisa] = monthEgresosByDivisa.GetValueOrDefault(divisa, 0m) + Math.Abs(row.Egresos);
         }
 
         foreach (var (divisa, monto) in monthIngresosByDivisa)
@@ -701,7 +740,7 @@ public sealed class DashboardService : IDashboardService
             })
             .ToListAsync(cancellationToken);
 
-        var hoy = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var hoy = FechasOperativas.HoyLocal();
         decimal interesesConvertidos = 0m;
         // V-02-05 (HIGH-3): agrupar por divisa y convertir en bulk; las tasas faltantes
         // se omiten (0) en vez de abortar el dashboard.
@@ -739,7 +778,8 @@ public sealed class DashboardService : IDashboardService
 
     private async Task<IReadOnlyList<CuentaScopeItem>> GetScopedCuentasAsync(DashboardScope scope, Guid? titularId, Guid? paisId, CancellationToken cancellationToken)
     {
-        var query = from cuenta in _dbContext.Cuentas.AsNoTracking()
+        // Las cuentas inactivas no cuentan en ningun total ni grafico del dashboard.
+        var query = from cuenta in _dbContext.Cuentas.AsNoTracking().Where(c => c.Activa)
                     join titular in _dbContext.Titulares.AsNoTracking() on cuenta.TitularId equals titular.Id
                     join pais in _dbContext.Paises.AsNoTracking().IgnoreQueryFilters() on cuenta.PaisId equals pais.Id into paises
                     from pais in paises.DefaultIfEmpty()

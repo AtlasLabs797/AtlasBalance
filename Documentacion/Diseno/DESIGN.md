@@ -258,7 +258,7 @@ Los `.jsx` de `components/` son la implementación de referencia (props en el `.
 | `components/layout/Sidebar.tsx` | `SideNav` · `.atl-sidenav`, `.atl-sidenav--collapsed`, `.atl-navitem`, `.atl-navitem--active` | 264/72px, sin sombra lateral. Activo = `--accent-soft` + texto `--accent-text`, sin anillo |
 | `components/layout/TopBar.tsx` | `TopBar` · `.atl-topbar`, `.atl-topbar__titles`, `.atl-topbar__actions` | 64px, cristal al 88%, borde inferior capilar |
 | `components/layout/BottomNav.tsx` | `.atl-bottomnav` | Por debajo de 720px, 72px, cristal |
-| `components/layout/AlertBanner.tsx` | **`AlertBanner`** · `.atl-alertbanner` | Ya modelado desde el repo. Variantes `--info` y `--danger`, punto con pulso |
+| `components/layout/AlertBanner.tsx` | **`AlertBanner`** · `.atl-alertbanner` | Ya modelado desde el repo. Variantes `--info` y `--danger`, punto con pulso. Flota abajo a la izquierda del contenido: arriba tapaba la acción principal de la página |
 | `components/layout/PaisScopeSelect.tsx` | `Select` · `.atl-selectwrap`, `.atl-select--pill` | Píldora en el topbar |
 | Cabecera de página en cada `pages/*.tsx` | `.atl-page__head`, `__eyebrow`, `__title`, `__desc`, `__actions` | Ritmo fijo: overline 12 caps → título 28 → una frase de descripción |
 

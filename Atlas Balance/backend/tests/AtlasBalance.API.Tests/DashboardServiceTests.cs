@@ -65,7 +65,7 @@ public class DashboardServiceTests
     {
         await using var db = BuildDbContext();
         var adminId = Guid.NewGuid();
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         var monthStart = new DateOnly(today.Year, today.Month, 1);
         var periodStart = today.AddMonths(-1);
 
@@ -173,7 +173,7 @@ public class DashboardServiceTests
     {
         await using var db = BuildDbContext();
         var adminId = Guid.NewGuid();
-        var today = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var today = FechasOperativas.HoyLocal();
         var cuentaId = Guid.NewGuid();
         var titularId = Guid.NewGuid();
 
@@ -282,7 +282,7 @@ public class DashboardServiceTests
         {
             Id = Guid.NewGuid(),
             CuentaId = blockedCuentaId,
-            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Fecha = FechasOperativas.HoyLocal(),
             Monto = 50m,
             Saldo = 50m,
             FilaNumero = 1
@@ -345,7 +345,7 @@ public class DashboardServiceTests
         {
             Id = Guid.NewGuid(),
             CuentaId = cuentaId,
-            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Fecha = FechasOperativas.HoyLocal(),
             Monto = 50m,
             Saldo = 50m,
             FilaNumero = 1
@@ -409,7 +409,7 @@ public class DashboardServiceTests
         {
             Id = Guid.NewGuid(),
             CuentaId = cuentaId,
-            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Fecha = FechasOperativas.HoyLocal(),
             Monto = 50m,
             Saldo = 50m,
             FilaNumero = 1
@@ -472,7 +472,7 @@ public class DashboardServiceTests
         {
             Id = Guid.NewGuid(),
             CuentaId = cuentaId,
-            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Fecha = FechasOperativas.HoyLocal(),
             Monto = 75m,
             Saldo = 75m,
             FilaNumero = 1
@@ -539,7 +539,7 @@ public class DashboardServiceTests
         {
             Id = Guid.NewGuid(),
             CuentaId = cuentaId,
-            Fecha = DateOnly.FromDateTime(DateTime.UtcNow.Date),
+            Fecha = FechasOperativas.HoyLocal(),
             Monto = 100m,
             Saldo = 100m,
             FilaNumero = 1
@@ -583,14 +583,14 @@ public class DashboardServiceTests
         {
             Id = Guid.NewGuid(),
             CuentaId = plazoId,
-            FechaInicio = DateOnly.FromDateTime(DateTime.UtcNow.Date),
-            FechaVencimiento = DateOnly.FromDateTime(DateTime.UtcNow.Date).AddDays(30),
+            FechaInicio = FechasOperativas.HoyLocal(),
+            FechaVencimiento = FechasOperativas.HoyLocal().AddDays(30),
             InteresPrevisto = 12.5m,
             Estado = EstadoPlazoFijo.ACTIVO
         });
         db.Extractos.AddRange(
-            new Extracto { Id = Guid.NewGuid(), CuentaId = normalId, Fecha = DateOnly.FromDateTime(DateTime.UtcNow), Monto = 80m, Saldo = 80m, FilaNumero = 1 },
-            new Extracto { Id = Guid.NewGuid(), CuentaId = plazoId, Fecha = DateOnly.FromDateTime(DateTime.UtcNow), Monto = 200m, Saldo = 200m, FilaNumero = 1 });
+            new Extracto { Id = Guid.NewGuid(), CuentaId = normalId, Fecha = FechasOperativas.HoyLocal(), Monto = 80m, Saldo = 80m, FilaNumero = 1 },
+            new Extracto { Id = Guid.NewGuid(), CuentaId = plazoId, Fecha = FechasOperativas.HoyLocal(), Monto = 200m, Saldo = 200m, FilaNumero = 1 });
         await db.SaveChangesAsync();
 
         var sut = BuildService(db);
@@ -642,8 +642,8 @@ public class DashboardServiceTests
             new Cuenta { Id = cuentaSpainId, TitularId = titularId, Nombre = "Cuenta Espana", Divisa = "EUR", PaisId = spainId, Activa = true },
             new Cuenta { Id = cuentaFranceId, TitularId = titularId, Nombre = "Cuenta Francia", Divisa = "EUR", PaisId = franceId, Activa = true });
         db.Extractos.AddRange(
-            new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaSpainId, Fecha = DateOnly.FromDateTime(DateTime.UtcNow), Monto = 100m, Saldo = 100m, FilaNumero = 1 },
-            new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaFranceId, Fecha = DateOnly.FromDateTime(DateTime.UtcNow), Monto = 200m, Saldo = 200m, FilaNumero = 1 });
+            new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaSpainId, Fecha = FechasOperativas.HoyLocal(), Monto = 100m, Saldo = 100m, FilaNumero = 1 },
+            new Extracto { Id = Guid.NewGuid(), CuentaId = cuentaFranceId, Fecha = FechasOperativas.HoyLocal(), Monto = 200m, Saldo = 200m, FilaNumero = 1 });
         await db.SaveChangesAsync();
 
         var sut = BuildService(db);

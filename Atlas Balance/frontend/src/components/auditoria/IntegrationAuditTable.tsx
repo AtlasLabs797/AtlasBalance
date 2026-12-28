@@ -81,7 +81,7 @@ export function IntegrationAuditTable() {
         {!loading && rows.length === 0 ? (
           <EmptyState
             title="No hay llamadas de integración con estos filtros."
-            subtitle="Cuando OpenClaw use un token, sus accesos aparecerán aquí."
+            subtitle="Cuando Agent Harness use un token, sus accesos aparecerán aquí."
           />
         ) : null}
         {!loading && rows.length > 0 ? (

@@ -7,6 +7,7 @@ import { DatePickerField } from '@/components/common/DatePickerField';
 import { EmptyState } from '@/components/common/EmptyState';
 import { PageSkeleton } from '@/components/common/PageSkeleton';
 import { Pagination } from '@/components/common/Pagination';
+import { LotesPendientes } from '@/components/importacion/LotesPendientes';
 import { SignedAmount } from '@/components/common/SignedAmount';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
 import { useInvalidateAfterMutation } from '@/hooks/queries/useInvalidateAfterMutation';
@@ -57,10 +58,11 @@ const SEPARATOR_SAMPLE_LIMIT = 5;
 const VALIDATION_PAGE_SIZE = 200;
 
 type ImportStep = 1 | 2;
-type ImportTab = 'nueva' | 'historial' | 'lote';
+type ImportTab = 'nueva' | 'pendientes' | 'historial' | 'lote';
 
 const importTabs: Array<{ key: ImportTab; label: string }> = [
   { key: 'nueva', label: 'Nueva' },
+  { key: 'pendientes', label: 'Pendientes' },
   { key: 'historial', label: 'Historial' },
   { key: 'lote', label: 'Lote' },
 ];
@@ -145,7 +147,16 @@ export default function ImportacionPage() {
         const requestedCuenta = preselectedCuentaId
           ? cuentas.find((cuenta) => cuenta.id === preselectedCuentaId)
           : null;
-        const initialCuenta = requestedCuenta ?? cuentas[0];
+        const initialCuenta = requestedCuenta ?? cuentas.find((cuenta) => cuenta.puede_importar) ?? cuentas[0];
+        // «Nueva» necesita una cuenta en la que se pueda importar. Quien solo
+        // confirma entra por «Pendientes»; si ya esta en «Historial», no se mueve
+        // (elegir otra cuenta alli tambien pasa por esta carga).
+        const hayConfirmables = cuentas.some((cuenta) => cuenta.puede_aprobar_importaciones);
+        if (initialCuenta && !initialCuenta.puede_importar) {
+          setActiveTab((actual) => (actual === 'historial' ? actual : 'pendientes'));
+        } else if (!hayConfirmables) {
+          setActiveTab((actual) => (actual === 'pendientes' ? 'nueva' : actual));
+        }
         if (initialCuenta) {
           setCuentaId(initialCuenta.id);
           setDivisaEsperada(initialCuenta.divisa);
@@ -268,6 +279,11 @@ export default function ImportacionPage() {
     () => (cuentaId ? canDeleteInCuenta(cuentaId, undefined, selectedCuenta?.pais_id ?? null) : false),
     [canDeleteInCuenta, cuentaId, selectedCuenta]
   );
+  // V-03.04: preparar (`puede_importar`) y confirmar (`puede_aprobar_importaciones`)
+  // son permisos independientes; el backend los calcula por cuenta.
+  const cuentasImportables = useMemo(() => contexto.filter((cuenta) => cuenta.puede_importar), [contexto]);
+  const puedeImportar = selectedCuenta?.puede_importar === true;
+  const puedeConfirmar = selectedCuenta?.puede_aprobar_importaciones === true;
   const isPlazoFijo = selectedCuenta?.tipo_cuenta === 'PLAZO_FIJO';
 
   const selectedMapeo = useMemo<ImportMapColumns | null>(() => {
@@ -307,7 +323,7 @@ export default function ImportacionPage() {
     return lines.map((line) => splitLine(line, separator));
   }, [rawData, separator]);
 
-  const canValidate = Boolean(!isPlazoFijo && cuentaId && rawData.trim().length > 0 && selectedMapeo && hasRequiredMapeo);
+  const canValidate = Boolean(puedeImportar && !isPlazoFijo && cuentaId && rawData.trim().length > 0 && selectedMapeo && hasRequiredMapeo);
   const plazoMontoNumber = useMemo(() => parseEuropeanNumber(plazoMonto), [plazoMonto]);
   const canSubmitPlazoFijo = Boolean(isPlazoFijo && cuentaId && plazoFecha && plazoMontoNumber !== null && plazoMontoNumber > 0);
   const selectedRowsSet = useMemo(() => new Set(selectedRows), [selectedRows]);
@@ -347,10 +363,13 @@ export default function ImportacionPage() {
   const validationPageEnd = validacion
     ? Math.min(validationPageStart + validationPageRows.length - 1, validacion.filas.length)
     : 0;
+  const loteEsPropio = puedeImportar && currentLote?.usuario_creador_id === usuario?.id;
   const canManageFormatos = usuario?.rol === 'ADMIN';
   const importAlreadyConfirmed = confirmResult !== null;
   // Aviso al refrescar/cerrar el navegador con datos pegados sin confirmar.
-  useUnsavedChanges(rawData.trim().length > 0 && !importAlreadyConfirmed);
+  // Quien no puede confirmar termina al guardar el lote: ya no hay nada que perder.
+  const loteEntregado = currentLote !== null && !puedeConfirmar;
+  useUnsavedChanges(rawData.trim().length > 0 && !importAlreadyConfirmed && !loteEntregado);
 
   useEffect(() => {
     if (!autoCloseOnSuccess || !importAlreadyConfirmed || !cuentaId) {
@@ -472,6 +491,46 @@ export default function ImportacionPage() {
     }
   };
 
+  const abrirLote = async (lote: ImportacionLote) => {
+    setSubmitting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const { data } = await api.get<ImportacionLoteDetalle>(`/importacion/lotes/${lote.id}`);
+      // V-02.08: un lote cerrado (confirmado/revertido) o fallido no es
+      // reconfirmable; antes se abria editable y solo el backend lo
+      // rechazaba con un error generico.
+      const estadoLote = (data.lote?.estado ?? lote.estado ?? '').toLowerCase();
+      if (estadoLote === 'confirmado' || estadoLote === 'revertido' || estadoLote === 'descartado' || estadoLote === 'error') {
+        setError(`El lote está ${estadoLote} y no se puede confirmar de nuevo.`);
+        return;
+      }
+      // Desde «Pendientes» el lote puede ser de otra cuenta que la elegida.
+      if (data.lote.cuenta_id !== cuentaId) {
+        setCuentaId(data.lote.cuenta_id);
+        setDivisaEsperada(data.lote.divisa_cuenta);
+        createIdempotencyKeyRef.current = crypto.randomUUID();
+      }
+      // F-10: la clave de idempotencia de la confirmacion es por lote. Al abrir
+      // otro lote se regenera, para que cada confirmacion use la clave de su
+      // propio lote.
+      confirmIdempotencyKeyRef.current = crypto.randomUUID();
+      setCurrentLote(data.lote);
+      setValidacion(data.validacion);
+      setSelectedRows(data.validacion.filas.filter((row) => row.valida && row.advertencias.length === 0).map((row) => row.indice));
+      setValidationPage(1);
+      setAcceptWarnings(false);
+      setForceConfirmDivisaMismatch(false);
+      setConfirmResult(null);
+      setStep(2);
+      setActiveTab('lote');
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'No se pudo abrir el lote. Recarga el historial de lotes e inténtalo de nuevo.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const confirmImport = async () => {
     if (!validacion || !currentLote || importAlreadyConfirmed || submittingRef.current) {
       return;
@@ -582,6 +641,43 @@ export default function ImportacionPage() {
       });
     } finally {
       setRevertingLoteId(null);
+    }
+  };
+
+  // Retira de pendientes un lote sin confirmar. No toca movimientos.
+  const descartarLote = async (lote: ImportacionLote): Promise<boolean> => {
+    const confirmed = await confirm({
+      title: 'Descartar importación',
+      message: `La importación preparada para ${lote.cuenta_nombre ?? 'la cuenta'} dejará de estar pendiente y no se podrá confirmar. No se borra ningún movimiento de la cuenta. Para importar esos datos habrá que pegarlos otra vez.`,
+      confirmLabel: 'Descartar',
+      tone: 'reversible',
+    });
+    if (!confirmed) {
+      return false;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await api.post(`/importacion/lotes/${lote.id}/descartar`);
+      addToast({ type: 'success', message: 'Importación descartada.' });
+      if (currentLote?.id === lote.id) {
+        // Conserva los datos pegados y renueva las claves de idempotencia: con la
+        // misma clave, volver a validar devolveria el lote descartado.
+        resetValidationState();
+        setStep(1);
+      }
+      await loadLotes(cuentaId);
+      return true;
+    } catch (err: unknown) {
+      addToast({
+        type: 'error',
+        message: getApiErrorMessage(err, 'No se pudo descartar la importación. Recarga la página e inténtalo de nuevo.'),
+      });
+      return false;
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -698,7 +794,9 @@ export default function ImportacionPage() {
       <section className="import-page page">
         <header className="import-header page-header page-header--stacked">
           <h1 className="page-header__title">Importación de extractos</h1>
-          <p className="page-header__subtitle">No tienes cuentas habilitadas para importar.</p>
+          <p className="page-header__subtitle">
+            No tienes cuentas en las que puedas importar o confirmar importaciones. Un administrador puede activarlo en Usuarios: hace falta «Ver cuentas» junto con «Importar extractos» o «Confirmar importaciones».
+          </p>
         </header>
         {canManageFormatos && (
           <div className="import-actions">
@@ -710,7 +808,18 @@ export default function ImportacionPage() {
   }
 
   // Pestanas navegables: se omite 'lote' mientras no haya lote cargado (boton deshabilitado)
-  const enabledImportTabs = importTabs.filter((item) => item.key !== 'lote' || currentLote);
+  const visibleImportTabs = importTabs.filter((item) =>
+    (item.key !== 'nueva' || cuentasImportables.length > 0) &&
+    (item.key !== 'pendientes' || contexto.some((cuenta) => cuenta.puede_aprobar_importaciones)));
+  const enabledImportTabs = visibleImportTabs.filter((item) => item.key !== 'lote' || currentLote);
+
+  const selectTab = (key: ImportTab) => {
+    // «Nueva» solo trabaja con cuentas en las que se puede importar.
+    if (key === 'nueva' && !puedeImportar) {
+      setCuenta(cuentasImportables[0].id);
+    }
+    setActiveTab(key);
+  };
 
   const handleImportTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, key: ImportTab) => {
     const currentIndex = enabledImportTabs.findIndex((item) => item.key === key);
@@ -721,7 +830,7 @@ export default function ImportacionPage() {
     const moveTo = (nextIndex: number) => {
       const nextTab = enabledImportTabs[(nextIndex + enabledImportTabs.length) % enabledImportTabs.length].key;
       event.preventDefault();
-      setActiveTab(nextTab);
+      selectTab(nextTab);
       window.setTimeout(() => document.getElementById(`import-tab-${nextTab}`)?.focus(), 0);
     };
 
@@ -749,7 +858,7 @@ export default function ImportacionPage() {
       </header>
 
       <div className="import-tabs" role="tablist" aria-label="Secciones de importación">
-        {importTabs.map(({ key, label }) => {
+        {visibleImportTabs.map(({ key, label }) => {
           const isActive = activeTab === key;
           return (
             <button
@@ -761,7 +870,7 @@ export default function ImportacionPage() {
               className={isActive ? 'active' : ''}
               tabIndex={isActive ? 0 : -1}
               disabled={key === 'lote' && !currentLote}
-              onClick={() => setActiveTab(key)}
+              onClick={() => selectTab(key)}
               onKeyDown={(event) => handleImportTabKeyDown(event, key)}
             >
               {label}
@@ -770,10 +879,10 @@ export default function ImportacionPage() {
         })}
       </div>
 
-      {activeTab !== 'historial' && (
+      {(activeTab === 'nueva' || activeTab === 'lote') && puedeImportar && (
       <ol className="import-steps">
         <li className={step === 1 ? 'active' : ''}>1. Pegar</li>
-        <li className={step === 2 ? 'active' : ''}>2. Validar y confirmar</li>
+        <li className={step === 2 ? 'active' : ''}>{puedeConfirmar ? '2. Validar y confirmar' : '2. Validar'}</li>
       </ol>
       )}
 
@@ -788,8 +897,27 @@ export default function ImportacionPage() {
         </p>
       )}
 
-      {activeTab === 'historial' ? (
+      {activeTab === 'pendientes' ? (
         <div className="import-card">
+          <LotesPendientes
+            key={selectedPaisId ?? 'todos'}
+            paisId={selectedPaisId}
+            abriendo={submitting}
+            onAbrir={(lote) => void abrirLote(lote)}
+            onDescartar={descartarLote}
+          />
+        </div>
+      ) : activeTab === 'historial' ? (
+        <div className="import-card">
+          <AppSelect
+            label="Cuenta"
+            value={cuentaId}
+            options={contexto.map((cuenta) => ({
+              value: cuenta.id,
+              label: `${cuenta.titular_nombre} / ${cuenta.nombre} (${cuenta.divisa})`,
+            }))}
+            onChange={setCuenta}
+          />
           <div className="import-history-header">
             <h2>Historial de lotes</h2>
             <button type="button" className="button-secondary" onClick={() => void loadLotes()}>
@@ -843,38 +971,8 @@ export default function ImportacionPage() {
                         <button
                           type="button"
                           className="button-secondary"
-                          onClick={async () => {
-                            setSubmitting(true);
-                            setError(null);
-                            try {
-                              const { data } = await api.get<ImportacionLoteDetalle>(`/importacion/lotes/${lote.id}`);
-                              // V-02.08: un lote cerrado (confirmado/revertido)
-                              // o fallido no es reconfirmable; antes se abria
-                              // editable y solo el backend lo rechazaba con un
-                              // error generico.
-                              const estadoLote = (data.lote?.estado ?? lote.estado ?? '').toLowerCase();
-                              if (estadoLote === 'confirmado' || estadoLote === 'revertido' || estadoLote === 'error') {
-                                setError(`El lote está ${estadoLote} y no se puede confirmar de nuevo.`);
-                                return;
-                              }
-                              // F-10: la clave de idempotencia de la confirmacion es por
-                              // lote. Al abrir otro lote del historial se regenera, para
-                              // que cada confirmacion use la clave de su propio lote.
-                              confirmIdempotencyKeyRef.current = crypto.randomUUID();
-                              setCurrentLote(data.lote);
-                              setValidacion(data.validacion);
-                              setSelectedRows(data.validacion.filas.filter((row) => row.valida && row.advertencias.length === 0).map((row) => row.indice));
-                              setAcceptWarnings(false);
-                              setForceConfirmDivisaMismatch(false);
-                              setConfirmResult(null);
-                              setStep(2);
-                              setActiveTab('lote');
-                            } catch (err: unknown) {
-                              setError(getApiErrorMessage(err, 'No se pudo abrir el lote. Recarga el historial de lotes e inténtalo de nuevo.'));
-                            } finally {
-                              setSubmitting(false);
-                            }
-                          }}
+                          disabled={submitting}
+                          onClick={() => void abrirLote(lote)}
                         >
                           Abrir
                         </button>
@@ -909,7 +1007,7 @@ export default function ImportacionPage() {
             <AppSelect
               label="Cuenta destino"
               value={cuentaId}
-              options={contexto.map((cuenta) => ({
+              options={cuentasImportables.map((cuenta) => ({
                 value: cuenta.id,
                 label: `${cuenta.titular_nombre} / ${cuenta.nombre} (${cuenta.divisa}) ${cuenta.tipo_cuenta === 'PLAZO_FIJO' ? PLAZO_FIJO_MARKER : cuenta.es_efectivo ? EFFECTIVO_MARKER : ''}`,
               }))}
@@ -1064,7 +1162,15 @@ export default function ImportacionPage() {
 
         {step === 2 && validacion && (
           <>
-            <h2>Validar y confirmar</h2>
+            <h2>{puedeConfirmar ? 'Validar y confirmar' : 'Lote validado'}</h2>
+            {!puedeConfirmar && validacion.filas_ok === 0 && (
+              <p className="auth-error" role="alert">Ninguna fila es válida. Corrige los datos y vuelve a validarlos.</p>
+            )}
+            {!puedeConfirmar && validacion.filas_ok > 0 && (
+              <p className="import-success" role="status">
+                Lote guardado. Los movimientos aún no están en la cuenta: falta que lo confirme alguien con el permiso «Confirmar importaciones». Lo encontrará en Importación, pestaña «Pendientes».
+              </p>
+            )}
             <div className="import-result-box import-validation-summary" role="status">
               <div>
                 <strong>{validacion.filas_ok}</strong>
@@ -1133,7 +1239,7 @@ export default function ImportacionPage() {
                             <input
                               type="checkbox"
                               aria-label={`Importar fila ${row.indice}`}
-                              disabled={importAlreadyConfirmed}
+                              disabled={importAlreadyConfirmed || !puedeConfirmar}
                               checked={selectedRowsSet.has(row.indice)}
                               onChange={(e) => {
                                 setSelectedRows((prev) => {
@@ -1194,7 +1300,7 @@ export default function ImportacionPage() {
               />
             )}
 
-            {selectedWarningRowsCount > 0 && !importAlreadyConfirmed && (
+            {puedeConfirmar && selectedWarningRowsCount > 0 && !importAlreadyConfirmed && (
               <label className="import-warning-accept">
                 <input
                   type="checkbox"
@@ -1212,14 +1318,14 @@ export default function ImportacionPage() {
                   <strong>{currentLote.divisa_cuenta}</strong> pero declaraste pegar datos en{' '}
                   <strong>{currentLote.divisa_esperada ?? '?'}</strong>. Si confirmas, los importes quedarán registrados con tu declaración.
                 </p>
-                <label style={{ display: 'block', marginTop: 'var(--space-1)' }}>
+                {puedeConfirmar && <label style={{ display: 'block', marginTop: 'var(--space-1)' }}>
                   <input
                     type="checkbox"
                     checked={forceConfirmDivisaMismatch}
                     onChange={(event) => setForceConfirmDivisaMismatch(event.target.checked)}
                   />
                   Confirmo que quiero importar este archivo en {currentLote.divisa_esperada ?? '?'} aunque la cuenta sea {currentLote.divisa_cuenta}.
-                </label>
+                </label>}
               </div>
             )}
 
@@ -1237,25 +1343,43 @@ export default function ImportacionPage() {
 
             {importAlreadyConfirmed && (
               <p className="import-muted">
-                Esta importación ya fue confirmada. Inicia una nueva para evitar duplicados.
+                Esta importación ya fue confirmada.{puedeImportar ? ' Inicia una nueva para evitar duplicados.' : ''}
               </p>
             )}
 
             <div className="import-actions">
-              {!importAlreadyConfirmed && (
-                <>
-                  <button type="button" className="button-secondary" onClick={() => setStep(1)}>Atrás</button>
-                  <button
-                    type="button"
-                    className="button-primary"
-                    onClick={() => void confirmImport()}
-                    disabled={submitting || selectedValidRowsCount === 0}
-                  >
-                    {submitting ? 'Importando...' : 'Confirmar importación'}
-                  </button>
-                </>
+              {!importAlreadyConfirmed && puedeImportar && (
+                <button type="button" className="button-secondary" onClick={() => setStep(1)}>Atrás</button>
               )}
-              <button type="button" className="button-secondary" onClick={startNextImport}>Nueva importación</button>
+              {!importAlreadyConfirmed && puedeConfirmar && (
+                <button
+                  type="button"
+                  className="button-primary"
+                  onClick={() => void confirmImport()}
+                  disabled={submitting || selectedValidRowsCount === 0}
+                >
+                  {submitting ? 'Importando...' : 'Confirmar importación'}
+                </button>
+              )}
+              {!importAlreadyConfirmed && currentLote && (puedeConfirmar || loteEsPropio) && (
+                <button
+                  type="button"
+                  className="button-secondary"
+                  disabled={submitting}
+                  onClick={async () => {
+                    if (await descartarLote(currentLote)) {
+                      setActiveTab(loteEsPropio ? 'nueva' : 'pendientes');
+                    }
+                  }}
+                >
+                  Descartar
+                </button>
+              )}
+              {puedeImportar ? (
+                <button type="button" className="button-secondary" onClick={startNextImport}>Nueva importación</button>
+              ) : (
+                <button type="button" className="button-secondary" onClick={() => selectTab('pendientes')}>Volver a pendientes</button>
+              )}
             </div>
           </>
         )}

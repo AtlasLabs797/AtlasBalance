@@ -41,10 +41,13 @@ export default function RevisionPage() {
   // dejar pintada la respuesta de una peticion antigua que llegaba ultima.
   const loadRequestIdRef = useRef(0);
 
-  const load = async () => {
+  // `aviso` es el mensaje que la accion en curso quiere dejar en pantalla: la
+  // recarga no puede borrarlo. Si la propia recarga falla, su error manda
+  // sobre el aviso (no puede quedar tapado).
+  const load = async (aviso: string | null = null) => {
     const requestId = ++loadRequestIdRef.current;
     setLoading(true);
-    setError(null);
+    setError(aviso);
     try {
       const params = estado === 'TODAS'
         ? { page, pageSize, paisId: selectedPaisId || undefined }
@@ -111,7 +114,7 @@ export default function RevisionPage() {
       }
       await invalidate('revision');
     } catch (err) {
-      setError(extractErrorMessage(err, 'No se pudo guardar el estado de devolucion.'));
+      setError(extractErrorMessage(err, 'No se pudo guardar el estado de devolución.'));
     } finally {
       setBusyId(null);
     }
@@ -142,13 +145,13 @@ export default function RevisionPage() {
           setComisiones((current) => current.filter((row) => row.extracto_id !== item.extracto_id));
         }
       } else {
-        setError(data?.message || 'No hay ninguna bonificación candidata para esta comisión.');
-        await load();
+        // El aviso tiene que sobrevivir a la recarga: si no, el usuario no se
+        // entera de por que la comision sigue sin bonificacion.
+        await load(data?.message || 'No hay ninguna bonificación candidata para esta comisión.');
       }
       await invalidate('revision');
     } catch (err) {
-      setError(extractErrorMessage(err, 'No se pudo verificar la devolución.'));
-      await load();
+      await load(extractErrorMessage(err, 'No se pudo verificar la devolución.'));
     } finally {
       setBusyId(null);
     }
@@ -191,10 +194,11 @@ export default function RevisionPage() {
         />
       </header>
 
-      <div className="config-tabs config-tabs--seg">
+      <div className="config-tabs config-tabs--seg" role="group" aria-label="Tipos de revisión">
         <button
           type="button"
           className={tab === 'comisiones' ? 'config-tab config-tab--active' : 'config-tab'}
+          aria-pressed={tab === 'comisiones'}
           onClick={() => {
             setTab('comisiones');
             setEstado('TODAS');
@@ -206,6 +210,7 @@ export default function RevisionPage() {
         <button
           type="button"
           className={tab === 'seguros' ? 'config-tab config-tab--active' : 'config-tab'}
+          aria-pressed={tab === 'seguros'}
           onClick={() => {
             setTab('seguros');
             setEstado('TODAS');
@@ -427,8 +432,8 @@ function RevisionComisionActions({
       <button
         type="button"
         className="revision-discard-button"
-        aria-label={item.estado_devolucion === 'DESCARTADA' ? 'Restaurar comision' : 'No es comision'}
-        title={item.estado_devolucion === 'DESCARTADA' ? 'Restaurar comision' : 'No es comision'}
+        aria-label={item.estado_devolucion === 'DESCARTADA' ? 'Restaurar comisión' : 'No es comisión'}
+        title={item.estado_devolucion === 'DESCARTADA' ? 'Restaurar comisión' : 'No es comisión'}
         disabled={busy}
         onClick={() => onSetEstado(item, item.estado_devolucion === 'DESCARTADA' ? 'PENDIENTE' : 'DESCARTADA')}
       >

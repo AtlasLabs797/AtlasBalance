@@ -35,6 +35,7 @@ public class AppDbContext : DbContext
     public DbSet<AlertaDestinatario> AlertaDestinatarios => Set<AlertaDestinatario>();
     public DbSet<Auditoria> Auditorias => Set<Auditoria>();
     public DbSet<IaUsoUsuario> IaUsoUsuarios => Set<IaUsoUsuario>();
+    public DbSet<IaConexion> IaConexiones => Set<IaConexion>();
     public DbSet<IntegrationToken> IntegrationTokens => Set<IntegrationToken>();
     public DbSet<IntegrationPermission> IntegrationPermissions => Set<IntegrationPermission>();
     public DbSet<AuditoriaIntegracion> AuditoriaIntegraciones => Set<AuditoriaIntegracion>();
@@ -297,6 +298,8 @@ public class AppDbContext : DbContext
             // M-9: indice simple por FK; el compuesto es parcial y no sirve para el chequeo de la FK.
             entity.HasIndex(e => e.ExtractoId);
             entity.HasIndex(e => e.DeletedAt);
+            // Nombres distintos del listado de movimientos (ExtractosController).
+            entity.HasIndex(e => e.NombreColumna).HasFilter("\"deleted_at\" IS NULL");
             entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.DeletedById).OnDelete(DeleteBehavior.Restrict);
             // V-02-03 (MEDIUM): cascade a restrict por la misma razon.
             entity.HasOne<Extracto>().WithMany().HasForeignKey(e => e.ExtractoId).OnDelete(DeleteBehavior.Restrict);
@@ -448,6 +451,25 @@ public class AppDbContext : DbContext
             entity.HasOne(e => e.Usuario).WithMany().HasForeignKey(e => e.UsuarioId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<IaConexion>(entity =>
+        {
+            entity.ToTable("IA_CONEXIONES");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Nombre).HasMaxLength(120);
+            entity.Property(e => e.Proveedor).HasMaxLength(32);
+            entity.Property(e => e.BaseUrl).HasMaxLength(512);
+            entity.Property(e => e.OauthClientId).HasMaxLength(256);
+            entity.Property(e => e.OauthSub).HasMaxLength(256);
+            entity.Property(e => e.CuentaEmail).HasMaxLength(320);
+            entity.Property(e => e.UltimoError).HasMaxLength(300);
+            entity.Property(e => e.Modelo).HasMaxLength(256);
+            entity.Property(e => e.ModelosJson).HasColumnType("jsonb");
+            // Una sola conexion activa para toda la aplicacion.
+            entity.HasIndex(e => e.Activa).IsUnique().HasFilter("\"activa\"");
+            entity.HasIndex(e => e.CreadoPorId);
+            entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.CreadoPorId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<IntegrationToken>(entity =>
         {
             entity.ToTable("INTEGRATION_TOKENS");
@@ -457,6 +479,7 @@ public class AppDbContext : DbContext
             entity.HasIndex(e => e.FechaExpiracion);
             entity.HasIndex(e => e.RotatedFromTokenId);
             entity.Property(e => e.EndpointScopesJson).HasColumnType("jsonb");
+            entity.Property(e => e.AnonimizarNombres).HasDefaultValue(true).HasSentinel(true);
             entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.UsuarioCreadorId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.DeletedById).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<IntegrationToken>().WithMany().HasForeignKey(e => e.RotatedFromTokenId).OnDelete(DeleteBehavior.Restrict);

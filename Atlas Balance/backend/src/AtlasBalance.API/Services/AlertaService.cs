@@ -258,15 +258,25 @@ public sealed class AlertaService : IAlertaService
         }
 
         var cuentaIds = cuentas.Select(x => x.Id).ToList();
-        var latestRows = await _dbContext.Extractos
-            .Where(x => cuentaIds.Contains(x.CuentaId))
-            .GroupBy(x => x.CuentaId)
-            .Select(g => g
-                .OrderByDescending(x => x.FilaNumero)
-                .ThenByDescending(x => x.Fecha)
-                .Select(x => new { x.CuentaId, x.Saldo })
-                .First())
-            .ToListAsync(cancellationToken);
+        // Subconsulta escalar por cuenta: PostgreSQL lee una fila por el indice. Con
+        // GroupBy o SelectMany + Take(1), EF numera todas las filas del historico.
+        var latestRows = (await _dbContext.Cuentas
+            .AsNoTracking()
+            .Where(c => cuentaIds.Contains(c.Id))
+            .Select(c => new
+            {
+                CuentaId = c.Id,
+                Saldo = _dbContext.Extractos
+                    .Where(x => x.CuentaId == c.Id)
+                    .OrderByDescending(x => x.FilaNumero)
+                    .ThenByDescending(x => x.Fecha)
+                    .Select(x => (decimal?)x.Saldo)
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken))
+            .Where(x => x.Saldo.HasValue)
+            .Select(x => new { x.CuentaId, Saldo = x.Saldo!.Value })
+            .ToList();
 
         var saldoByCuenta = latestRows.ToDictionary(x => x.CuentaId, x => x.Saldo);
 
@@ -325,6 +335,35 @@ public sealed class AlertaService : IAlertaService
                 Divisa = cuenta.Divisa,
                 SaldoActual = saldoActual,
                 SaldoMinimo = alertaAplicable.SaldoMinimo
+            });
+        }
+
+        // Por fecha y no por Estado: el job diario puede no haber corrido todavia.
+        var hoy = FechasOperativas.HoyLocal();
+        var cuentaById = cuentas.ToDictionary(x => x.Id);
+        var plazosVencidos = await _dbContext.PlazosFijos
+            .AsNoTracking()
+            .Where(p => cuentaIds.Contains(p.CuentaId) &&
+                        p.FechaVencimiento <= hoy &&
+                        p.Estado != EstadoPlazoFijo.CANCELADO &&
+                        p.Estado != EstadoPlazoFijo.RENOVADO)
+            .Select(p => new { p.Id, p.CuentaId, p.FechaVencimiento })
+            .ToListAsync(cancellationToken);
+        foreach (var plazo in plazosVencidos)
+        {
+            var cuenta = cuentaById[plazo.CuentaId];
+            result.Add(new AlertaActivaItemResponse
+            {
+                Tipo = AlertaActivaItemResponse.TipoPlazoFijoVencido,
+                FechaVencimiento = plazo.FechaVencimiento,
+                AlertaId = plazo.Id,
+                CuentaId = cuenta.Id,
+                TitularId = cuenta.TitularId,
+                CuentaNombre = cuenta.Nombre,
+                TitularNombre = cuenta.TitularNombre,
+                TipoTitular = cuenta.TitularTipo.ToString(),
+                Divisa = cuenta.Divisa,
+                SaldoActual = saldoByCuenta.GetValueOrDefault(cuenta.Id)
             });
         }
 

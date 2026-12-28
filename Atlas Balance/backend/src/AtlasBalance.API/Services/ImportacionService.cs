@@ -18,9 +18,11 @@ public interface IImportacionService
     Task<ImportacionValidarResponse> ValidarAsync(Guid usuarioId, string rol, ImportacionValidarRequest request, CancellationToken cancellationToken);
     Task<ImportacionConfirmarResponse> ConfirmarAsync(Guid usuarioId, string rol, ImportacionConfirmarRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<PaginatedResponse<ImportacionLoteResponse>> ListarLotesAsync(Guid usuarioId, string rol, Guid? cuentaId, int page, int pageSize, string sortBy, string sortDir, CancellationToken cancellationToken);
+    Task<PaginatedResponse<ImportacionLoteResponse>> ListarLotesPendientesAsync(Guid usuarioId, string rol, Guid? paisId, int page, int pageSize, CancellationToken cancellationToken);
     Task<ImportacionLoteDetalleResponse> CrearLoteAsync(Guid usuarioId, string rol, ImportacionLoteCrearRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionLoteDetalleResponse> ObtenerLoteAsync(Guid usuarioId, string rol, Guid id, CancellationToken cancellationToken);
     Task<ImportacionConfirmarResponse> ConfirmarLoteAsync(Guid usuarioId, string rol, Guid id, ImportacionLoteConfirmarRequest request, HttpContext httpContext, CancellationToken cancellationToken);
+    Task<ImportacionLoteResponse> DescartarLoteAsync(Guid usuarioId, string rol, Guid id, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionLoteResponse> RevertirLoteAsync(Guid usuarioId, string rol, Guid id, ImportacionLoteRevertirRequest request, HttpContext httpContext, CancellationToken cancellationToken);
     Task<ImportacionPlazoFijoMovimientoResponse> RegistrarMovimientoPlazoFijoAsync(Guid usuarioId, string rol, ImportacionPlazoFijoMovimientoRequest request, HttpContext httpContext, CancellationToken cancellationToken);
 }
@@ -96,11 +98,13 @@ public sealed class ImportacionService : IImportacionService
         var isAdmin = string.Equals(rol, RolUsuario.ADMIN.ToString(), StringComparison.OrdinalIgnoreCase);
         IQueryable<Cuenta> baseQuery = _dbContext.Cuentas.AsNoTracking().Where(c => c.Activa).ApplyPaisScope(paisId);
 
+        List<PermisoUsuario> permisosImportacion = [];
+
         if (!isAdmin)
         {
-            var permisosImportacion = await _dbContext.PermisosUsuario
+            permisosImportacion = await _dbContext.PermisosUsuario
                 .AsNoTracking()
-                .Where(p => p.UsuarioId == usuarioId && p.PuedeImportar)
+                .Where(p => p.UsuarioId == usuarioId && (p.PuedeImportar || p.PuedeAprobarImportaciones))
                 .ToListAsync(cancellationToken);
 
             if (permisosImportacion.Count == 0)
@@ -114,7 +118,7 @@ public sealed class ImportacionService : IImportacionService
                 baseQuery = baseQuery.Where(c =>
                     _dbContext.PermisosUsuario.Any(p =>
                         p.UsuarioId == usuarioId &&
-                        p.PuedeImportar &&
+                        (p.PuedeImportar || p.PuedeAprobarImportaciones) &&
                         (p.PaisId == null || p.PaisId == c.PaisId) &&
                         (p.TitularId == null || p.TitularId == c.TitularId) &&
                         (p.CuentaId == null || p.CuentaId == c.Id)));
@@ -132,6 +136,7 @@ public sealed class ImportacionService : IImportacionService
             {
                 x.cuenta.Id,
                 x.cuenta.Nombre,
+                x.cuenta.TitularId,
                 TitularNombre = x.titular.Nombre,
                 x.cuenta.Divisa,
                 x.cuenta.PaisId,
@@ -149,6 +154,13 @@ public sealed class ImportacionService : IImportacionService
             })
             .ToListAsync(cancellationToken);
 
+        bool Permite(Guid cuentaId, Guid titularId, Guid? cuentaPaisId, Func<PermisoUsuario, bool> accion) =>
+            isAdmin || permisosImportacion.Any(p =>
+                accion(p) &&
+                (p.PaisId == null || p.PaisId == cuentaPaisId) &&
+                (p.TitularId == null || p.TitularId == titularId) &&
+                (p.CuentaId == null || p.CuentaId == cuentaId));
+
         return new ImportacionContextoResponse
         {
             Cuentas = cuentas.Select(c => new CuentaImportacionContextoResponse
@@ -161,7 +173,9 @@ public sealed class ImportacionService : IImportacionService
                 EsEfectivo = c.EsEfectivo,
                 TipoCuenta = c.TipoCuenta.ToString(),
                 FormatoId = c.FormatoId,
-                FormatoPredefinido = ParseMapeoJson(c.MapeoJson)
+                FormatoPredefinido = ParseMapeoJson(c.MapeoJson),
+                PuedeImportar = Permite(c.Id, c.TitularId, c.PaisId, p => p.PuedeImportar),
+                PuedeAprobarImportaciones = Permite(c.Id, c.TitularId, c.PaisId, p => p.PuedeAprobarImportaciones)
             }).ToList()
         };
     }
@@ -274,6 +288,54 @@ public sealed class ImportacionService : IImportacionService
 
         return PaginatedResponseFactory.Create(
             lotes.Select(x => MapLote(x, cuentas.TryGetValue(x.CuentaId, out var c) ? c.Nombre : null, cuentas.TryGetValue(x.CuentaId, out var cv) ? cv.Divisa : null)).ToList(),
+            total,
+            page,
+            pageSize);
+    }
+
+    /// <summary>
+    /// V-03.04: lotes validados sin confirmar de TODAS las cuentas en las que el
+    /// usuario puede confirmar. Es la bandeja del aprobador: antes habia que ir
+    /// cuenta por cuenta en el historial. Los lotes sin filas validas no se
+    /// pueden confirmar y no aparecen.
+    /// </summary>
+    public async Task<PaginatedResponse<ImportacionLoteResponse>> ListarLotesPendientesAsync(
+        Guid usuarioId,
+        string rol,
+        Guid? paisId,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+        var isAdmin = string.Equals(rol, RolUsuario.ADMIN.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        var query =
+            from lote in _dbContext.ImportacionLotes.AsNoTracking()
+            join cuenta in _dbContext.Cuentas.AsNoTracking().ApplyPaisScope(paisId) on lote.CuentaId equals cuenta.Id
+            where (lote.Estado == "validado" || lote.Estado == "validado_con_errores") &&
+                  lote.FilasValidas > 0 &&
+                  cuenta.Activa &&
+                  _dbContext.Titulares.Any(t => t.Id == cuenta.TitularId && t.DeletedAt == null) &&
+                  (isAdmin || _dbContext.PermisosUsuario.Any(p =>
+                      p.UsuarioId == usuarioId &&
+                      p.PuedeAprobarImportaciones &&
+                      (p.PaisId == null || p.PaisId == cuenta.PaisId) &&
+                      (p.TitularId == null || p.TitularId == cuenta.TitularId) &&
+                      (p.CuentaId == null || p.CuentaId == cuenta.Id)))
+            select new { lote, cuenta.Nombre, cuenta.Divisa };
+
+        var total = await query.CountAsync(cancellationToken);
+        var filas = await query
+            .OrderByDescending(x => x.lote.FechaCreacion)
+            .ThenBy(x => x.lote.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+
+        return PaginatedResponseFactory.Create(
+            filas.Select(x => MapLote(x.lote, x.Nombre, x.Divisa)).ToList(),
             total,
             page,
             pageSize);
@@ -583,7 +645,7 @@ public sealed class ImportacionService : IImportacionService
             return JsonSerializer.Deserialize<ImportacionConfirmarResponse>(lote.ConfirmacionResponseJson, SnakeCaseJsonOptions)
                 ?? throw new ImportacionException("La respuesta idempotente guardada no es valida", StatusCodes.Status409Conflict);
         }
-        if (lote.Estado is "confirmado" or "revertido")
+        if (lote.Estado is "confirmado" or "revertido" or "descartado")
         {
             throw new ImportacionException("El lote ya esta cerrado", StatusCodes.Status409Conflict);
         }
@@ -603,9 +665,13 @@ public sealed class ImportacionService : IImportacionService
                 "divisa_mismatch_requires_ack");
         }
 
-        var filas = await _dbContext.ImportacionLoteFilas
+        // En relacional las filas se leen sin tracking: su estado se marca con
+        // ExecuteUpdate y no hace falta arrastrarlas por el ChangeTracker.
+        var isRelationalFilas = _dbContext.Database.IsRelational();
+        var filasQuery = _dbContext.ImportacionLoteFilas
             .Where(x => x.LoteId == id)
-            .OrderBy(x => x.Indice)
+            .OrderBy(x => x.Indice);
+        var filas = await (isRelationalFilas ? filasQuery.AsNoTracking() : filasQuery)
             .ToListAsync(cancellationToken);
         var filasAImportar = request.FilasAImportar?.ToHashSet() ??
                              filas.Where(x => x.SeleccionadaDefault).Select(x => x.Indice).ToHashSet();
@@ -666,21 +732,39 @@ public sealed class ImportacionService : IImportacionService
         response.Advertencias = warnings;
         lote.ConfirmacionResponseJson = JsonSerializer.Serialize(response, SnakeCaseJsonOptions);
 
-        // R-7: el estado de las filas del lote (hasta 50.000) se actualiza por
-        // bloques, cada uno con su propio SaveChanges, dentro de la transaccion
-        // del lote: mismo resultado, sin un comando gigante.
+        // R-7: el estado de las filas del lote (hasta 50.000) se marca con
+        // ExecuteUpdate, en el mismo punto y dentro de la transaccion del lote:
+        // mismo resultado sin recorrer el ChangeTracker. El SaveChanges posterior
+        // guarda lo que si va por tracking (lote y notificacion maker-checker).
+        // El proveedor InMemory de los tests no soporta ExecuteUpdate.
         var filasValidas = filas.Where(x => x.Valida).ToList();
-        for (var inicio = 0; inicio < filasValidas.Count; inicio += TamanoBloqueInsercion)
+        if (isRelationalFilas)
         {
-            var fin = Math.Min(inicio + TamanoBloqueInsercion, filasValidas.Count);
-            for (var i = inicio; i < fin; i++)
-            {
-                var fila = filasValidas[i];
-                fila.Estado = filasAImportar.Contains(fila.Indice) ? "confirmada" : "omitida";
-            }
-
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            var indicesConfirmadas = filasValidas
+                .Where(x => filasAImportar.Contains(x.Indice))
+                .Select(x => x.Indice)
+                .ToList();
+            await _dbContext.ImportacionLoteFilas
+                .Where(x => x.LoteId == id && x.Valida && indicesConfirmadas.Contains(x.Indice))
+                .ExecuteUpdateAsync(s => s.SetProperty(f => f.Estado, "confirmada"), cancellationToken);
+            await _dbContext.ImportacionLoteFilas
+                .Where(x => x.LoteId == id && x.Valida && !indicesConfirmadas.Contains(x.Indice))
+                .ExecuteUpdateAsync(s => s.SetProperty(f => f.Estado, "omitida"), cancellationToken);
         }
+        else
+        {
+            for (var inicio = 0; inicio < filasValidas.Count; inicio += TamanoBloqueInsercion)
+            {
+                foreach (var fila in filasValidas.Skip(inicio).Take(TamanoBloqueInsercion))
+                {
+                    fila.Estado = filasAImportar.Contains(fila.Indice) ? "confirmada" : "omitida";
+                }
+
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+        }
+
+        await _dbContext.SaveChangesAsync(cancellationToken);
         await _auditService.LogAsync(
             usuarioId,
             "importacion_lote_confirmado",
@@ -728,6 +812,14 @@ public sealed class ImportacionService : IImportacionService
             }
 
             _dbContext.ChangeTracker.Clear();
+
+            // Peticion cancelada: el lote se queda en su estado previo (se puede
+            // reconfirmar) y la cancelacion se propaga tal cual.
+            if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
             if (lote is not null)
             {
                 var failedLote = await _dbContext.ImportacionLotes.FirstOrDefaultAsync(x => x.Id == lote.Id, CancellationToken.None);
@@ -737,6 +829,18 @@ public sealed class ImportacionService : IImportacionService
                     failedLote.Notas = $"Confirmacion fallida: {Truncate(ex.Message, 500)}";
                     await _dbContext.SaveChangesAsync(CancellationToken.None);
                 }
+            }
+
+            // Solo el id del lote: las filas del fichero no se registran en el log.
+            _logger.LogError(ex, "Fallo al confirmar el lote de importacion {LoteId}", id);
+
+            if (EsErrorDeBaseDeDatos(ex))
+            {
+                throw new ImportacionException(
+                    "No se pudo guardar la importación por un error interno de la base de datos. " +
+                    "No se ha aplicado ningún cambio y tus filas no son la causa. Avisa al administrador si se repite.",
+                    StatusCodes.Status500InternalServerError,
+                    "importacion_error_base_datos");
             }
 
             throw new ImportacionException(
@@ -750,6 +854,67 @@ public sealed class ImportacionService : IImportacionService
                 await loteTx.DisposeAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// V-03.04: retira de pendientes un lote sin confirmar. No toca movimientos: el
+    /// lote y sus filas se conservan en el historial. Puede hacerlo quien confirma en
+    /// esa cuenta o quien preparo el lote, si sigue pudiendo importar en ella.
+    /// </summary>
+    public async Task<ImportacionLoteResponse> DescartarLoteAsync(
+        Guid usuarioId,
+        string rol,
+        Guid id,
+        HttpContext httpContext,
+        CancellationToken cancellationToken)
+    {
+        await using var tx = _dbContext.Database.IsRelational()
+            ? await _dbContext.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+
+        // Mismo lock que ConfirmarLoteAsync: un lote no se confirma y se descarta a la vez.
+        if (tx is not null && !await TryAcquireAdvisoryXactLockAsync($"importacion_lote_lock:{id:N}", cancellationToken))
+        {
+            throw new ImportacionException("El lote esta siendo procesado por otra operacion", StatusCodes.Status409Conflict);
+        }
+
+        var lote = await _dbContext.ImportacionLotes.FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
+            ?? throw new ImportacionException("Lote no encontrado", StatusCodes.Status404NotFound);
+
+        var scope = await _userAccessService.GetScopeAsync(usuarioId, rol, cancellationToken);
+        var esPropio = lote.UsuarioCreadorId == usuarioId &&
+                       await _userAccessService.CanCuentaAsync(UserAccessAction.Importar, lote.CuentaId, scope, cancellationToken);
+        var cuenta = await EnsureCuentaPermitidaAsync(
+            usuarioId,
+            rol,
+            lote.CuentaId,
+            esPropio ? UserAccessAction.Importar : UserAccessAction.AprobarImportacion,
+            cancellationToken);
+
+        if (lote.Estado is not ("validado" or "validado_con_errores"))
+        {
+            throw new ImportacionException(
+                $"El lote esta en estado '{lote.Estado}' y no se puede descartar",
+                StatusCodes.Status409Conflict);
+        }
+
+        lote.Estado = "descartado";
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        await _auditService.LogAsync(
+            usuarioId,
+            "importacion_lote_descartado",
+            "IMPORTACION_LOTES",
+            lote.Id,
+            httpContext,
+            JsonSerializer.Serialize(new { lote.CuentaId, lote.UsuarioCreadorId, lote.FilasTotal }, SnakeCaseJsonOptions),
+            cancellationToken);
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync(cancellationToken);
+        }
+
+        return MapLote(lote, cuenta.Nombre, cuenta.Divisa);
     }
 
     public async Task<ImportacionLoteResponse> RevertirLoteAsync(
@@ -878,10 +1043,22 @@ public sealed class ImportacionService : IImportacionService
                 }
             }
 
-            var filas = await _dbContext.ImportacionLoteFilas.Where(x => x.LoteId == lote.Id).ToListAsync(cancellationToken);
-            foreach (var fila in filas.Where(x => x.Estado == "confirmada"))
+            // Mismo criterio que la confirmacion: sin materializar las filas del
+            // lote. El SaveChanges de abajo sigue guardando lote, conciliaciones
+            // y movimientos esperados. InMemory no soporta ExecuteUpdate.
+            if (isRelational)
             {
-                fila.Estado = "revertida";
+                await _dbContext.ImportacionLoteFilas
+                    .Where(x => x.LoteId == lote.Id && x.Estado == "confirmada")
+                    .ExecuteUpdateAsync(s => s.SetProperty(f => f.Estado, "revertida"), cancellationToken);
+            }
+            else
+            {
+                var filas = await _dbContext.ImportacionLoteFilas.Where(x => x.LoteId == lote.Id).ToListAsync(cancellationToken);
+                foreach (var fila in filas.Where(x => x.Estado == "confirmada"))
+                {
+                    fila.Estado = "revertida";
+                }
             }
 
             lote.Estado = "revertido";
@@ -920,8 +1097,12 @@ public sealed class ImportacionService : IImportacionService
         }
     }
 
-    public Task<ImportacionConfirmarResponse> ConfirmarAsync(Guid usuarioId, string rol, ImportacionConfirmarRequest request, HttpContext httpContext, CancellationToken cancellationToken)
-        => ConfirmarCoreAsync(usuarioId, rol, request, httpContext, cancellationToken, null);
+    // V-03.04: sin lote previo, la misma llamada importa y confirma: exige los dos permisos.
+    public async Task<ImportacionConfirmarResponse> ConfirmarAsync(Guid usuarioId, string rol, ImportacionConfirmarRequest request, HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        await EnsureCuentaPermitidaAsync(usuarioId, rol, request.CuentaId ?? Guid.Empty, UserAccessAction.Importar, cancellationToken);
+        return await ConfirmarCoreAsync(usuarioId, rol, request, httpContext, cancellationToken, null);
+    }
 
     private async Task<ImportacionConfirmarResponse> ConfirmarCoreAsync(
         Guid usuarioId,
@@ -931,7 +1112,7 @@ public sealed class ImportacionService : IImportacionService
         CancellationToken cancellationToken,
         IReadOnlyList<FilaValidacionResponse>? persistedValidationRows)
     {
-        var cuenta = await EnsureCuentaPermitidaAsync(usuarioId, rol, request.CuentaId ?? Guid.Empty, UserAccessAction.Importar, cancellationToken);
+        var cuenta = await EnsureCuentaPermitidaAsync(usuarioId, rol, request.CuentaId ?? Guid.Empty, UserAccessAction.AprobarImportacion, cancellationToken);
         await EnsureLotePerteneceACuentaAsync(request.LoteId, cuenta.Id, cancellationToken);
         EnsureNotPlazoFijoForFormattedImport(cuenta);
         var normalizedMap = NormalizeMap(request.Mapeo);
@@ -1354,6 +1535,7 @@ public sealed class ImportacionService : IImportacionService
     {
         // S-3: revertir un lote borra masivamente los extractos del lote.
         UserAccessAction.EliminarLineas => "No tienes permisos para eliminar lineas en esta cuenta",
+        UserAccessAction.AprobarImportacion => "No tienes permisos para confirmar importaciones en esta cuenta",
         _ => "No tienes permisos para importar en esta cuenta"
     };
 
@@ -1403,7 +1585,7 @@ public sealed class ImportacionService : IImportacionService
         // filas confirmadas estan en la cuenta y saldrian todas como "se
         // omitiran al importar", que es falso. Solo se conserva el aviso de
         // orden (B-17), como antes de H1/H4.
-        var loteCerrado = lote.Estado is "confirmado" or "revertido";
+        var loteCerrado = lote.Estado is "confirmado" or "revertido" or "descartado";
 
         // H4 (Fase 3 del plan de duplicados): mismas reglas que en ValidarAsync,
         // con el mismo helper, para que la vista previa del lote no discrepe
@@ -1625,6 +1807,35 @@ public sealed class ImportacionService : IImportacionService
             Fecha = DateTime.UtcNow,
             DetallesJson = JsonSerializer.Serialize(details, SnakeCaseJsonOptions)
         });
+    }
+
+    /// <summary>
+    /// Clasifica el fallo de una confirmacion: true si la causa (la excepcion o
+    /// cualquiera de sus InnerException) es un error interno de Npgsql/PostgreSQL
+    /// distinto de un conflicto de unicidad (23505), que ya responde con su
+    /// propio 409.
+    /// </summary>
+    internal static bool EsErrorDeBaseDeDatos(Exception exception)
+    {
+        for (Exception? actual = exception; actual is not null; actual = actual.InnerException)
+        {
+            if (actual is PostgresException postgresException)
+            {
+                if (postgresException.SqlState != PostgresErrorCodes.UniqueViolation)
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (actual is NpgsqlException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsFilaNumeroUniqueViolation(DbUpdateException exception)
@@ -2068,17 +2279,32 @@ public sealed class ImportacionService : IImportacionService
 
     private const int MaxContenidoOriginalBytes = 2 * 1024;
 
-    private static string TruncarContenidoOriginal(string raw)
+    internal static string TruncarContenidoOriginal(string raw)
     {
         if (string.IsNullOrEmpty(raw)) return raw;
-        var bytes = System.Text.Encoding.UTF8.GetByteCount(raw);
-        if (bytes <= MaxContenidoOriginalBytes) return raw;
+        // Un char UTF-16 ocupa al menos un byte UTF-8, asi que recortando antes a
+        // MaxContenidoOriginalBytes caracteres el ajuste fino ya no recorre los
+        // 5 MB del fichero: antes recontaba y copiaba la cadena entera por cada
+        // caracter quitado (O(n^2)) y la peticion se colgaba.
+        var truncated = raw.Length > MaxContenidoOriginalBytes ? raw[..MaxContenidoOriginalBytes] : raw;
+        if (truncated.Length == raw.Length && System.Text.Encoding.UTF8.GetByteCount(truncated) <= MaxContenidoOriginalBytes)
+        {
+            return raw;
+        }
+
         // Truncar preservando el mayor numero de caracteres UTF-8 validos.
-        var truncated = raw;
         while (System.Text.Encoding.UTF8.GetByteCount(truncated) > MaxContenidoOriginalBytes && truncated.Length > 0)
         {
             truncated = truncated[..^1];
         }
+
+        // El corte puede caer en mitad de un par subrogado (emoji): un
+        // subrogado suelto no es texto valido.
+        if (truncated.Length > 0 && char.IsHighSurrogate(truncated[^1]))
+        {
+            truncated = truncated[..^1];
+        }
+
         return truncated + $"... [truncado a {MaxContenidoOriginalBytes} bytes; ver hash en Notas]";
     }
 

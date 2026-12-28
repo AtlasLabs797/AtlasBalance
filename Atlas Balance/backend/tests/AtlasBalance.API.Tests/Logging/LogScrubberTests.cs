@@ -165,4 +165,44 @@ public sealed class LogScrubberTests
         output.Should().NotBeNull();
         output!.Length.Should().Be(500, "con tope propio no se recorta a 256");
     }
+
+    // V-03.04: las credenciales y los parametros OAuth no pueden llegar al log.
+    [Theory]
+    [InlineData("Authorization: Bearer abc.def-ghi_jkl", "abc.def-ghi_jkl")]
+    [InlineData("clave sk-proj-ABCDEFGHIJKLMNOP", "sk-proj-ABCDEFGHIJKLMNOP")]
+    [InlineData("clave sk-ant-api03-ABCDEFGHIJKLMNOP", "sk-ant-api03-ABCDEFGHIJKLMNOP")]
+    [InlineData("clave AIzaSyABCDEFGHIJKLMNOP", "AIzaSyABCDEFGHIJKLMNOP")]
+    [InlineData("clave gsk_ABCDEFGHIJKLMNOP", "gsk_ABCDEFGHIJKLMNOP")]
+    [InlineData("clave xai-ABCDEFGHIJKLMNOP", "xai-ABCDEFGHIJKLMNOP")]
+    [InlineData("token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.firma", "eyJhbGciOiJIUzI1NiJ9")]
+    public void Scrub_Should_Redact_Credentials(string entrada, string noDebeAparecer)
+    {
+        var output = LogScrubber.Scrub(entrada);
+
+        output.Should().NotBeNull();
+        output!.Should().NotContain(noDebeAparecer);
+        output.Should().Contain("[REDACTED]");
+    }
+
+    [Theory]
+    [InlineData("code=abc123")]
+    [InlineData("state=xyz789")]
+    [InlineData("id_token_hint=abc123")]
+    [InlineData("access_token=abc123")]
+    [InlineData("refresh_token=abc123")]
+    public void Scrub_Should_Redact_Url_OAuth_Parameters(string parametro)
+    {
+        var output = LogScrubber.Scrub("http://127.0.0.1:1455/auth/callback?" + parametro + "&otro=1");
+
+        output.Should().NotBeNull();
+        output!.Should().NotContain(parametro.Split('=')[1]);
+        output.Should().Contain("[REDACTED]");
+        output.Should().Contain("otro=1");
+    }
+
+    [Fact]
+    public void Scrub_Should_Not_Redact_Clean_Text()
+    {
+        LogScrubber.Scrub("GET /api/usuarios?pagina=2").Should().Be("GET /api/usuarios?pagina=2");
+    }
 }

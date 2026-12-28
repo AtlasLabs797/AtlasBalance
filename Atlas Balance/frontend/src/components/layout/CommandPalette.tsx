@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Building2, WalletCards } from 'lucide-react';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useDialogFocus } from '@/hooks/useDialogFocus';
 import api from '@/services/api';
 import { getVisibleNavigationItems, navigationGroups, type NavigationGroup } from '@/utils/navigation';
 import { useAuthStore } from '@/stores/authStore';
@@ -17,6 +18,11 @@ interface CommandPaletteProps {
 }
 
 const GROUP_ORDER: NavigationGroup[] = ['operacion', 'control', 'sistema'];
+
+// Patron combobox: el input apunta a la lista y a la opcion activa; las
+// opciones no son paradas de Tab (se recorren con flechas).
+const LISTBOX_ID = 'app-palette-listbox';
+const optionId = (index: number) => `${LISTBOX_ID}-option-${index}`;
 
 // Busqueda tolerante a tildes y mayusculas: el usuario escribe "auditoria" y
 // tiene que encontrar "Auditoría".
@@ -35,6 +41,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // Al navegar no se devuelve el foco al disparador: la paleta se cierra para
+  // dejar paso a la pantalla destino.
+  const navegandoRef = useRef(false);
+  const dialogRef = useDialogFocus<HTMLDivElement>(open, {
+    onEscape: onClose,
+    initialFocus: () => inputRef.current,
+    shouldRestoreFocus: () => !navegandoRef.current,
+  });
 
   // Mismo conjunto y mismos permisos que la navegacion lateral: la paleta no
   // puede ofrecer una pantalla que el usuario no tiene derecho a abrir.
@@ -86,7 +100,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     if (open) {
       setQuery('');
       setActiveIndex(0);
-      inputRef.current?.focus();
+      navegandoRef.current = false;
     }
   }, [open]);
 
@@ -98,16 +112,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     setActiveIndex((current) => Math.min(current, Math.max(0, flat.length - 1)));
   }, [flat.length]);
 
+  // El Escape lo gestiona useDialogFocus (un unico manejo); aqui solo las
+  // flechas y el Enter, que no mueven el foco fuera del input.
   useEffect(() => {
     if (!open) {
       return undefined;
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-        return;
-      }
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         setActiveIndex((current) => (flat.length === 0 ? 0 : (current + 1) % flat.length));
@@ -122,6 +133,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         const destino = flat[activeIndex];
         if (destino) {
           event.preventDefault();
+          navegandoRef.current = true;
           navigate(destino.to);
           onClose();
         }
@@ -153,12 +165,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         }
       }}
     >
-      <div className="app-palette" role="dialog" aria-modal="true" aria-label="Buscar en Atlas Balance">
+      <div ref={dialogRef} className="app-palette" role="dialog" aria-modal="true" aria-label="Buscar en Atlas Balance" tabIndex={-1}>
         <div className="app-palette-field">
           <input
             ref={inputRef}
             className="app-palette-input"
             type="text"
+            role="combobox"
             autoComplete="off"
             autoCapitalize="none"
             autoCorrect="off"
@@ -167,20 +180,26 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             value={query}
             placeholder="Buscar pantalla, titular o cuenta..."
             aria-label="Buscar pantalla, titular o cuenta"
+            aria-expanded={flat.length > 0}
+            aria-controls={LISTBOX_ID}
+            aria-activedescendant={flat[activeIndex] ? optionId(activeIndex) : undefined}
             onChange={(event) => setQuery(event.target.value)}
           />
           <kbd className="app-kbd">Esc</kbd>
         </div>
         <div className="app-palette-body" ref={listRef}>
+          <div role="status">
           {flat.length === 0 && !entityQuery.isFetching && search === query.trim() && !entityQuery.isError ? (
             <p className="app-palette-empty">No hay resultados para «{query}».</p>
           ) : null}
           {entityQuery.isError ? <p className="app-palette-empty">No se pudieron buscar titulares y cuentas.</p> : null}
           {query.trim() && (entityQuery.isFetching || search !== query.trim()) ? <p className="app-palette-empty">Buscando titulares y cuentas...</p> : null}
+          </div>
+          <div id={LISTBOX_ID} role="listbox" aria-label="Resultados de la búsqueda">
           {
             results.map((section) => (
-              <div key={section.group}>
-                <p className="app-palette-group">{navigationGroups[section.group].label}</p>
+              <div key={section.group} role="group" aria-label={navigationGroups[section.group].label}>
+                <p className="app-palette-group" aria-hidden="true">{navigationGroups[section.group].label}</p>
                 {section.items.map((item) => {
                   index += 1;
                   const current = index;
@@ -188,10 +207,15 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                     <button
                       key={item.to}
                       type="button"
+                      role="option"
+                      id={optionId(current)}
+                      aria-selected={current === activeIndex}
+                      tabIndex={-1}
                       className={`app-palette-item${current === activeIndex ? ' app-palette-item--active' : ''}`}
                       data-active={current === activeIndex}
                       onMouseEnter={() => setActiveIndex(current)}
                       onClick={() => {
+                        navegandoRef.current = true;
                         navigate(item.to);
                         onClose();
                       }}
@@ -206,13 +230,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             ))
           }
           {entitySections.map((section) => (
-            <div key={section.label}>
-              <p className="app-palette-group">{section.label}</p>
+            <div key={section.label} role="group" aria-label={section.label}>
+              <p className="app-palette-group" aria-hidden="true">{section.label}</p>
               {section.items.map((item) => {
                 index += 1;
                 const current = index;
                 return (
-                  <button key={item.to} type="button" className={`app-palette-item${current === activeIndex ? ' app-palette-item--active' : ''}`} data-active={current === activeIndex} onMouseEnter={() => setActiveIndex(current)} onClick={() => { navigate(item.to); onClose(); }}>
+                  <button key={item.to} type="button" role="option" id={optionId(current)} aria-selected={current === activeIndex} tabIndex={-1} className={`app-palette-item${current === activeIndex ? ' app-palette-item--active' : ''}`} data-active={current === activeIndex} onMouseEnter={() => setActiveIndex(current)} onClick={() => { navegandoRef.current = true; navigate(item.to); onClose(); }}>
                     <span className="app-palette-item-icon" aria-hidden="true">{item.icon}</span>
                     <span>{item.label}</span>
                     <span className="app-palette-item-meta">{item.meta}</span>
@@ -221,6 +245,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               })}
             </div>
           ))}
+          </div>
         </div>
         <div className="app-palette-foot">
           <span><kbd className="app-kbd">↑</kbd><kbd className="app-kbd">↓</kbd> moverse</span>

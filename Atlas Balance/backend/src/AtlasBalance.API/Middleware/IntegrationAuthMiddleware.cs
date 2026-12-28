@@ -212,7 +212,7 @@ public sealed class IntegrationAuthMiddleware
                     AddAdminNotification(
                         dbContext,
                         "integration_new_origin",
-                        "Token OpenClaw usado desde un nuevo origen/IP.",
+                        "Token Agent Harness usado desde un nuevo origen/IP.",
                         new
                         {
                             token_id = integrationToken.Id,
@@ -295,7 +295,7 @@ public sealed class IntegrationAuthMiddleware
             AddAdminNotification(
                 dbContext,
                 "integration_rate_limit",
-                "Token OpenClaw bloqueado por rate limit.",
+                "Token Agent Harness bloqueado por rate limit.",
                 new { token_id = tokenId, endpoint = context.Request.Path.Value, limit });
             await dbContext.SaveChangesAsync(CancellationToken.None);
         }
