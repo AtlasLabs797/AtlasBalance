@@ -4,6 +4,12 @@ Este paquete es autonomo para servidor Windows: el frontend ya esta compilado, e
 
 El ZIP `main` de GitHub no sirve como instalador. Usa `AtlasBalance-V-03-04-win-x64.zip`; dentro deben existir `api\AtlasBalance.API.exe` y `watchdog\AtlasBalance.Watchdog.exe`.
 
+## Actualizacion de una instalacion existente
+
+- Comprueba la copia de PostgreSQL antes de actualizar. Al arrancar, la API traslada las claves de IA a Conexiones y elimina los valores anteriores. La creacion del indice de columnas extra bloquea temporalmente las escrituras en esa tabla.
+- En Configuracion, abre la conexion de IA y pulsa «Actualizar modelos».
+- En Usuarios, revisa quien debe confirmar lotes. Activa «Confirmar importaciones» para esas personas. En «Pendientes» aparecen tambien los lotes antiguos sin confirmar.
+
 ## Scripts de un clic
 
 El lanzador canonico de cada operacion lleva el nombre en espanol. Los lanzadores en ingles son alias finos que delegan en el canonico y se pueden usar indistintamente.

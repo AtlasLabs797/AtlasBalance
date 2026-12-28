@@ -1,3 +1,10 @@
+# 2026-12-28 - V-03.04 - Preparacion de la release
+
+- Trabajo: documentar la actualizacion desde V-03.03 y la correspondencia entre rama, etiqueta y paquete.
+- Archivos: `Atlas Balance/README_RELEASE.md`, `Versiones/v-03.04.md`, `DOCUMENTACION_TECNICA.md` y esta bitacora.
+- Verificacion: alineacion V-03.04 (3.4.0) correcta y nombres contrastados con `release.yml`.
+- Pendientes: CI del PR y publicacion del paquete firmado.
+
 # 2026-12-27 - V-03.04 - Conexiones de IA, modelo en el chat y Agent Harness
 
 - Trabajo: peticion del usuario. MiniMax escribio la mayor parte del codigo por encargos; Claude definio el contrato y el esquema, reviso los diffs, corrigio y probo.

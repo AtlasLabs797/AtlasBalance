@@ -1,3 +1,7 @@
+# 2026-12-28 - V-03.04 - Publicacion Windows x64
+
+El workflow Release usa la rama `V-03.04` y la entrada `V-03-04` para generar `AtlasBalance-V-03-04-win-x64.zip` y su firma `.zip.sig`. El README del paquete documenta las acciones del administrador tras las migraciones de IA y permisos.
+
 # 2026-12-27 - V-03.04 - Conexiones de IA y Agent Harness
 
 - **Conexion unica:** `IA_CONEXIONES` admite varias filas y una sola activa (indice unico parcial). `IaConexionService.ResolverAsync` la devuelve con su catalogo; `ModelosElegibles` quita los gratuitos de OpenRouter si no esta autorizada la retencion.
